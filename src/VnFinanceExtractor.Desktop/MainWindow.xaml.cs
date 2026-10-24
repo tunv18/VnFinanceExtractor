@@ -86,7 +86,6 @@ public partial class MainWindow : Window
             if (!Directory.Exists(inboxFolder))
             {
                 Directory.CreateDirectory(inboxFolder);
-                await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(Path.Combine(inboxFolder, "FPT_BCTC_2023.pdf"), "FPT", 2023);
             }
 
             TxtStatus.Text = $"Đang quét và bóc tách tự động đa luồng thư mục: {inboxFolder}...";
@@ -107,21 +106,15 @@ public partial class MainWindow : Window
                 TxtDetectedYear.Text = summary.Results[0].DetectedYear.ToString();
                 TxtTotalPages.Text = summary.Results[0].TotalPages.ToString();
 
-                var items = new ObservableCollection<FinancialRowModel>
+                var standardRows = StandardBctcMapper.MapBalanceSheetRows(bs);
+                var items = new ObservableCollection<FinancialRowModel>(standardRows.Select(r => new FinancialRowModel
                 {
-                    new() { Code = "100", Name = "A. TÀI SẢN NGẮN HẠN", Value = bs.ShortTermAssets },
-                    new() { Code = "110", Name = "   1. Tiền và tương đương tiền", Value = bs.CashAndEquivalents },
-                    new() { Code = "120", Name = "   2. Đầu tư tài chính ngắn hạn", Value = bs.ShortTermInvestments },
-                    new() { Code = "130", Name = "   3. Các khoản phải thu ngắn hạn", Value = bs.ShortTermReceivables },
-                    new() { Code = "140", Name = "   4. Hàng tồn kho", Value = bs.Inventories },
-                    new() { Code = "200", Name = "B. TÀI SẢN DÀI HẠN", Value = bs.LongTermAssets },
-                    new() { Code = "220", Name = "   1. Tài sản cố định", Value = bs.FixedAssets },
-                    new() { Code = "270", Name = "TỔNG CỘNG TÀI SẢN (100 + 200)", Value = bs.TotalAssets },
-                    new() { Code = "300", Name = "C. NỢ PHẢI TRẢ", Value = bs.Liabilities },
-                    new() { Code = "310", Name = "   1. Nợ ngắn hạn", Value = bs.ShortTermLiabilities },
-                    new() { Code = "400", Name = "D. VỐN CHỦ SỞ HỮU", Value = bs.Equity },
-                    new() { Code = "440", Name = "TỔNG CỘNG NGUỒN VỐN (300 + 400)", Value = bs.TotalResources }
-                };
+                    ItemName = r.ItemName,
+                    ItemCode = r.ItemCode,
+                    Note = r.Note,
+                    CurrentPeriod = r.CurrentPeriod,
+                    PreviousPeriod = r.PreviousPeriod
+                }));
                 GridPdfItems.ItemsSource = items;
             }
 
@@ -178,18 +171,7 @@ public partial class MainWindow : Window
         ParsePdfFile(path);
     }
 
-    private async void BtnLoadSamplePdf_Click(object sender, RoutedEventArgs e)
-    {
-        string samplePath = Path.Combine(StorageConfig.Default.DownloadsDirectory, "sample_bctc_fpt_2023.pdf");
-        if (!File.Exists(samplePath))
-        {
-            await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(samplePath, "FPT", 2023);
-            Log($"Đã tạo file PDF BCTC chuẩn mẫu tại: {samplePath}");
-        }
 
-        TxtPdfPath.Text = samplePath;
-        ParsePdfFile(samplePath);
-    }
 
     private void ParsePdfFile(string path)
     {
@@ -228,29 +210,18 @@ public partial class MainWindow : Window
                 }
             }
 
-            // Hiển thị DataGrid
+            // Hiển thị DataGrid theo đúng chuẩn bảng BCTC: Chỉ tiêu | Mã số | Thuyết minh | Số cuối kỳ | Số đầu năm
             if (result.BalanceSheet != null)
             {
-                var bs = result.BalanceSheet;
-                var items = new ObservableCollection<FinancialRowModel>
+                var standardRows = StandardBctcMapper.MapBalanceSheetRows(result.BalanceSheet);
+                var items = new ObservableCollection<FinancialRowModel>(standardRows.Select(r => new FinancialRowModel
                 {
-                    new() { Code = "100", Name = "A. TÀI SẢN NGẮN HẠN", Value = bs.ShortTermAssets },
-                    new() { Code = "110", Name = "   1. Tiền và tương đương tiền", Value = bs.CashAndEquivalents },
-                    new() { Code = "120", Name = "   2. Đầu tư tài chính ngắn hạn", Value = bs.ShortTermInvestments },
-                    new() { Code = "130", Name = "   3. Các khoản phải thu ngắn hạn", Value = bs.ShortTermReceivables },
-                    new() { Code = "140", Name = "   4. Hàng tồn kho", Value = bs.Inventories },
-                    new() { Code = "150", Name = "   5. Tài sản ngắn hạn khác", Value = bs.OtherShortTermAssets },
-                    new() { Code = "200", Name = "B. TÀI SẢN DÀI HẠN", Value = bs.LongTermAssets },
-                    new() { Code = "220", Name = "   1. Tài sản cố định", Value = bs.FixedAssets },
-                    new() { Code = "270", Name = "TỔNG CỘNG TÀI SẢN (100 + 200)", Value = bs.TotalAssets },
-                    new() { Code = "300", Name = "C. NỢ PHẢI TRẢ", Value = bs.Liabilities },
-                    new() { Code = "310", Name = "   1. Nợ ngắn hạn", Value = bs.ShortTermLiabilities },
-                    new() { Code = "320", Name = "      - Vay và nợ thuê TC ngắn hạn", Value = bs.ShortTermDebt },
-                    new() { Code = "330", Name = "   2. Nợ dài hạn", Value = bs.LongTermLiabilities },
-                    new() { Code = "400", Name = "D. VỐN CHỦ SỞ HỮU", Value = bs.Equity },
-                    new() { Code = "411", Name = "   1. Vốn góp của chủ sở hữu", Value = bs.ShareCapital },
-                    new() { Code = "440", Name = "TỔNG CỘNG NGUỒN VỐN (300 + 400)", Value = bs.TotalResources }
-                };
+                    ItemName = r.ItemName,
+                    ItemCode = r.ItemCode,
+                    Note = r.Note,
+                    CurrentPeriod = r.CurrentPeriod,
+                    PreviousPeriod = r.PreviousPeriod
+                }));
 
                 GridPdfItems.ItemsSource = items;
             }
@@ -500,10 +471,13 @@ public partial class MainWindow : Window
 
 public class FinancialRowModel
 {
-    public string Code { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public decimal Value { get; set; }
-    public string FormattedValue => $"{Value:N0}";
+    public string ItemName { get; set; } = string.Empty;
+    public string ItemCode { get; set; } = string.Empty;
+    public string Note { get; set; } = string.Empty;
+    public decimal? CurrentPeriod { get; set; }
+    public decimal? PreviousPeriod { get; set; }
+    public string FormattedCurrentPeriod => DataExporter.FormatMoney(CurrentPeriod);
+    public string FormattedPreviousPeriod => DataExporter.FormatMoney(PreviousPeriod);
 }
 
 public class MultiYearRowModel

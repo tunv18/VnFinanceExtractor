@@ -28,6 +28,24 @@ public record FinancialItem
 }
 
 /// <summary>
+/// Dòng bảng Báo Cáo Tài Chính số hóa chuẩn mực theo đúng biểu mẫu BCTC:
+/// Cột: Chỉ tiêu | Mã số | Thuyết minh | Số cuối kỳ | Số đầu năm
+/// Vị trí hàng và mã số được chuẩn hóa cố định cho mọi cổ phiếu để phục vụ tính toán downstream.
+/// </summary>
+public class BctcStandardRow
+{
+    public int RowIndex { get; set; }                          // Thứ tự dòng chuẩn hóa cố định
+    public string ItemName { get; set; } = string.Empty;      // Chỉ tiêu
+    public string ItemCode { get; set; } = string.Empty;      // Mã số (100, 110, 111, 111.1...)
+    public string Note { get; set; } = string.Empty;          // Thuyết minh (3, 4, 11a...)
+    public decimal? CurrentPeriod { get; set; }               // Số cuối kỳ (hoặc Kỳ này / Năm nay)
+    public decimal? PreviousPeriod { get; set; }              // Số đầu năm (hoặc Kỳ trước / Năm trước)
+    public int Level { get; set; } = 1;                       // Cấp bậc thụt lề
+    public bool IsBold { get; set; } = false;                 // Dòng tổng in đậm
+    public string ReportType { get; set; } = "BS";            // BS = Cân đối kế toán, IS = Kết quả KD, CF = Lưu chuyển tiền tệ
+}
+
+/// <summary>
 /// Bảng Cân Đối Kế Toán (Mẫu B01-DN theo Thông tư 200/2014/TT-BTC)
 /// </summary>
 public class BalanceSheet
@@ -76,6 +94,7 @@ public class BalanceSheet
 
     // Toàn bộ các dòng chi tiết phụ
     public List<FinancialItem> RawItems { get; set; } = [];
+    public List<BctcStandardRow> StandardRows { get; set; } = [];
 }
 
 /// <summary>
@@ -112,6 +131,7 @@ public class IncomeStatement
 
     public decimal BasicEarningsPerShare { get; set; } // Mã 70: Lãi cơ bản trên cổ phiếu (EPS)
     public List<FinancialItem> RawItems { get; set; } = [];
+    public List<BctcStandardRow> StandardRows { get; set; } = [];
 }
 
 /// <summary>
@@ -132,6 +152,7 @@ public class CashFlowStatement
     public decimal EndingCash { get; set; } // Mã 70: Tiền và tương đương tiền cuối kỳ (50 + 60)
 
     public List<FinancialItem> RawItems { get; set; } = [];
+    public List<BctcStandardRow> StandardRows { get; set; } = [];
 }
 
 /// <summary>
@@ -199,5 +220,123 @@ public class AuditorOpinion
     public string EmphasisOfMatterText { get; set; } = string.Empty;   // Nội dung vấn đề cần nhấn mạnh (nếu có)
     public string AuditorNames { get; set; } = string.Empty;           // Kiểm toán viên hành nghề ký tên
     public string AuditDate { get; set; } = string.Empty;              // Ngày ký báo cáo kiểm toán
+}
+
+/// <summary>
+/// Bảng phân tích tài chính chuyên sâu đa chiều theo chuẩn Khóa học Phân tích BCTC (VIC Model):
+/// Gồm 7 khối chỉ số chuẩn CFA/Phân tích tài chính + Phân tích cơ cấu chi phí, Mô hình DuPont và Xu hướng thanh toán
+/// </summary>
+public class ComprehensiveFinancialAnalysis
+{
+    public string Ticker { get; set; } = string.Empty;
+    public string CompanyName { get; set; } = string.Empty;
+    public int Year { get; set; }
+    public int Quarter { get; set; }
+
+    // 1. Khả năng thanh toán (Liquidity Ratios)
+    public decimal CurrentRatio { get; set; }              // Khả năng thanh toán ngắn hạn (TSNH / Nợ NH)
+    public decimal QuickRatio { get; set; }                // Khả năng thanh toán nhanh ((Tiền + ĐTTC ngắn hạn + Phải thu NH) / Nợ NH)
+    public decimal CashRatio { get; set; }                 // Khả năng thanh toán bằng tiền (Tiền / Nợ NH)
+    public decimal InterestCoverageRatio { get; set; }     // Khả năng thanh toán lãi vay (EBIT / Chi phí lãi vay)
+
+    // 2. Biên lợi nhuận (Profitability Margins)
+    public decimal GrossMargin { get; set; }               // Biên lợi nhuận gộp (LN gộp / Doanh thu thuần)
+    public decimal OperatingMargin { get; set; }           // Biên lợi nhuận HĐKD (LN HĐKD / Doanh thu thuần)
+    public decimal PreTaxMargin { get; set; }              // Biên lợi nhuận trước thuế (LNTT / Doanh thu thuần)
+    public decimal NetMargin { get; set; }                 // Biên lợi nhuận ròng (LNST / Doanh thu thuần)
+
+    // 3. Khả năng sinh lợi (Return Ratios)
+    public decimal ROA { get; set; }                       // ROA (LNST / Tổng tài sản)
+    public decimal ROE { get; set; }                       // ROE (LNST / Vốn chủ sở hữu)
+    public decimal ROCE { get; set; }                      // ROCE (EBIT / (VCSH + Nợ dài hạn))
+
+    // 4. Tỷ lệ nợ & Cấu trúc vốn (Leverage / Solvency Ratios)
+    public decimal DebtToAssets { get; set; }              // Tỷ lệ Nợ phải trả / Tổng tài sản
+    public decimal DebtToEquity { get; set; }              // Tỷ lệ Nợ phải trả / VCSH (D/E)
+    public decimal CapitalizationRatio { get; set; }       // Tỷ suất vốn hóa (Nợ dài hạn / (VCSH + Nợ dài hạn))
+    public decimal CashFlowToDebt { get; set; }            // Tỷ lệ dòng tiền HĐKD / Nợ phải trả (CFO / Nợ)
+
+    // 5. Hiệu suất hoạt động (Activity / Efficiency Ratios)
+    public decimal FixedAssetTurnover { get; set; }        // Vòng quay TSCĐ (Doanh thu thuần / TSCĐ)
+    public decimal AssetTurnover { get; set; }             // Vòng quay Tổng TS (Doanh thu thuần / Tổng TS)
+    public decimal RevenuePerEmployee { get; set; }        // Doanh thu trên mỗi nhân viên
+
+    // 6. Chỉ báo dòng tiền (Cash Flow Health Ratios)
+    public decimal CfoToRevenue { get; set; }              // Dòng tiền HĐKD / Doanh thu (CFO / Revenue)
+    public decimal FcfToCfo { get; set; }                  // Dòng tiền tự do / Dòng tiền HĐKD (FCF / CFO)
+    public decimal CfoToCurrentLiabilities { get; set; }   // Khả năng chi trả nợ ngắn hạn (CFO / Nợ ngắn hạn)
+    public decimal CapExCoverage { get; set; }             // Khả năng đảm bảo chi phí vốn (CFO / Chi phí vốn CapEx)
+    public decimal DividendCoverage { get; set; }          // Khả năng chi trả cổ tức (CFO / Cổ tức tiền mặt)
+    public decimal DividendPayoutRatio { get; set; }       // Tỷ lệ chia cổ tức (Cổ tức trên mỗi CP / EPS)
+
+    // 7. Chỉ số định giá (Valuation Multiples)
+    public decimal MarketPrice { get; set; }               // Thị giá cổ phiếu
+    public decimal SharesOutstanding { get; set; }         // Số cổ phiếu đang lưu hành
+    public decimal MarketCap { get; set; }                 // Vốn hóa thị trường (VNĐ)
+    public decimal PB { get; set; }                        // P/B: Thị giá / Giá trị sổ sách
+    public decimal PCF { get; set; }                       // P/CF: Hệ số giá / Dòng tiền (MarketCap / CFO)
+    public decimal PE { get; set; }                        // P/E: Hệ số giá / Thu nhập mỗi cổ phần
+    public decimal PEG { get; set; }                       // PEG: P/E chia cho Tăng trưởng EPS
+    public decimal PS { get; set; }                        // P/S: Hệ số giá / Doanh thu (MarketCap / NetRevenue)
+    public decimal DividendYield { get; set; }             // Tỷ suất cổ tức (Cổ tức mỗi CP / Thị giá)
+
+    // 8. Phân tích cơ cấu chi phí (% trên Doanh thu thuần)
+    public decimal CogsRatio { get; set; }                 // Giá vốn / Doanh thu thuần
+    public decimal SellingExpenseRatio { get; set; }       // Chi phí bán hàng / Doanh thu thuần
+    public decimal AdminExpenseRatio { get; set; }         // Chi phí quản lý DN / Doanh thu thuần
+    public decimal ProfitRatio { get; set; }               // Lợi nhuận / Doanh thu thuần
+
+    // 9. Mô hình phân tích DuPont 3 nhân tố
+    public decimal DuPontNetMargin { get; set; }           // 1. Biên lợi nhuận ròng (%)
+    public decimal DuPontAssetTurnover { get; set; }       // 2. Vòng quay tài sản (vòng/năm)
+    public decimal DuPontFinancialLeverage { get; set; }   // 3. Đòn bẩy tài chính (Assets / Equity)
+    public decimal DuPontROE { get; set; }                 // ROE = Biên LN × Vòng quay TS × Đòn bẩy TC
+
+    // 10. Tỷ lệ cơ cấu vốn
+    public decimal EquityToAssets { get; set; }            // VCSH / Tổng tài sản
+}
+
+/// <summary>
+/// Dòng tổng hợp so sánh các chỉ tiêu chính toàn thị trường (Mỗi mã 1 dòng)
+/// </summary>
+public class MarketSummaryItem
+{
+    public string Ticker { get; set; } = string.Empty;
+    public string CompanyName { get; set; } = string.Empty;
+    public string Exchange { get; set; } = "HOSE";
+    public string Industry { get; set; } = string.Empty;
+    public int Year { get; set; }
+    public string Standard { get; set; } = "Thông tư 99/2025/TT-BTC & TT 200/2014/TT-BTC";
+    public string AuditFirm { get; set; } = "PwC Việt Nam";
+    public string AuditorOpinion { get; set; } = "Chấp nhận toàn phần";
+    public string BalanceStatus { get; set; } = "CÂN ĐỐI (ĐẠT)";
+    public decimal BalanceDiscrepancy { get; set; }
+    public decimal ShortTermAssets { get; set; }
+    public decimal CashAndEquivalents { get; set; }
+    public decimal Inventories { get; set; }
+    public decimal LongTermAssets { get; set; }
+    public decimal FixedAssets { get; set; }
+    public decimal TotalAssets { get; set; }
+    public decimal Liabilities { get; set; }
+    public decimal ShortTermLiabilities { get; set; }
+    public decimal ShortTermDebt { get; set; }
+    public decimal LongTermDebt { get; set; }
+    public decimal Equity { get; set; }
+    public decimal ShareCapital { get; set; }
+    public decimal UndistributedEarnings { get; set; }
+    public decimal TotalResources { get; set; }
+    public decimal NetRevenue { get; set; }
+    public decimal CostOfGoodsSold { get; set; }
+    public decimal GrossProfit { get; set; }
+    public decimal OperatingProfit { get; set; }
+    public decimal ProfitBeforeTax { get; set; }
+    public decimal CurrentTaxExpense { get; set; }
+    public decimal ProfitAfterTax { get; set; }
+    public decimal BasicEarningsPerShare { get; set; }
+    public decimal OperatingCashFlow { get; set; }
+    public decimal InvestingCashFlow { get; set; }
+    public decimal FinancingCashFlow { get; set; }
+    public decimal NetCashFlow { get; set; }
+    public decimal EndingCash { get; set; }
 }
 

@@ -137,13 +137,12 @@ public class DataSyncManager
             int threadId = Environment.CurrentManagedThreadId;
 
             // 1. Tải / lưu file PDF vào thư mục data/downloads/
-            if (downloadPdf)
+            // 1. Kiểm tra tài liệu PDF nếu đã có sẵn trong downloads (không tự tạo file mẫu giả lập)
+            string pdfPath = Path.Combine(_storageConfig.DownloadsDirectory, $"{ticker.ToUpperInvariant()}_BCTC_{year}.pdf");
+            if (!File.Exists(pdfPath))
             {
-                string pdfPath = Path.Combine(_storageConfig.DownloadsDirectory, $"{ticker.ToUpperInvariant()}_BCTC_{year}.pdf");
-                if (!File.Exists(pdfPath))
-                {
-                    await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(pdfPath, ticker.ToUpperInvariant(), year);
-                }
+                var matching = Directory.GetFiles(_storageConfig.DownloadsDirectory, $"*{ticker}*.pdf").FirstOrDefault();
+                if (matching != null) pdfPath = matching;
             }
 
             // 2. Tải và bóc tách dữ liệu

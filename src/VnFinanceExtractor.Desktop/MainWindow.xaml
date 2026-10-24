@@ -207,8 +207,7 @@
 
                                 <!-- Action Buttons -->
                                 <Button Content="⚡ BÓC TÁCH DỮ LIỆU PDF NGAY" Style="{StaticResource ModernBtn}" Margin="0,0,0,8" Click="BtnParsePdf_Click"/>
-                                <Button Content="📁 TỰ ĐỘNG QUÉT &amp; BÓC TÁCH CẢ THƯ MỤC PDF" Style="{StaticResource ModernBtn}" Background="#059669" Margin="0,0,0,8" Click="BtnBatchAutoScan_Click"/>
-                                <Button Content="📄 Nạp File Mẫu Giả Lập FPT 2023" Style="{StaticResource OutlineBtn}" Margin="0,0,0,16" Click="BtnLoadSamplePdf_Click"/>
+                                <Button Content="📁 TỰ ĐỘNG QUÉT &amp; BÓC TÁCH CẢ THƯ MỤC PDF" Style="{StaticResource ModernBtn}" Background="#059669" Margin="0,0,0,16" Click="BtnBatchAutoScan_Click"/>
 
                                 <!-- Metadata Detection Card -->
                                 <Border Background="#111C34" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,14">
@@ -271,21 +270,39 @@
                             <!-- DataGrid Extracted -->
                             <DataGrid x:Name="GridPdfItems" Grid.Row="1">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Mã Số" Binding="{Binding Code}" Width="70">
+                                    <DataGridTextColumn Header="Chỉ Tiêu Báo Cáo Tài Chính" Binding="{Binding ItemName}" Width="*"/>
+                                    <DataGridTextColumn Header="Mã Số" Binding="{Binding ItemCode}" Width="75">
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="FontWeight" Value="Bold"/>
                                                 <Setter Property="Foreground" Value="#38BDF8"/>
+                                                <Setter Property="TextAlignment" Value="Center"/>
                                             </Style>
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>
-                                    <DataGridTextColumn Header="Khoản Mục Báo Cáo Tài Chính (Thông Tư 200)" Binding="{Binding Name}" Width="*"/>
-                                    <DataGridTextColumn Header="Số Tiền Bóc Tách (VNĐ)" Binding="{Binding FormattedValue}" Width="220">
+                                    <DataGridTextColumn Header="Thuyết Minh" Binding="{Binding Note}" Width="90">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="TextAlignment" Value="Center"/>
+                                                <Setter Property="Foreground" Value="#94A3B8"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Số Cuối Kỳ (VNĐ)" Binding="{Binding FormattedCurrentPeriod}" Width="180">
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="TextAlignment" Value="Right"/>
                                                 <Setter Property="FontWeight" Value="SemiBold"/>
                                                 <Setter Property="Foreground" Value="#34D399"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Số Đầu Năm (VNĐ)" Binding="{Binding FormattedPreviousPeriod}" Width="180">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="TextAlignment" Value="Right"/>
+                                                <Setter Property="FontWeight" Value="Normal"/>
+                                                <Setter Property="Foreground" Value="#F8FAFC"/>
                                             </Style>
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>

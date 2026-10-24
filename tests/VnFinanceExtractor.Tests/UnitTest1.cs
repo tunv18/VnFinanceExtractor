@@ -183,13 +183,13 @@ public class FinancialAccountingTests
         Assert.True(File.Exists(excelPath));
         var sheetNames = MiniExcelLibs.MiniExcel.GetSheetNames(excelPath);
         Assert.Equal(4, sheetNames.Count);
-        Assert.Contains("Tình Hình Tài Chính", sheetNames);
+        Assert.Contains("Cân Đối Kế Toán", sheetNames);
         Assert.Contains("Kết Quả Kinh Doanh", sheetNames);
         Assert.Contains("Lưu Chuyển Tiền Tệ", sheetNames);
         Assert.Contains("Ý Kiến Kiểm Toán", sheetNames);
 
-        // Đọc dữ liệu sheet Tình Hình Tài Chính
-        var rows = MiniExcelLibs.MiniExcel.Query(excelPath, sheetName: "Tình Hình Tài Chính").ToList();
+        // Đọc dữ liệu sheet Cân Đối Kế Toán
+        var rows = MiniExcelLibs.MiniExcel.Query(excelPath, sheetName: "Cân Đối Kế Toán").ToList();
         Assert.NotEmpty(rows);
 
         // Dọn dẹp
@@ -222,6 +222,54 @@ public class FinancialAccountingTests
         var rows = MiniExcelLibs.MiniExcel.Query(excelPath, sheetName: "Tổng Hợp Thị Trường BCTC").ToList();
         // Gồm 1 hàng tiêu đề + 3 dòng dữ liệu (mỗi mã 1 dòng)
         Assert.True(rows.Count >= 3);
+
+        // Dọn dẹp
+        if (Directory.Exists(tempDir))
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Comprehensive_Financial_Analysis_Should_Compute_And_Export_Reference_Workbook()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "ref_test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        string excelPath = Path.Combine(tempDir, "VIC_PhanTich_BCTC_ChuyenSau.xlsx");
+
+        var bs = SeedDataHelper.GetSampleBalanceSheet("VIC", 2020, 2);
+        var inc = SeedDataHelper.GetSampleIncomeStatement("VIC", 2020, 2);
+        var cf = SeedDataHelper.GetSampleCashFlow("VIC", 2020, 2);
+
+        var a = FinancialRatioCalculator.ComputeComprehensive(
+            bs, inc, cf,
+            marketPrice: 92700m,
+            sharesOutstanding: 3382430590m,
+            dividendPerShare: 1500m,
+            employees: 65325
+        );
+
+        // Kiểm tra tính toán các chỉ số theo chuẩn mẫu VIC
+        Assert.True(a.CurrentRatio > 0.9m && a.CurrentRatio < 1.1m); // ~0.98x
+        Assert.True(a.GrossMargin > 15m); // ~15.74%
+        Assert.True(a.NetMargin > 3m); // ~3.66%
+        Assert.True(a.ROA > 0);
+        Assert.True(a.ROE > 0);
+        Assert.True(a.DebtToAssets > 65m); // ~71.21%
+        Assert.True(a.DuPontROE > 0);
+
+        // Xuất file theo mẫu tham khảo
+        await DataExporter.ExportReferenceAnalysisWorkbookAsync("VIC", 2020, bs, inc, cf, a, excelPath);
+
+        Assert.True(File.Exists(excelPath));
+        var sheetNames = MiniExcelLibs.MiniExcel.GetSheetNames(excelPath);
+        Assert.Equal(3, sheetNames.Count);
+        Assert.Contains("Bảng Cân Đối Kế Toán", sheetNames);
+        Assert.Contains("Kết Quả Kinh Doanh", sheetNames);
+        Assert.Contains("Phân Tích BCTC Chuyên Sâu", sheetNames);
+
+        var dashboardRows = MiniExcelLibs.MiniExcel.Query(excelPath, sheetName: "Phân Tích BCTC Chuyên Sâu").ToList();
+        Assert.NotEmpty(dashboardRows);
 
         // Dọn dẹp
         if (Directory.Exists(tempDir))

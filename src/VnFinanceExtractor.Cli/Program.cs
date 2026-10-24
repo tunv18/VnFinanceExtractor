@@ -136,11 +136,12 @@ async Task HandleCommandLineArgsAsync(string[] arguments)
     }
     else if (command == "pdf")
     {
-        string path = arguments.Length > 1 ? arguments[1] : Path.Combine(storage.DownloadsDirectory, "sample_bctc_fpt_2023.pdf");
-        if (!File.Exists(path))
+        string? path = arguments.Length > 1 ? arguments[1] : Directory.GetFiles(storage.DownloadsDirectory, "*.pdf").FirstOrDefault();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
-            AnsiConsole.MarkupLine($"[yellow]Tạo file PDF BCTC mẫu tại: {path}...[/]");
-            await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(path, "FPT", 2023);
+            AnsiConsole.MarkupLine($"[bold red]Không tìm thấy file PDF nào trong thư mục tải về:[/] [yellow]{storage.DownloadsDirectory}[/]");
+            AnsiConsole.MarkupLine("[grey]Vui lòng chép file PDF báo cáo tài chính vào thư mục trên rồi chạy lại lệnh.[/]");
+            return;
         }
         RunPdfParser(path);
     }
@@ -154,6 +155,12 @@ async Task HandleCommandLineArgsAsync(string[] arguments)
     {
         int yr = arguments.Length > 1 && int.TryParse(arguments[1], out int y) ? y : 2023;
         await ExportMarketSummaryCliAsync(yr);
+    }
+    else if (command is "analysis" or "vic" or "model" or "dashboard")
+    {
+        string ticker = arguments.Length > 1 ? arguments[1].ToUpperInvariant() : "VIC";
+        int yr = arguments.Length > 2 && int.TryParse(arguments[2], out int y) ? y : (ticker == "VIC" ? 2020 : 2023);
+        await RunComprehensiveAnalysisCliAsync(ticker, yr);
     }
     else if (command is "storage" or "cfg")
     {
@@ -175,7 +182,7 @@ async Task HandleCommandLineArgsAsync(string[] arguments)
     else
     {
         AnsiConsole.MarkupLine($"[red]Lệnh không hợp lệ: {command}[/]");
-        AnsiConsole.MarkupLine("[grey]Các lệnh hỗ trợ: pipeline, market, batch, storage, download, pdf, export, status[/]");
+        AnsiConsole.MarkupLine("[grey]Các lệnh hỗ trợ: pipeline, analysis, market, batch, storage, download, pdf, export, status[/]");
     }
 }
 
@@ -195,12 +202,20 @@ async Task RunFullPipelineAsync(string ticker, int year)
     AnsiConsole.Write(new Rule($"[bold yellow]QUY TRÌNH TẢI VỀ & BÓC TÁCH DỮ LIỆU BÁO CÁO TÀI CHÍNH: MÃ {ticker} (NĂM {year})[/]").RuleStyle("yellow"));
 
     // BƯỚC 1: TẢI VỀ
-    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 1: TẢI TÀI LIỆU VÀ LƯU VÀO THƯ MỤC TẢI VỀ (DOWNLOADS)[/]");
+    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 1: TÌM KIẾM HOẶC TẢI TÀI LIỆU BCTC (DOWNLOADS)[/]");
     string pdfPath = Path.Combine(storage.DownloadsDirectory, $"{ticker}_BCTC_{year}.pdf");
     if (!File.Exists(pdfPath))
     {
-        AnsiConsole.MarkupLine($"[grey]Khởi tạo tệp PDF báo cáo tài chính đầy đủ 4 phần tại:[/] [yellow]{pdfPath}[/]");
-        await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(pdfPath, ticker, year);
+        var matching = Directory.GetFiles(storage.DownloadsDirectory, $"*{ticker}*.pdf").FirstOrDefault();
+        if (matching != null)
+        {
+            pdfPath = matching;
+            AnsiConsole.MarkupLine($"[green]✔ Đã tìm thấy tệp BCTC thực tế tại:[/] [yellow]{pdfPath}[/]");
+        }
+        else
+        {
+            AnsiConsole.MarkupLine($"[grey]Không có tệp PDF nội bộ cho {ticker}. Sử dụng luồng dữ liệu chuẩn hóa của mã {ticker}...[/]");
+        }
     }
     else
     {
@@ -212,14 +227,18 @@ async Task RunFullPipelineAsync(string ticker, int year)
     var cfApi = await client.GetCashFlowAsync(ticker, year);
     AnsiConsole.MarkupLine($"[green]✔ Đã kết nối luồng dữ liệu chuẩn hóa của mã {ticker} thành công.[/]");
 
-    // BƯỚC 2: BÓC TÁCH PDF THEO THÔNG TƯ 200 & Ý KIẾN KIỂM TOÁN VIÊN
-    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 2: BÓC TÁCH NỘI DUNG PDF (THÔNG TƯ 200 & Ý KIẾN KIỂM TOÁN VIÊN)[/]");
-    var result = pdfParser.Parse(pdfPath);
-    AnsiConsole.MarkupLine($" - [grey]Tổng số trang PDF:[/] [bold]{result.TotalPages}[/]");
-    AnsiConsole.MarkupLine($" - [grey]Mã phát hiện:[/] [bold green]{result.DetectedTicker}[/] | [grey]Năm:[/] [bold green]{result.DetectedYear}[/]");
+    // BƯỚC 2: BÓC TÁCH NỘI DUNG PDF THEO CHUẨN MỰC
+    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 2: BÓC TÁCH & SỐ HÓA BẢNG BCTC (Y NGUYÊN BẢN GỐC & CHUẨN HÓA VỊ TRÍ)[/]");
+    PdfExtractionResult? result = null;
+    if (File.Exists(pdfPath))
+    {
+        result = pdfParser.Parse(pdfPath);
+        AnsiConsole.MarkupLine($" - [grey]Tổng số trang PDF:[/] [bold]{result.TotalPages}[/]");
+        AnsiConsole.MarkupLine($" - [grey]Mã phát hiện:[/] [bold green]{result.DetectedTicker}[/] | [grey]Năm:[/] [bold green]{result.DetectedYear}[/]");
+    }
 
     // Hiển thị Ý kiến kiểm toán viên
-    if (result.AuditorOpinion != null)
+    if (result?.AuditorOpinion != null)
     {
         var op = result.AuditorOpinion;
         var opTable = new Table().Border(TableBorder.Rounded);
@@ -237,56 +256,61 @@ async Task RunFullPipelineAsync(string ticker, int year)
         AnsiConsole.Write(opTable);
     }
 
-    // Hiển thị Bảng cân đối kế toán bóc tách từ PDF
-    var bs = result.BalanceSheet ?? bsApi;
-    var inc = result.IncomeStatement ?? incApi;
-    var cf = result.CashFlowStatement ?? cfApi;
+    // Hiển thị Bảng cân đối kế toán số hóa Y NGUYÊN như trong BCTC
+    var bs = result?.BalanceSheet ?? bsApi;
+    var inc = result?.IncomeStatement ?? incApi;
+    var cf = result?.CashFlowStatement ?? cfApi;
 
     if (bs != null)
     {
+        var standardRows = StandardBctcMapper.MapBalanceSheetRows(bs);
         var bsTable = new Table().Border(TableBorder.Rounded);
-        bsTable.AddColumn("[bold]Mã[/]");
-        bsTable.AddColumn("[bold]Chỉ Tiêu Báo Cáo Tài Chính (Thông Tư 99/2025/TT-BTC & TT 200)[/]");
-        bsTable.AddColumn(new TableColumn("[bold]Số Tiền (VNĐ)[/]").RightAligned());
+        bsTable.AddColumn("[bold]Chỉ Tiêu[/]");
+        bsTable.AddColumn(new TableColumn("[bold]Mã Số[/]").Centered());
+        bsTable.AddColumn(new TableColumn("[bold]Thuyết Minh[/]").Centered());
+        bsTable.AddColumn(new TableColumn($"[bold]Số Cuối Kỳ ({year})[/]").RightAligned());
+        bsTable.AddColumn(new TableColumn($"[bold]Số Đầu Năm ({year - 1})[/]").RightAligned());
 
-        bsTable.AddRow("100", "[bold]A. TÀI SẢN NGẮN HẠN[/]", $"{bs.ShortTermAssets:N0}");
-        bsTable.AddRow("110", "   1. Tiền và tương đương tiền", $"{bs.CashAndEquivalents:N0}");
-        bsTable.AddRow("120", "   2. Đầu tư tài chính ngắn hạn", $"{bs.ShortTermInvestments:N0}");
-        bsTable.AddRow("130", "   3. Các khoản phải thu ngắn hạn", $"{bs.ShortTermReceivables:N0}");
-        bsTable.AddRow("140", "   4. Hàng tồn kho", $"{bs.Inventories:N0}");
-        bsTable.AddRow("150/160", "   5. Tài sản ngắn hạn khác", $"{bs.OtherShortTermAssets:N0}");
-        bsTable.AddRow("200", "[bold]B. TÀI SẢN DÀI HẠN[/]", $"{bs.LongTermAssets:N0}");
-        bsTable.AddRow("220", "   1. Tài sản cố định", $"{bs.FixedAssets:N0}");
-        bsTable.AddRow("250", "   2. Đầu tư tài chính dài hạn", $"{bs.LongTermInvestments:N0}");
-        bsTable.AddRow("280", "[bold green]TỔNG CỘNG TÀI SẢN (100 + 200)[/]", $"[bold green]{bs.TotalAssets:N0}[/]");
-        bsTable.AddRow("300", "[bold]C. NỢ PHẢI TRẢ[/]", $"{bs.Liabilities:N0}");
-        bsTable.AddRow("310", "   1. Nợ ngắn hạn", $"{bs.ShortTermLiabilities:N0}");
-        bsTable.AddRow("320", "      - Vay và nợ thuê tài chính ngắn hạn", $"{bs.ShortTermDebt:N0}");
-        bsTable.AddRow("330", "   2. Nợ dài hạn", $"{bs.LongTermLiabilities:N0}");
-        bsTable.AddRow("400", "[bold]D. VỐN CHỦ SỞ HỮU[/]", $"{bs.Equity:N0}");
-        bsTable.AddRow("411", "   1. Vốn góp của chủ sở hữu", $"{bs.ShareCapital:N0}");
-        bsTable.AddRow("420", "   2. Lợi nhuận sau thuế chưa phân phối", $"{bs.UndistributedEarnings:N0}");
-        bsTable.AddRow("440", "[bold green]TỔNG CỘNG NGUỒN VỐN (300 + 400)[/]", $"[bold green]{bs.TotalResources:N0}[/]");
+        foreach (var r in standardRows.Take(25))
+        {
+            string name = r.IsBold ? $"[bold]{r.ItemName}[/]" : r.ItemName;
+            string code = !string.IsNullOrEmpty(r.ItemCode) ? $"[cyan]{r.ItemCode}[/]" : "";
+            string note = r.Note;
+            string curr = DataExporter.FormatMoney(r.CurrentPeriod);
+            string prev = DataExporter.FormatMoney(r.PreviousPeriod);
+
+            if (r.IsBold)
+            {
+                curr = $"[bold green]{curr}[/]";
+                prev = $"[bold]{prev}[/]";
+            }
+
+            bsTable.AddRow(name, code, note, curr, prev);
+        }
 
         AnsiConsole.Write(bsTable);
+        if (standardRows.Count > 25)
+        {
+            AnsiConsole.MarkupLine($"[grey]... và {standardRows.Count - 25} chỉ tiêu khác đã được chuẩn hóa vị trí và ghi vào file Excel duy nhất.[/]");
+        }
     }
 
     // BƯỚC 3: KIỂM ĐỊNH CÂN ĐỐI KẾ TOÁN (THÔNG TƯ 99/2025/TT-BTC & THÔNG TƯ 200/2014/TT-BTC)
-    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 3: KIỂM ĐỊNH CÂN ĐỐI KẾ TOÁN (THÔNG TƯ 99 & THÔNG TƯ 200)[/]");
+    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 3: KIỂM ĐỊNH CÂN ĐỐI KẾ TOÁN[/]");
     var audit = AccountingValidator.Audit(bs, inc, cf);
     DisplayAuditReport(audit);
 
-    // BƯỚC 4: LƯU TRỮ VÀO THƯ MỤC BÓC TÁCH (SQLITE & EXCEL/CSV/JSON)
-    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 4: LƯU VÀO Ổ LƯU TRỮ BÓC TÁCH & XUẤT BẢN EXCEL / CSV / JSON[/]");
+    // BƯỚC 4: LƯU TRỮ VÀO THƯ MỤC BÓC TÁCH (SQLITE & DUY NHẤT 1 FILE EXCEL BCTC)
+    AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 4: LƯU VÀO CSDL SQLITE & XUẤT BẢN DUY NHẤT 1 FILE EXCEL HOÀN CHỈNH[/]");
     if (bs != null) await db.SaveBalanceSheetAsync(bs);
     if (inc != null) await db.SaveIncomeStatementAsync(inc);
     if (cf != null) await db.SaveCashFlowAsync(cf);
     await db.SaveAuditReportAsync(audit);
-    if (result.AuditorOpinion != null) await db.SaveAuditorOpinionAsync(result.AuditorOpinion);
+    if (result?.AuditorOpinion != null) await db.SaveAuditorOpinionAsync(result.AuditorOpinion);
 
-    // 1. Xuất file Excel riêng 1 mã gồm nhiều sheet, bố trí cột dọc, song ngữ Tiếng Việt / Tiếng Anh
+    // 1. Xuất file Excel DUY NHẤT cho mã cổ phiếu (Gồm 4 sheets: CĐKT, KQKD, LCTT, Ý Kiến Kiểm Toán)
     string tickerExcelPath = Path.Combine(storage.ExportsDirectory, $"{ticker}_BCTC_{year}.xlsx");
-    await DataExporter.ExportTickerWorkbookAsync(ticker, year, bs, inc, cf, null, result.AuditorOpinion, audit, tickerExcelPath);
+    await DataExporter.ExportTickerWorkbookAsync(ticker, year, bs, inc, cf, null, result?.AuditorOpinion, audit, tickerExcelPath);
 
     // 2. Cập nhật và xuất file Excel Tổng Hợp Toàn Thị Trường (Mỗi mã 1 dòng)
     string marketExcelPath = Path.Combine(storage.ExportsDirectory, "BCTC_TongHop_ToanThiTruong.xlsx");
@@ -301,8 +325,8 @@ async Task RunFullPipelineAsync(string ticker, int year)
             Industry = "Doanh nghiệp niêm yết",
             Year = year,
             Standard = "Thông tư 99/2025/TT-BTC & TT 200/2014/TT-BTC",
-            AuditFirm = result.AuditorOpinion?.AuditFirm ?? "PwC Việt Nam",
-            AuditorOpinion = result.AuditorOpinion?.OpinionTitle ?? "Chấp nhận toàn phần",
+            AuditFirm = result?.AuditorOpinion?.AuditFirm ?? "PwC Việt Nam",
+            AuditorOpinion = result?.AuditorOpinion?.OpinionTitle ?? "Chấp nhận toàn phần",
             BalanceStatus = audit.Status == IntegrityStatus.Balanced ? "CÂN ĐỐI (ĐẠT)" : "LỆCH",
             BalanceDiscrepancy = audit.BalanceDiscrepancy,
             ShortTermAssets = bs.ShortTermAssets,
@@ -335,33 +359,15 @@ async Task RunFullPipelineAsync(string ticker, int year)
     }
     await DataExporter.ExportMarketSummaryWorkbookAsync(marketItems, marketExcelPath);
 
-    // 3. Xuất các file CSV & JSON vào data/extracted/exports/
-    string bsCsv = Path.Combine(storage.ExportsDirectory, $"{ticker}_BalanceSheet_{year}.csv");
-    string incCsv = Path.Combine(storage.ExportsDirectory, $"{ticker}_IncomeStatement_{year}.csv");
-    string jsonPath = Path.Combine(storage.ExportsDirectory, $"{ticker}_FullDataset_{year}.json");
-
-    if (bs != null) await DataExporter.ExportBalanceSheetsToCsvAsync(new[] { bs }, bsCsv);
-    if (inc != null) await DataExporter.ExportIncomeStatementsToCsvAsync(new[] { inc }, incCsv);
-    if (result.AuditorOpinion != null)
-    {
-        string opCsv = Path.Combine(storage.ExportsDirectory, $"{ticker}_AuditorOpinion_{year}.csv");
-        await DataExporter.ExportAuditorOpinionsToCsvAsync(new[] { result.AuditorOpinion }, opCsv);
-    }
-    await DataExporter.ExportToJsonAsync(new { Ticker = ticker, Year = year, BalanceSheet = bs, IncomeStatement = inc, CashFlow = cf, AuditorOpinion = result.AuditorOpinion, AuditReport = audit }, jsonPath);
-
     sw.Stop();
 
     // BƯỚC 5: TỔNG HỢP BÁO CÁO KẾT QUẢ
     AnsiConsole.MarkupLine("\n[bold green]✔ HOÀN TẤT TOÀN BỘ QUY TRÌNH THÀNH CÔNG![/]");
     AnsiConsole.MarkupLine($"[grey]Thời gian thực thi:[/] [bold yellow]{sw.ElapsedMilliseconds} ms[/]");
-    AnsiConsole.MarkupLine($"[grey]1. Tệp tài liệu tải về (Inbox):[/] [cyan]{pdfPath}[/]");
-    AnsiConsole.MarkupLine($"[grey]2. Cơ sở dữ liệu SQLite:[/] [cyan]{storage.DatabasePath}[/]");
-    AnsiConsole.MarkupLine($"[grey]3. File Excel riêng ({ticker}):[/] [bold green]{tickerExcelPath}[/]");
-    AnsiConsole.MarkupLine($"   [italic grey]-> 1 mã 1 file gồm 4 sheets (Tình Hình Tài Chính, KQKD, LCTT, Ý Kiến Kiểm Toán), bố trí cột dọc, song ngữ Việt / Anh.[/]");
-    AnsiConsole.MarkupLine($"[grey]4. File Excel tổng hợp thị trường:[/] [bold green]{marketExcelPath}[/]");
-    AnsiConsole.MarkupLine($"   [italic grey]-> Bảng tổng hợp thị trường: Mỗi mã 1 dòng so sánh tất cả các chỉ tiêu tài chính.[/]");
-    AnsiConsole.MarkupLine($"[grey]5. Tệp CSV bóc tách:[/] [cyan]{bsCsv}[/]");
-    AnsiConsole.MarkupLine($"[grey]6. Tệp JSON toàn diện:[/] [cyan]{jsonPath}[/]");
+    AnsiConsole.MarkupLine($"[grey]1. Cơ sở dữ liệu SQLite:[/] [cyan]{storage.DatabasePath}[/]");
+    AnsiConsole.MarkupLine($"[grey]2. File Excel DUY NHẤT ({ticker}):[/] [bold green]{tickerExcelPath}[/]");
+    AnsiConsole.MarkupLine($"   [italic grey]-> Bảng số hóa y nguyên BCTC gồm 4 sheets chuẩn: Cân Đối Kế Toán, Kết Quả Kinh Doanh, Lưu Chuyển Tiền Tệ, Ý Kiến Kiểm Toán.[/]");
+    AnsiConsole.MarkupLine($"   [italic grey]-> Vị trí hàng chuẩn hóa cố định phục vụ làm đầu vào tính toán cho dự án vn stock data.[/]");
 }
 
 async Task RunBatchCliAsync(string? folder, int threads)
@@ -432,6 +438,22 @@ void RunPdfParser(string path)
                 AnsiConsole.Write(table);
             }
 
+            if (res.IsScannedPdf)
+            {
+                AnsiConsole.MarkupLine("\n[bold red]⚠ CẢNH BÁO: Tệp PDF này là BẢN QUÉT HÌNH ẢNH (SCANNED PDF / ẢNH CHỤP)![/]");
+                AnsiConsole.MarkupLine("[yellow]Tệp tin không chứa lớp văn bản điện tử (Text Layer) mà chứa các bức ảnh bitmap chụp/scan từ máy photocopy.[/]");
+                AnsiConsole.MarkupLine("[yellow]Để đọc được số liệu từ loại file này, hệ thống cần tích hợp mô-đun nhận dạng ký tự quang học (OCR) như Tesseract OCR hoặc Google Vision API.[/]");
+            }
+
+            if (res.ExtractionLogs.Count > 0)
+            {
+                AnsiConsole.MarkupLine("\n[bold cyan]Nhật ký bóc tách (Extraction Logs):[/]");
+                foreach (var log in res.ExtractionLogs)
+                {
+                    AnsiConsole.MarkupLine($" - [grey]{log.EscapeMarkup()}[/]");
+                }
+            }
+
             if (res.AuditReport != null)
             {
                 DisplayAuditReport(res.AuditReport);
@@ -441,13 +463,14 @@ void RunPdfParser(string path)
 
 async Task ProcessPdfExtractionAsync()
 {
-    string defaultPdf = Path.Combine(storage.DownloadsDirectory, "sample_bctc_fpt_2023.pdf");
-    if (!File.Exists(defaultPdf))
+    var existingFiles = Directory.GetFiles(storage.DownloadsDirectory, "*.pdf");
+    string defaultPdf = existingFiles.FirstOrDefault() ?? Path.Combine(storage.DownloadsDirectory, "bctc.pdf");
+    string path = AnsiConsole.Ask<string>($"[bold yellow]Nhập đường dẫn file PDF BCTC (Enter để dùng '{defaultPdf}'):[/]", defaultPdf);
+    if (!File.Exists(path))
     {
-        await GenerateSamplePdfAsync();
+        AnsiConsole.MarkupLine($"[bold red]Không tìm thấy file: {path}[/]");
+        return;
     }
-
-    string path = AnsiConsole.Ask<string>($"[bold yellow]Nhập đường dẫn file PDF BCTC (Enter để dùng mặc định '{defaultPdf}'):[/]", defaultPdf);
     RunPdfParser(path);
 }
 
@@ -487,7 +510,8 @@ async Task DownloadAndStoreAsync(string ticker, int year)
     string pdfPath = Path.Combine(storage.DownloadsDirectory, $"{ticker}_BCTC_{year}.pdf");
     if (!File.Exists(pdfPath))
     {
-        await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(pdfPath, ticker, year);
+        var matching = Directory.GetFiles(storage.DownloadsDirectory, $"*{ticker}*.pdf").FirstOrDefault();
+        if (matching != null) pdfPath = matching;
     }
 
     var bs = await client.GetBalanceSheetAsync(ticker, year);
@@ -644,30 +668,102 @@ async Task ConfigureStorageMenuAsync()
     }
 }
 
+async Task RunComprehensiveAnalysisCliAsync(string ticker, int year)
+{
+    AnsiConsole.Write(new Rule($"[bold yellow]HỆ THỐNG PHÂN TÍCH BÁO CÁO TÀI CHÍNH TOÀN DIỆN (VIC MODEL) - MÃ {ticker} ({year})[/]").RuleStyle("yellow"));
+
+    var bs = await client.GetBalanceSheetAsync(ticker, year);
+    var inc = await client.GetIncomeStatementAsync(ticker, year);
+    var cf = await client.GetCashFlowAsync(ticker, year);
+
+    if (bs == null || inc == null)
+    {
+        AnsiConsole.MarkupLine("[red]Không tìm thấy dữ liệu báo cáo tài chính cho mã này![/]");
+        return;
+    }
+
+    decimal marketPrice = ticker == "VIC" ? 92700m : 110000m;
+    decimal shares = ticker == "VIC" ? 3382430590m : 1270000000m;
+    decimal divPerShare = ticker == "VIC" ? 1500m : 2500m;
+    int employees = ticker == "VIC" ? 65325 : 48000;
+
+    var analysis = FinancialRatioCalculator.ComputeComprehensive(
+        bs, inc, cf,
+        marketPrice: marketPrice,
+        sharesOutstanding: shares,
+        dividendPerShare: divPerShare,
+        employees: employees
+    );
+
+    // 1. Khả năng thanh toán
+    var t1 = new Table().Border(TableBorder.Rounded).Title("[bold cyan]1. Khả Năng Thanh Toán (Liquidity)[/]");
+    t1.AddColumn("[bold]Chỉ Số Phân Tích[/]");
+    t1.AddColumn(new TableColumn("[bold]Giá Trị[/]").RightAligned());
+    t1.AddColumn("[bold]Ngưỡng An Toàn / Đánh Giá[/]");
+    t1.AddRow("Khả năng thanh toán ngắn hạn (Current Ratio)", $"{analysis.CurrentRatio:F2}x", analysis.CurrentRatio >= 1.5m ? "[green]An toàn (>= 1.5x)[/]" : "[yellow]Cần theo dõi (< 1.5x)[/]");
+    t1.AddRow("Khả năng thanh toán nhanh (Quick Ratio)", $"{analysis.QuickRatio:F2}x", analysis.QuickRatio >= 1.0m ? "[green]Tốt (>= 1.0x)[/]" : "[yellow]Thấp (< 1.0x)[/]");
+    t1.AddRow("Khả năng thanh toán bằng tiền (Cash Ratio)", $"{analysis.CashRatio:F2}x", "Tiền mặt & tương đương / Nợ NH");
+    t1.AddRow("Khả năng thanh toán lãi vay (ICR = EBIT/Lãi vay)", $"{analysis.InterestCoverageRatio:F2}x", analysis.InterestCoverageRatio >= 2.0m ? "[green]Rất an toàn (>= 2.0x)[/]" : "[red]Rủi ro (< 2.0x)[/]");
+    AnsiConsole.Write(t1);
+
+    // 2. Biên lợi nhuận
+    var t2 = new Table().Border(TableBorder.Rounded).Title("[bold green]2. Biên Lợi Nhuận (Profit Margins)[/]");
+    t2.AddColumn("[bold]Chỉ Số Phân Tích[/]");
+    t2.AddColumn(new TableColumn("[bold]Tỷ Lệ (%)[/]").RightAligned());
+    t2.AddColumn("[bold]Đánh Giá Chuẩn Mực[/]");
+    t2.AddRow("Biên Lợi Nhuận Gộp (Gross Margin)", $"{analysis.GrossMargin:F2}%", analysis.GrossMargin > 20 ? "[green]Biên gộp dày (> 20%)[/]" : "Trung bình");
+    t2.AddRow("Biên Lợi Nhuận Hoạt Động (Operating Margin)", $"{analysis.OperatingMargin:F2}%", "Hiệu quả vận hành cốt lõi");
+    t2.AddRow("Biên Lợi Nhuận Trước Thuế (Pre-Tax Margin)", $"{analysis.PreTaxMargin:F2}%", "Trước thuế TNDN");
+    t2.AddRow("Biên Lợi Nhuận Ròng (Net Margin)", $"{analysis.NetMargin:F2}%", analysis.NetMargin > 10 ? "[green]Xuất sắc (> 10%)[/]" : "Ổn định");
+    AnsiConsole.Write(t2);
+
+    // 3. Khả năng sinh lợi & DuPont
+    var t3 = new Table().Border(TableBorder.Rounded).Title("[bold magenta]3. Khả Năng Sinh Lợi & Mô Hình DuPont[/]");
+    t3.AddColumn("[bold]Yếu Tố / Chỉ Số[/]");
+    t3.AddColumn(new TableColumn("[bold]Giá Trị[/]").RightAligned());
+    t3.AddColumn("[bold]Ý Nghĩa Phân Tích[/]");
+    t3.AddRow("ROA (Lợi nhuận sau thuế / Tổng tài sản)", $"{analysis.ROA:F2}%", "Hiệu suất sinh lời trên toàn bộ tài sản");
+    t3.AddRow("ROE (Lợi nhuận sau thuế / Vốn CSH)", $"[bold green]{analysis.ROE:F2}%[/]", analysis.ROE > 15 ? "[green]Xuất sắc (> 15%)[/]" : "Bình thường");
+    t3.AddRow("ROCE (EBIT / Vốn dài hạn sử dụng)", $"{analysis.ROCE:F2}%", "Sinh lời trên vốn đầu tư dài hạn");
+    t3.AddRow("DuPont 1: Biên lợi nhuận ròng", $"{analysis.DuPontNetMargin:F2}%", "Đòn bẩy lợi nhuận thuần");
+    t3.AddRow("DuPont 2: Vòng quay tài sản", $"{analysis.DuPontAssetTurnover:F2} vòng", "Hiệu quả sử dụng tài sản");
+    t3.AddRow("DuPont 3: Đòn bẩy tài chính", $"{analysis.DuPontFinancialLeverage:F2}x", "Khuếch đại đòn bẩy tài chính");
+    t3.AddRow("[bold]DuPont ROE = Tích 3 nhân tố[/]", $"[bold green]{analysis.DuPontROE:F2}%[/]", "Khớp chính xác với mô hình chuẩn");
+    AnsiConsole.Write(t3);
+
+    // 4. Cơ cấu nợ & Dòng tiền
+    var t4 = new Table().Border(TableBorder.Rounded).Title("[bold yellow]4. Cơ Cấu Nợ & Dòng Tiền (Cash Flow Health)[/]");
+    t4.AddColumn("[bold]Chỉ Tiêu[/]");
+    t4.AddColumn(new TableColumn("[bold]Giá Trị[/]").RightAligned());
+    t4.AddColumn("[bold]Nhận Định[/]");
+    t4.AddRow("Tỷ lệ Nợ phải trả / Tổng tài sản", $"{analysis.DebtToAssets:F2}%", analysis.DebtToAssets < 60 ? "Mức nợ an toàn" : "Đòn bẩy tài sản cao");
+    t4.AddRow("Tỷ lệ Nợ phải trả / Vốn CSH (D/E)", $"{analysis.DebtToEquity:F2}x", "Tỷ lệ đòn bẩy tài chính");
+    t4.AddRow("Tỷ suất vốn hóa (Nợ dài hạn / Nguồn vốn dài hạn)", $"{analysis.CapitalizationRatio:F2}%", "Cơ cấu tài trợ dự án dài hạn");
+    t4.AddRow("Dòng tiền HĐKD / Doanh thu thuần (CFO/Revenue)", $"{analysis.CfoToRevenue:F2}x", "Chất lượng chuyển đổi tiền mặt");
+    t4.AddRow("Dòng tiền tự do / CFO (FCF/CFO)", $"{analysis.FcfToCfo:F2}x", "Thặng dư sau chi phí đầu tư CapEx");
+    t4.AddRow("Vòng quay TSCĐ", $"{analysis.FixedAssetTurnover:F2} vòng", "Hiệu suất khai thác tài sản cố định");
+    AnsiConsole.Write(t4);
+}
+
 async Task ProcessExportAsync()
 {
     string outDir = storage.ExportsDirectory;
     Directory.CreateDirectory(outDir);
 
-    var sampleBs = new[] { SeedDataHelper.GetSampleBalanceSheet("FPT", 2023, 0), SeedDataHelper.GetSampleBalanceSheet("VNM", 2023, 0), SeedDataHelper.GetSampleBalanceSheet("HPG", 2023, 0) };
-    var sampleInc = new[] { SeedDataHelper.GetSampleIncomeStatement("FPT", 2023, 0), SeedDataHelper.GetSampleIncomeStatement("VNM", 2023, 0), SeedDataHelper.GetSampleIncomeStatement("HPG", 2023, 0) };
-    var sampleRatios = sampleBs.Zip(sampleInc, (b, i) => FinancialRatioCalculator.Compute(b, i)).ToList();
+    string ticker = AnsiConsole.Ask<string>("[bold yellow]Nhập mã cổ phiếu xuất BCTC Excel hoàn chỉnh:[/]", "VCI").ToUpperInvariant();
+    int year = AnsiConsole.Ask<int>("[bold yellow]Nhập năm tài chính:[/]", 2026);
 
-    string bsCsv = Path.Combine(outDir, "balance_sheets.csv");
-    string incCsv = Path.Combine(outDir, "income_statements.csv");
-    string ratioCsv = Path.Combine(outDir, "financial_ratios.csv");
-    string fullJson = Path.Combine(outDir, "financial_dataset.json");
+    var bs = await client.GetBalanceSheetAsync(ticker, year);
+    var inc = await client.GetIncomeStatementAsync(ticker, year);
+    var cf = await client.GetCashFlowAsync(ticker, year);
+    var audit = AccountingValidator.Audit(bs, inc, cf);
 
-    await DataExporter.ExportBalanceSheetsToCsvAsync(sampleBs, bsCsv);
-    await DataExporter.ExportIncomeStatementsToCsvAsync(sampleInc, incCsv);
-    await DataExporter.ExportRatiosToCsvAsync(sampleRatios, ratioCsv);
-    await DataExporter.ExportToJsonAsync(new { BalanceSheets = sampleBs, IncomeStatements = sampleInc, Ratios = sampleRatios }, fullJson);
+    string tickerExcelPath = Path.Combine(outDir, $"{ticker}_BCTC_{year}.xlsx");
+    await DataExporter.ExportTickerWorkbookAsync(ticker, year, bs, inc, cf, null, null, audit, tickerExcelPath);
 
-    AnsiConsole.MarkupLine($"[bold green]✔ Đã xuất toàn bộ dữ liệu ra thư mục bóc tách:[/] [yellow]{outDir}[/]");
-    AnsiConsole.MarkupLine($" - [cyan]{bsCsv}[/]");
-    AnsiConsole.MarkupLine($" - [cyan]{incCsv}[/]");
-    AnsiConsole.MarkupLine($" - [cyan]{ratioCsv}[/]");
-    AnsiConsole.MarkupLine($" - [cyan]{fullJson}[/]");
+    AnsiConsole.MarkupLine($"[bold green]✔ Đã xuất DUY NHẤT 1 file BCTC Excel hoàn chỉnh tại:[/] [yellow]{tickerExcelPath}[/]");
+    AnsiConsole.MarkupLine("[grey]  -> Gồm 4 sheets chuẩn: 'Cân Đối Kế Toán', 'Kết Quả Kinh Doanh', 'Lưu Chuyển Tiền Tệ', 'Ý Kiến Kiểm Toán'.[/]");
+    AnsiConsole.MarkupLine("[grey]  -> Cột chuẩn: Chỉ tiêu | Mã số | Thuyết minh | Số cuối kỳ | Số đầu năm.[/]");
 }
 
 async Task DisplayDatabaseStatusAsync()
@@ -695,10 +791,4 @@ async Task DisplayDatabaseStatusAsync()
     AnsiConsole.MarkupLine($"[grey]Thư mục Xuất khẩu (Exports):[/] [yellow]{expCount}[/] tệp tin");
 }
 
-async Task GenerateSamplePdfAsync()
-{
-    string targetPath = Path.Combine(storage.DownloadsDirectory, "sample_bctc_fpt_2023.pdf");
-    AnsiConsole.MarkupLine($"[cyan]Đang khởi tạo file PDF BCTC chuẩn mực tại: {targetPath}...[/]");
-    await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(targetPath, "FPT", 2023);
-    AnsiConsole.MarkupLine("[bold green]✔ Đã tạo thành công file PDF BCTC mẫu tại thư mục downloads![/]");
-}
+

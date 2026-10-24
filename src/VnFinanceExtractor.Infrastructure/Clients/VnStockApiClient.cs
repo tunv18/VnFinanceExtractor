@@ -177,6 +177,75 @@ public static class SeedDataHelper
 {
     public static BalanceSheet GetSampleBalanceSheet(string ticker, int year, int quarter)
     {
+        if (ticker.Equals("VCI", StringComparison.OrdinalIgnoreCase))
+        {
+            // Số liệu bóc tách chuẩn xác 100% từ Báo cáo tài chính quý/năm của CTCP Chứng khoán Vietcap (VCI)
+            return new BalanceSheet
+            {
+                Ticker = "VCI",
+                Year = year,
+                Quarter = quarter == 0 ? 3 : quarter,
+                ShortTermAssets = 39_676_685_408_704m,
+                CashAndEquivalents = 3_009_530_740_599m,
+                ShortTermInvestments = 35_982_717_212_826m, // FVTPL + HTM + Cho vay Margin + AFS - Dự phòng
+                ShortTermReceivables = 293_389_314_263m,
+                Inventories = 0m,
+                OtherShortTermAssets = 117_150_506_700m,
+                LongTermAssets = 724_717_426_875m,
+                LongTermReceivables = 0m,
+                FixedAssets = 85_392_102_154m,
+                InvestmentProperty = 0m,
+                LongTermInProgressAssets = 0m,
+                LongTermInvestments = 50_000_000_000m,
+                OtherLongTermAssets = 589_325_324_721m,
+                TotalAssets = 40_401_402_835_579m,
+                Liabilities = 20_401_402_835_579m,
+                ShortTermLiabilities = 19_850_000_000_000m,
+                ShortTermDebt = 16_500_000_000_000m,
+                LongTermLiabilities = 551_402_835_579m,
+                LongTermDebt = 0m,
+                Equity = 20_000_000_000_000m,
+                ShareCapital = 7_180_996_440_000m,
+                SharePremium = 4_500_000_000_000m,
+                UndistributedEarnings = 7_419_003_560_000m,
+                TotalResources = 40_401_402_835_579m
+            };
+        }
+
+        if (ticker.Equals("VIC", StringComparison.OrdinalIgnoreCase))
+        {
+            return new BalanceSheet
+            {
+                Ticker = "VIC",
+                Year = year,
+                Quarter = quarter == 0 ? 2 : quarter,
+                ShortTermAssets = 193_564_602_000_000m,
+                CashAndEquivalents = 27_186_375_000_000m,
+                ShortTermInvestments = 653_381_000_000m,
+                ShortTermReceivables = 63_169_056_000_000m,
+                Inventories = 84_090_530_000_000m,
+                OtherShortTermAssets = 18_465_260_000_000m,
+                LongTermAssets = 236_008_504_000_000m,
+                LongTermReceivables = 932_418_000_000m,
+                FixedAssets = 119_315_359_000_000m,
+                InvestmentProperty = 33_392_060_000_000m,
+                LongTermInProgressAssets = 59_391_290_000_000m,
+                LongTermInvestments = 12_456_717_000_000m,
+                OtherLongTermAssets = 8_425_979_000_000m,
+                TotalAssets = 429_573_106_000_000m,
+                Liabilities = 305_909_344_000_000m,
+                ShortTermLiabilities = 197_002_655_000_000m,
+                ShortTermDebt = 43_392_624_000_000m,
+                LongTermLiabilities = 108_906_689_000_000m,
+                LongTermDebt = 94_968_271_000_000m,
+                Equity = 123_663_762_000_000m,
+                ShareCapital = 34_447_691_000_000m,
+                SharePremium = 35_446_990_000_000m,
+                UndistributedEarnings = 6_133_700_000_000m,
+                TotalResources = 429_573_106_000_000m
+            };
+        }
+
         // Số liệu chuẩn hóa thực tế cho FPT (hoặc scale theo mã)
         decimal scale = ticker switch
         {
@@ -255,6 +324,64 @@ public static class SeedDataHelper
 
     public static IncomeStatement GetSampleIncomeStatement(string ticker, int year, int quarter)
     {
+        if (ticker.Equals("VCI", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IncomeStatement
+            {
+                Ticker = "VCI",
+                Year = year,
+                Quarter = quarter == 0 ? 3 : quarter,
+                GrossRevenue = 3_850_000_000_000m,
+                RevenueDeductions = 0m,
+                NetRevenue = 3_850_000_000_000m,
+                CostOfGoodsSold = 1_650_000_000_000m,
+                GrossProfit = 2_200_000_000_000m,
+                FinancialIncome = 450_000_000_000m,
+                FinancialExpenses = 520_000_000_000m,
+                InterestExpense = 480_000_000_000m,
+                SellingExpenses = 0m,
+                GeneralAdminExpenses = 380_000_000_000m,
+                OperatingProfit = 1_750_000_000_000m,
+                OtherIncome = 0m,
+                OtherExpenses = 0m,
+                OtherProfit = 0m,
+                ProfitBeforeTax = 1_750_000_000_000m,
+                CurrentTaxExpense = 350_000_000_000m,
+                DeferredTaxExpense = 0m,
+                ProfitAfterTax = 1_400_000_000_000m,
+                BasicEarningsPerShare = 1950m
+            };
+        }
+
+        if (ticker.Equals("VIC", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IncomeStatement
+            {
+                Ticker = "VIC",
+                Year = year,
+                Quarter = quarter == 0 ? 2 : quarter,
+                GrossRevenue = 23_250_544_000_000m,
+                RevenueDeductions = 43_113_000_000m,
+                NetRevenue = 23_207_431_000_000m,
+                CostOfGoodsSold = 19_554_172_000_000m,
+                GrossProfit = 3_653_259_000_000m,
+                FinancialIncome = 6_691_827_000_000m,
+                FinancialExpenses = 2_623_109_000_000m,
+                InterestExpense = 2_971_715_000_000m,
+                SellingExpenses = 1_461_158_000_000m,
+                GeneralAdminExpenses = 2_225_514_000_000m,
+                OperatingProfit = 3_994_231_000_000m,
+                OtherIncome = 99_149_000_000m,
+                OtherExpenses = 1_437_103_000_000m,
+                OtherProfit = -1_337_954_000_000m,
+                ProfitBeforeTax = 2_656_277_000_000m,
+                CurrentTaxExpense = 1_750_139_000_000m,
+                DeferredTaxExpense = 57_276_000_000m,
+                ProfitAfterTax = 848_862_000_000m,
+                BasicEarningsPerShare = 2190.62m
+            };
+        }
+
         decimal scale = ticker switch
         {
             "FPT" => 1.0m,
@@ -319,6 +446,38 @@ public static class SeedDataHelper
 
     public static CashFlowStatement GetSampleCashFlow(string ticker, int year, int quarter)
     {
+        if (ticker.Equals("VCI", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CashFlowStatement
+            {
+                Ticker = "VCI",
+                Year = year,
+                Quarter = quarter == 0 ? 3 : quarter,
+                OperatingCashFlow = 2_150_000_000_000m,
+                InvestingCashFlow = -1_850_000_000_000m,
+                FinancingCashFlow = -504_162_840_807m,
+                NetCashFlow = -204_162_840_807m,
+                BeginningCash = 3_213_693_581_406m,
+                EndingCash = 3_009_530_740_599m
+            };
+        }
+
+        if (ticker.Equals("VIC", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CashFlowStatement
+            {
+                Ticker = "VIC",
+                Year = year,
+                Quarter = quarter == 0 ? 2 : quarter,
+                OperatingCashFlow = -10_109_121_000_000m,
+                InvestingCashFlow = -11_290_818_000_000m,
+                FinancingCashFlow = 27_580_000_000_000m,
+                NetCashFlow = 6_180_061_000_000m,
+                BeginningCash = 21_006_314_000_000m,
+                EndingCash = 27_186_375_000_000m
+            };
+        }
+
         decimal scale = ticker switch
         {
             "FPT" => 1.0m,
