@@ -1149,7 +1149,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.ticker,p.year,p.quarter,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " AS current_stamp FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
         using var reader = await command.ExecuteReaderAsync(ct);
         var periods = new HashSet<(string, ReportPeriod)>();
         while (await reader.ReadAsync(ct))
@@ -1201,7 +1201,12 @@ public class SqliteDatabase
     {
         int ordinal = reader.GetOrdinal(column);
         if (reader.IsDBNull(ordinal)) return new();
-        try { return JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new(); }
+        try
+        {
+            var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
+            if (proof.ExtractionVersion is not ("pdf-v5" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            return proof;
+        }
         catch (JsonException) { return new(); }
     }
 
@@ -1352,7 +1357,7 @@ public class SqliteDatabase
             if (item.BalanceDiscrepancy.HasValue)
                 item.BalanceStatus = item.BalanceDiscrepancy == 0 ? "CÂN ĐỐI" : "Có chênh lệch — đối chiếu PDF";
             var notes = new List<string>();
-            if (be.Fields.Count == 0) notes.Add("Dữ liệu cũ chưa lưu bằng chứng từng chỉ tiêu; cần số hóa lại PDF");
+            if (be.Fields.Count == 0 || be.ExtractionVersion == "legacy") notes.Add("Bộ đọc cũ/chưa có bằng chứng phiên bản hiện tại; cần số hóa lại PDF hoặc xác minh nhập tay");
             if (item.IncomeStatementSource.Length == 0) notes.Add("Thiếu KQKD cùng PDF/kỳ");
             if (item.CashFlowSource.Length == 0) notes.Add("Thiếu LCTT cùng PDF/kỳ");
             if (item.Quarter > 0) notes.Add("KQKD/LCTT quý hay lũy kế chưa xác minh; không thường niên hóa");
@@ -1381,7 +1386,7 @@ public class SqliteDatabase
             item.BalanceStatus = !item.BalanceDiscrepancy.HasValue ? "Chưa đủ dữ liệu kiểm định"
                 : item.BalanceDiscrepancy == 0 ? "CÂN ĐỐI" : "Có chênh lệch — đối chiếu nguồn";
             int unverified = item.BalanceEvidence.UnverifiedFields.Count + item.IncomeEvidence.UnverifiedFields.Count + item.CashFlowEvidence.UnverifiedFields.Count;
-            if (unverified > 0) item.DataNotes += $"; {unverified} ô OCR chưa xác minh, giữ trống trong tổng hợp/chỉ số";
+            if (unverified > 0) item.DataNotes += $"; {unverified} ô OCR/dữ liệu cũ chưa xác minh, giữ trống trong tổng hợp/chỉ số";
         }
         var companyMetadata = SymbolUniverse.ToCompanies(items.Select(m => m.Ticker).Distinct()).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
         foreach (var item in items)

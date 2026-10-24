@@ -553,7 +553,7 @@ void RunPdfParser(string path)
         });
 }
 
-async Task ProcessPdfExtractionAsync()
+Task ProcessPdfExtractionAsync()
 {
     var existingFiles = Directory.GetFiles(storage.DownloadsDirectory, "*.pdf");
     string defaultPdf = existingFiles.FirstOrDefault() ?? Path.Combine(storage.DownloadsDirectory, "bctc.pdf");
@@ -561,9 +561,10 @@ async Task ProcessPdfExtractionAsync()
     if (!File.Exists(path))
     {
         AnsiConsole.MarkupLine($"[bold red]Không tìm thấy file: {path}[/]");
-        return;
+        return Task.CompletedTask;
     }
     RunPdfParser(path);
+    return Task.CompletedTask;
 }
 
 async Task DownloadAndStoreAsync(string ticker, int year)

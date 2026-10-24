@@ -125,7 +125,7 @@ Mỗi chỉ tiêu mới lưu bằng chứng đã bóc tách vào SQLite. Không 
 
 Bản Desktop bám bố cục ảnh tham chiếu: điều hướng xám đậm, vùng dữ liệu sáng, tab ngang theo chức năng và nút thao tác xanh lá. Tổng quan có ba dải chỉ tiêu cam/xanh dương/xanh lá; các trang bảng dữ liệu ẩn dải này để dành diện tích cho bảng. Thanh công cụ cập nhật phạm vi 8 quý / 5 năm và tải theo mã; tải full đã ẩn và vô hiệu hóa. Ô tìm mã hỗ trợ **Ctrl+K**. Tổng quan hiển thị doanh thu, LNST, tỷ suất trên VCSH và tổng tài sản từ các trường đã xác minh; đơn vị được rút gọn theo triệu/tỷ VNĐ khi biết hệ số quy đổi. Bảng báo cáo có cột chỉ tiêu cố định, số căn phải và dòng tổng phân cấp. Các màn hình chưa có dữ liệu hiển thị hướng dẫn thay vì số liệu mẫu.
 
-Bảng chỉ số dùng cùng `ComputeSummary` với file Excel tổng hợp. Nguồn/phạm vi/đơn vị chưa đủ thì giữ trống; không hiển thị Altman Z như một kết luận mặc định. Đã biên dịch chéo WPF trên Linux; cần Windows để kiểm tra hiển thị thực tế và tương tác bàn phím/chuột.
+Bảng chỉ số dùng cùng `ComputeSummary` với file Excel tổng hợp. Nguồn/phạm vi/đơn vị chưa đủ thì giữ trống; không hiển thị Altman Z như một kết luận mặc định. Đã biên dịch chéo trên Linux và chạy kiểm tra khởi tạo WPF/SQLite trên Windows Server 2022; chưa kiểm tra tương tác bàn phím/chuột trực tiếp trên Windows 11.
 
 ### Tab chức năng và vùng dữ liệu chính
 
@@ -203,7 +203,7 @@ Không tự xóa PDF. Chỉ kỳ được xác nhận đủ 50 trường kỳ hi
 
 Các kiểm thử thiếu dữ liệu/ánh xạ/chống số giả chạy độc lập. `VNFINANCE_TEST_SCANNED_PDF` nhận PDF scan thật. `VNFINANCE_TEST_OCR_CAPTURE` nhận JSON OCR thật có `SourcePdf`, `Sha256`, `Pages` để kiểm tra luồng OCR → xác minh từng ô → SQLite → Excel/Desktop → giữ số sau khi xóa bản sao PDF. Không tạo PDF hoặc số liệu tài chính mẫu. `VNFINANCE_TEST_LIVE_SOURCES=1` bật kiểm thử website thật, tách khỏi kiểm thử ổn định để lỗi mạng không bị hiểu thành kiểm định số liệu thành công.
 
-Đã kiểm tra luồng dữ liệu với PDF FPT 2024 thật và bản OCR từ các trang nguồn, đối chiếu SHA-256. OCR Windows và giao diện WPF mới chỉ biên dịch chéo trên Linux; cần Windows để kiểm tra chạy thực tế. Chưa đo hiệu năng trên kho 20 GB ở máy người dùng, không cam kết hệ số tăng tốc hoặc độ chính xác tuyệt đối trên toàn bộ kho chưa được cung cấp.
+Đã kiểm tra luồng dữ liệu với PDF FPT 2024 thật và bản OCR từ các trang nguồn, đối chiếu SHA-256. Đã khởi tạo thành công EXE/WPF/SQLite trên Windows Server 2022 trong GitHub Actions; chưa kiểm thử trực tiếp OCR tích hợp/ngôn ngữ và tương tác trên Windows 11. Chưa đo hiệu năng trên kho 20 GB ở máy người dùng, không cam kết hệ số tăng tốc hoặc độ chính xác tuyệt đối trên toàn bộ kho chưa được cung cấp.
 
 Độ đầy đủ 50 trường kỳ hiện tại không xác nhận toàn bộ thuyết minh hoặc các cột so sánh OCR. Nếu cần giữ khả năng đối chiếu nguyên bản các phần đó, cần lưu PDF/bản sao gốc; các cột OCR còn lại vẫn ghi rõ chưa xác minh.
 
@@ -213,3 +213,7 @@ Khởi động không tự quét lại toàn bộ kho PDF cũ 20 GB. Với PDF �
 Workflow **Windows build and startup check** chạy thủ công (`workflow_dispatch`), biên dịch bản kèm runtime, kiểm thử dữ liệu và khởi tạo EXE/WPF trên Windows Server 2022 bằng `--smoke-test`. Chế độ này dùng thư mục kiểm thử riêng, bỏ tự quét/tải mạng và không sinh số liệu tài chính; marker chỉ ghi ứng dụng đã khởi tạo. Kiểm tra này không thay thế kiểm thử OCR/ngôn ngữ và tương tác trực tiếp trên Windows 11.
 
 JSON trích xuất lưu SHA-256 của PDF gốc (tính một lần khi số hóa, không băm lại cả kho ở mỗi lượt giám sát). Hồ sơ lưu trữ gắn phiên bản của dữ liệu/PDF/nhập tay hiện tại; thay nguồn hoặc sửa số liệu làm mất hiệu lực xác nhận cũ cho đến khi xuất/kiểm định lại. Đường dẫn bản xuất được lưu tương đối với database để hỗ trợ di chuyển nguyên thư mục dữ liệu.
+
+Kiểm chứng Windows: [workflow chạy thành công tại commit 77ebd9c](https://github.com/tunv18/VnFinanceExtractor/actions/runs/40125337798), có artifact `VnFinance-Windows-x64-Portable`. Bản này đã chạy kiểm tra khởi động thật trên Windows Server 2022; không đồng nghĩa đã kiểm tra đầy đủ dữ liệu/OCR của máy người dùng.
+
+Khi nâng cấp từ bộ đọc cũ, các trường chưa có `ExtractionVersion` hiện tại được đánh dấu chưa xác minh, kể cả trường cũ từng được tự suy tổng. Chúng không xuất thành số đã xác minh trong file tổng hợp/chỉ số cho đến khi quét PDF lại hoặc được xác nhận nhập tay. Đây là bước đọc lại một lần, không phải yêu cầu tải lại PDF đang có. Khi cập nhật chương trình, giữ nguyên thư mục `data`, SQLite, cấu hình và danh sách mã riêng.

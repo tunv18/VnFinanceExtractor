@@ -223,6 +223,17 @@ public class RealOcrWorkflowTests
             var pending = Assert.Single(await db.GetMarketSummaryItemsAsync());
             Assert.Null(pending.TotalAssets); Assert.Empty(await db.GetArchivedPeriodsAsync());
             Assert.All(FinancialRatioCalculator.ComputeSummary(pending).Values, value => Assert.Null(value));
+            // Recreate only the metadata shape of an older database around actual OCR values, not fake financial amounts.
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + config.DatabasePath))
+            {
+                await connection.OpenAsync(); using var command = connection.CreateCommand();
+                command.CommandText = "UPDATE balance_sheets SET evidence_json=json_remove(evidence_json,'$.ExtractionVersion','$.UnverifiedFields');";
+                await command.ExecuteNonQueryAsync();
+            }
+            var legacy = Assert.Single(await db.GetMarketSummaryItemsAsync());
+            Assert.Equal("legacy", legacy.BalanceEvidence.ExtractionVersion);
+            Assert.Contains(nameof(BalanceSheet.TotalAssets), legacy.BalanceEvidence.UnverifiedFields);
+            Assert.Null(legacy.TotalAssets);
             // Confirm one value actually read from the provided PDF, never a synthetic fixture amount.
             var proof = converted.BalanceSheet.Evidence;
             Assert.True(proof.UnitMultiplier > 0); Assert.True(proof.Scope is "Hợp nhất" or "Riêng lẻ");

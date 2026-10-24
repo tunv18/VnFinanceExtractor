@@ -1581,7 +1581,7 @@ public partial class MainWindow : Window
                 await DataExporter.ExportTickerWorkbookAsync(ticker, period.Year, bs, income, cash, null, null, null, workbook, current, prior);
                 await DataExporter.ExportToJsonAsync(new { BalanceSheet = bs, IncomeStatement = income, CashFlow = cash, Sources = await _database.GetSupplementsAsync(ticker) }, snapshot);
                 var quality = VnFinanceExtractor.Core.Validation.ExtractionCompleteness.Assess(bs, income, cash);
-                await _database.SaveDigitalizationArchiveAsync("MANUAL:" + ticker + ":" + period.Code, ticker, period, quality.IsComplete, workbook, snapshot, "manual-v1", basisStamp);
+                await _database.SaveDigitalizationArchiveAsync("MANUAL:" + ticker + ":" + period.Code, ticker, period, quality.IsComplete, workbook, snapshot, "manual-v2", basisStamp);
             });
             bool synced = await _digitalizer.RefreshMasterWorkbookAsync(_lifetime.Token);
             await RefreshAfterDigitalizeAsync(ticker);

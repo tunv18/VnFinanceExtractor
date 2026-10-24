@@ -31,6 +31,7 @@ public static class FinancialSupplementMerger
         property.SetValue(target, normalized);
         if (evidence.UnitMultiplier is not > 0) { evidence.UnitMultiplier = input.UnitMultiplier; evidence.Unit = input.Unit; }
         evidence.Scope = input.Scope; evidence.PeriodBasis = expectedBasis;
+        if (evidence.ExtractionVersion == "legacy") evidence.ExtractionVersion = "manual-v1";
         evidence.Fields.Add(input.Field); evidence.UnverifiedFields.Remove(input.Field); evidence.Values[input.Field] = normalized;
         evidence.SupplementarySources[input.Field] = $"{input.Provider}: {input.Source} | {input.EnteredAtUtc:O} | {input.Unit} | {input.Scope} | {expectedBasis}";
         return null;

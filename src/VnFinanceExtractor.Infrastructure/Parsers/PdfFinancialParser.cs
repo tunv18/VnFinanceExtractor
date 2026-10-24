@@ -443,7 +443,7 @@ public class PdfFinancialParser
     private static StatementEvidence ReadEvidence(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
     {
         string header = string.Join("\n", pages.Select(p => p.NormalizedText));
-        var evidence = new StatementEvidence();
+        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v5" };
         string unitHeader = string.Join("\n", pages.SelectMany(p => p.Lines.Take(12))).ToUpperInvariant();
         unitHeader = RemoveDiacritics(unitHeader);
         var units = Regex.Matches(unitHeader, @"(?:(?:NGHIN|NGAN|TRIEU|TY)\s*(?:DONG|VND)|\b(?:DONG|VND)\b)")

@@ -53,7 +53,7 @@ public class PdfDigitalizer
     private readonly SemaphoreSlim _gate = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
     private readonly SemaphoreSlim _sweepGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileGates = new(StringComparer.OrdinalIgnoreCase);
-    private const string CacheVersion = "evidence-v4:";
+    private const string CacheVersion = "evidence-v5:";
     private readonly IPdfOcrEngine? _ocr;
     public IProgress<string>? OcrProgress { get; set; }
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _periodGates = new(StringComparer.OrdinalIgnoreCase);
