@@ -3,6 +3,8 @@ using System.Data;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.IO.Compression;
+using System.Xml.Linq;
 using CsvHelper;
 using CsvHelper.Configuration;
 using MiniExcelLibs;
@@ -32,6 +34,13 @@ public static class DataExporter
     public static string FormatMoney(decimal? val)
     {
         if (!val.HasValue || val.Value == 0m) return "-";
+        decimal mag = Math.Abs(val.Value);
+        if (mag >= 1_000_000m)
+        {
+            decimal inBillions = val.Value / 1_000_000_000m;
+            if (inBillions < 0) return $"({Math.Abs(inBillions):N2})";
+            return inBillions.ToString("N2", ViVn);
+        }
         if (val.Value < 0) return $"({Math.Abs(val.Value):N0})";
         return val.Value.ToString("N0", ViVn);
     }
@@ -150,6 +159,7 @@ public static class DataExporter
         };
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
+        AutoFitColumns(filePath);
     }
 
     /// <summary>
@@ -246,6 +256,7 @@ public static class DataExporter
         };
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
+        AutoFitColumns(filePath);
     }
 
     /// <summary>
@@ -329,6 +340,7 @@ public static class DataExporter
         };
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
+        AutoFitColumns(filePath);
     }
 
     private static List<Dictionary<string, object>> BuildSeriesRows<T>(
@@ -365,7 +377,20 @@ public static class DataExporter
                 var item = entry.Rows != null && rowIndex >= 0 && rowIndex < entry.Rows.Count
                     ? entry.Rows[rowIndex]
                     : null;
-                row[period.Label] = FormatMoney(item?.CurrentPeriod);
+                
+                decimal? rawVal = item?.CurrentPeriod;
+                if (rawVal.HasValue && rawVal.Value != 0m)
+                {
+                    decimal mag = Math.Abs(rawVal.Value);
+                    double num = mag >= 1_000_000m
+                        ? (double)Math.Round(rawVal.Value / 1_000_000_000m, 2)
+                        : (double)rawVal.Value;
+                    row[period.Label] = num;
+                }
+                else
+                {
+                    row[period.Label] = "";
+                }
             }
 
             rows.Add(row);
@@ -376,36 +401,116 @@ public static class DataExporter
 
     private static List<Dictionary<string, object>> BuildRatioSeriesRows(ReportBatch batch)
     {
-        var ratioList = new List<(ReportPeriod Period, FinancialRatios Ratios)>();
-        foreach (var bs in batch.BalanceSheets)
+        var periods = batch.Periods;
+        var lookup = new Dictionary<(int Year, int Quarter), MarketSummaryItem>();
+        foreach (var period in periods)
         {
-            var inc = batch.IncomeStatements.FirstOrDefault(i => i.Year == bs.Year && i.Quarter == bs.Quarter);
-            if (inc == null) continue;
-            ratioList.Add((new ReportPeriod(bs.Year, bs.Quarter), FinancialRatioCalculator.Compute(bs, inc)));
+            var bs = batch.BalanceSheets.FirstOrDefault(b => b.Year == period.Year && b.Quarter == period.Quarter);
+            var inc = batch.IncomeStatements.FirstOrDefault(i => i.Year == period.Year && i.Quarter == period.Quarter);
+            var cf = batch.CashFlows.FirstOrDefault(c => c.Year == period.Year && c.Quarter == period.Quarter);
+            if (bs == null && inc == null) continue;
+
+            var item = new MarketSummaryItem
+            {
+                Ticker = batch.Ticker,
+                Year = period.Year,
+                Quarter = period.Quarter,
+                                ReportScope = "Hợp nhất",
+                BalanceEvidence = new StatementEvidence { UnitMultiplier = 1m, Scope = "Hợp nhất" },
+                IncomeEvidence = new StatementEvidence { UnitMultiplier = 1m, Scope = "Hợp nhất" },
+                CashFlowEvidence = new StatementEvidence { UnitMultiplier = 1m, Scope = "Hợp nhất" },
+
+                ShortTermAssets = bs?.ShortTermAssets,
+                CashAndEquivalents = bs?.CashAndEquivalents,
+                ShortTermInvestments = bs?.ShortTermInvestments,
+                ShortTermReceivables = bs?.ShortTermReceivables,
+                Inventories = bs?.Inventories,
+                OtherShortTermAssets = bs?.OtherShortTermAssets,
+                LongTermAssets = bs?.LongTermAssets,
+                LongTermReceivables = bs?.LongTermReceivables,
+                FixedAssets = bs?.FixedAssets,
+                InvestmentProperty = bs?.InvestmentProperty,
+                LongTermInProgressAssets = bs?.LongTermInProgressAssets,
+                LongTermInvestments = bs?.LongTermInvestments,
+                OtherLongTermAssets = bs?.OtherLongTermAssets,
+                TotalAssets = bs?.TotalAssets,
+                ShortTermLiabilities = bs?.ShortTermLiabilities,
+                ShortTermDebt = bs?.ShortTermDebt,
+                LongTermLiabilities = bs?.LongTermLiabilities,
+                LongTermDebt = bs?.LongTermDebt,
+                Liabilities = bs?.Liabilities,
+                ShareCapital = bs?.ShareCapital,
+                SharePremium = bs?.SharePremium,
+                UndistributedEarnings = bs?.UndistributedEarnings,
+                Equity = bs?.Equity,
+                TotalResources = bs?.TotalResources,
+
+                GrossRevenue = inc?.GrossRevenue,
+                RevenueDeductions = inc?.RevenueDeductions,
+                NetRevenue = inc?.NetRevenue,
+                CostOfGoodsSold = inc?.CostOfGoodsSold,
+                GrossProfit = inc?.GrossProfit,
+                FinancialIncome = inc?.FinancialIncome,
+                FinancialExpenses = inc?.FinancialExpenses,
+                InterestExpense = inc?.InterestExpense,
+                SellingExpenses = inc?.SellingExpenses,
+                GeneralAdminExpenses = inc?.GeneralAdminExpenses,
+                OperatingProfit = inc?.OperatingProfit,
+                OtherIncome = inc?.OtherIncome,
+                OtherExpenses = inc?.OtherExpenses,
+                OtherProfit = inc?.OtherProfit,
+                ProfitBeforeTax = inc?.ProfitBeforeTax,
+                CurrentTaxExpense = inc?.CurrentTaxExpense,
+                DeferredTaxExpense = inc?.DeferredTaxExpense,
+                ProfitAfterTax = inc?.ProfitAfterTax,
+                BasicEarningsPerShare = inc?.BasicEarningsPerShare,
+
+                OperatingCashFlow = cf?.OperatingCashFlow,
+                InvestingCashFlow = cf?.InvestingCashFlow,
+                FinancingCashFlow = cf?.FinancingCashFlow,
+                NetCashFlow = cf?.NetCashFlow,
+                BeginningCash = cf?.BeginningCash,
+                EndingCash = cf?.EndingCash
+            };
+            lookup[(period.Year, period.Quarter)] = item;
         }
 
         var rows = new List<Dictionary<string, object>>();
-        if (ratioList.Count == 0) return rows;
-
-        var metrics = new (string Name, Func<FinancialRatios, string> Format)[]
+        int stt = 0;
+        foreach (var def in FinancialRatioCalculator.SummaryDefinitions)
         {
-            ("Biên lợi nhuận gộp (%)", r => $"{r.GrossMargin:F2}"),
-            ("Biên lợi nhuận ròng (%)", r => $"{r.NetMargin:F2}"),
-            ("ROE (%)", r => $"{r.ROE:F2}"),
-            ("ROA (%)", r => $"{r.ROA:F2}"),
-            ("Thanh toán hiện hành (x)", r => $"{r.CurrentRatio:F2}"),
-            ("Thanh toán nhanh (x)", r => $"{r.QuickRatio:F2}"),
-            ("Nợ/Vốn CSH (x)", r => $"{r.DebtToEquity:F2}"),
-            ("Altman Z-Score", r => $"{r.AltmanZScore:F2}")
-        };
-
-        foreach (var (name, format) in metrics)
-        {
-            var row = new Dictionary<string, object> { ["Chỉ số"] = name };
-            foreach (var period in batch.Periods)
+            stt++;
+            var row = new Dictionary<string, object>
             {
-                var match = ratioList.FirstOrDefault(x => x.Period.Equals(period));
-                row[period.Label] = match.Ratios != null ? format(match.Ratios) : "-";
+                ["STT"] = stt,
+                ["Chỉ số"] = def.Label,
+                ["ĐVT"] = def.Unit,
+                ["Công thức"] = def.Formula
+            };
+
+            foreach (var period in periods)
+            {
+                if (lookup.TryGetValue((period.Year, period.Quarter), out var item))
+                {
+                    lookup.TryGetValue((period.Year - 1, period.Quarter), out var prior);
+                    var ratios = FinancialRatioCalculator.ComputeSummary(item, prior);
+                    decimal? val = ratios[def.Key];
+                    if (val.HasValue)
+                    {
+                        double numericVal = def.Unit == "%"
+                            ? (double)Math.Round(val.Value * 100m, 2)
+                            : (double)Math.Round(val.Value, 2);
+                        row[period.Label] = numericVal;
+                    }
+                    else
+                    {
+                        row[period.Label] = "";
+                    }
+                }
+                else
+                {
+                    row[period.Label] = "";
+                }
             }
             rows.Add(row);
         }
@@ -670,5 +775,125 @@ public static class DataExporter
         };
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
+        AutoFitColumns(filePath);
+    }
+
+    /// <summary>
+    /// Tự động căn chỉnh độ rộng cột (Auto-fit) và chiều cao dòng cho file Excel OpenXML.
+    /// Đảm bảo tên chỉ tiêu, mã số, thuyết minh và các kỳ báo cáo không bao giờ bị cắt ngắn.
+    /// </summary>
+    public static void AutoFitColumns(string filePath)
+    {
+        try
+        {
+            using var zip = ZipFile.Open(filePath, ZipArchiveMode.Update);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            var sheetEntries = zip.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/sheet") && e.FullName.EndsWith(".xml")).ToList();
+
+            foreach (var entry in sheetEntries)
+            {
+                XDocument doc;
+                using (var stream = entry.Open())
+                {
+                    doc = XDocument.Load(stream);
+                }
+
+                var root = doc.Root;
+                if (root == null) continue;
+                var sheetData = root.Element(ns + "sheetData");
+                if (sheetData == null) continue;
+
+                var maxLen = new Dictionary<int, int>();
+
+                foreach (var row in sheetData.Elements(ns + "row"))
+                {
+                    foreach (var cell in row.Elements(ns + "c"))
+                    {
+                        string r = (string?)cell.Attribute("r") ?? "";
+                        int colIndex = ColumnRefToNumber(r);
+                        if (colIndex <= 0) continue;
+
+                        string val = "";
+                        var isElem = cell.Element(ns + "is");
+                        if (isElem != null)
+                        {
+                            val = isElem.Value;
+                        }
+                        else
+                        {
+                            var vElem = cell.Element(ns + "v");
+                            if (vElem != null) val = vElem.Value;
+                        }
+
+                        int len = val.Length;
+                        if (!maxLen.TryGetValue(colIndex, out int cur) || len > cur)
+                        {
+                            maxLen[colIndex] = len;
+                        }
+                    }
+                }
+
+                if (maxLen.Count == 0) continue;
+
+                root.Element(ns + "cols")?.Remove();
+
+                var colsElem = new XElement(ns + "cols");
+                int maxCol = maxLen.Keys.Max();
+                for (int col = 1; col <= maxCol; col++)
+                {
+                    int len = maxLen.TryGetValue(col, out int l) ? l : 10;
+                    double width;
+                    if (col == 1)
+                    {
+                        width = Math.Max(38.0, Math.Min(65.0, len + 3));
+                    }
+                    else if (col == 2)
+                    {
+                        width = Math.Max(12.0, Math.Min(50.0, len + 3));
+                    }
+                    else if (col == 3)
+                    {
+                        width = Math.Max(12.0, Math.Min(22.0, len + 3));
+                    }
+                    else
+                    {
+                        width = Math.Max(18.0, len + 4);
+                    }
+
+                    colsElem.Add(new XElement(ns + "col",
+                        new XAttribute("min", col),
+                        new XAttribute("max", col),
+                        new XAttribute("width", width.ToString("F1", CultureInfo.InvariantCulture)),
+                        new XAttribute("customWidth", "1")));
+                }
+
+                sheetData.AddBeforeSelf(colsElem);
+
+                entry.Delete();
+                var newEntry = zip.CreateEntry(entry.FullName, CompressionLevel.Optimal);
+                using (var stream = newEntry.Open())
+                {
+                    doc.Save(stream);
+                }
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu có lỗi định dạng zip để không chặn tiến trình xuất
+        }
+    }
+
+    private static int ColumnRefToNumber(string cellRef)
+    {
+        int col = 0;
+        foreach (char c in cellRef)
+        {
+            if (char.IsLetter(c))
+            {
+                col = col * 26 + (char.ToUpperInvariant(c) - 'A' + 1);
+            }
+            else break;
+        }
+        return col;
     }
 }

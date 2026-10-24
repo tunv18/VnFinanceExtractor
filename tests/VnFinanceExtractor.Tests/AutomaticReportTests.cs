@@ -73,4 +73,16 @@ public class AutomaticReportTests
         Assert.EndsWith(Path.Combine("extracted", "bctc_quy", "FPT"), config.GetTickerExportsDirectory("FPT", true));
         Assert.Throws<ArgumentException>(() => config.GetTickerDownloadsDirectory("../FPT", true));
     }
+
+    [Fact]
+    public async Task FindAsync_MultiPage_Should_Include_2021_Annual()
+    {
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+        var source = new PublicReportPdfSource(http);
+        var plan = ReportBatchDownloader.BuildPlan(DownloadPreset.Latest5Years, new DateTime(2026, 10, 24));
+        Assert.Equal(2021, plan.Periods[0].Year);
+        var found = await source.FindAsync("FPT", plan.Periods, CancellationToken.None);
+        Assert.Contains(2021, found.Select(f => f.Period.Year));
+    }
 }

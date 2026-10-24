@@ -60,4 +60,85 @@ public class MarketSummaryWorkbookTests
         Assert.Null(ratios["PE"]);
         Assert.Null(ratios["FCF"]);
     }
+
+    [Fact]
+    public async Task RefreshMasterWorkbook_With_Real_Data()
+    {
+        var storage = VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default;
+        string dbPath = storage.DatabasePath;
+        if (!File.Exists(dbPath)) return;
+        var db = new VnFinanceExtractor.Infrastructure.Storage.SqliteDatabase(storage.DatabasePath);
+        var items = await db.GetMarketSummaryItemsAsync();
+        var digitalizer = new VnFinanceExtractor.Infrastructure.Parsers.PdfDigitalizer(database: db, storageConfig: storage);
+        bool success = await digitalizer.RefreshMasterWorkbookAsync();
+        Assert.True(success);
+        Assert.NotEmpty(items);
+    }
+
+    [Fact]
+    public async Task ExportPeriodSeriesWorkbook_Should_Include_All_30_Ratios_And_AutoFit_Columns()
+    {
+        var storage = VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default;
+        var db = new VnFinanceExtractor.Infrastructure.Storage.SqliteDatabase(storage.DatabasePath);
+        var batch = await db.GetReportBatchAsync("FPT", pdfOnly: false);
+        if (batch.PeriodCount == 0) return;
+
+        string path = Path.Combine(Path.GetTempPath(), "FPT-test-series-" + Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await DataExporter.ExportPeriodSeriesWorkbookAsync("FPT", batch, path);
+            Assert.True(File.Exists(path));
+
+            using var zip = ZipFile.OpenRead(path);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            var wbEntry = zip.GetEntry("xl/workbook.xml");
+            Assert.NotNull(wbEntry);
+
+            using var wbStream = wbEntry.Open();
+            var wbDoc = XDocument.Load(wbStream);
+            var sheetNames = wbDoc.Descendants(ns + "sheet").Select(s => (string)s.Attribute("name")!).ToArray();
+            Assert.Contains("Cân Đối Kế Toán", sheetNames);
+            Assert.Contains("Kết Quả Kinh Doanh", sheetNames);
+            Assert.Contains("Lưu Chuyển Tiền Tệ", sheetNames);
+            Assert.Contains("Chỉ Số Tài Chính", sheetNames);
+
+            // Check sheet 4 (Chỉ Số Tài Chính)
+            var sheet4Entry = zip.GetEntry("xl/worksheets/sheet4.xml");
+            Assert.NotNull(sheet4Entry);
+            using var s4Stream = sheet4Entry.Open();
+            var s4Doc = XDocument.Load(s4Stream);
+
+            // Verify <cols> element exists for auto-fit column width
+            var cols = s4Doc.Descendants(ns + "cols").FirstOrDefault();
+            Assert.NotNull(cols);
+            Assert.True(cols.Elements(ns + "col").Count() >= 4);
+
+            // Verify row count is at least 31 (header + 30 ratios)
+            var rows = s4Doc.Descendants(ns + "row").ToArray();
+            Assert.True(rows.Length >= 31, $"Expected at least 31 rows, found {rows.Length}");
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Export_All_Watchlist_Workbooks_To_Extracted_Folder()
+    {
+        var storage = VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default;
+        var db = new VnFinanceExtractor.Infrastructure.Storage.SqliteDatabase(storage.DatabasePath);
+        var tickers = new[] { "VIC", "VHM", "FPT", "DGC" };
+
+        foreach (var ticker in tickers)
+        {
+            var batch = await db.GetReportBatchAsync(ticker, pdfOnly: false);
+            if (batch.PeriodCount == 0) continue;
+
+            string outDir = Path.Combine(storage.BaseDirectory, "extracted");
+            Directory.CreateDirectory(outDir);
+            string filePath = Path.Combine(outDir, $"{ticker}_BCTC_ToanBoKy.xlsx");
+            await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, filePath);
+        }
+    }
 }

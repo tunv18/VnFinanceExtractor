@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace VnFinanceExtractor.Core.Domain;
 
@@ -191,10 +191,19 @@ public class FinancialRatios
     // Đòn bẩy tài chính
     public decimal DebtToEquity { get; set; } // Nợ vay / Vốn CSH
     public decimal DebtToAssets { get; set; } // Nợ vay / Tổng tài sản
+    public decimal BorrowingsToEquity { get; set; } // Nợ vay / Vốn CSH
+    public decimal InterestCoverage { get; set; } // Khả năng trả lãi vay (EBIT / Chi phí lãi vay)
     public decimal FinancialLeverage { get; set; } // Tổng tài sản / Vốn CSH
 
     // Hiệu quả hoạt động
+    public decimal InventoryTurnover { get; set; } // Vòng quay hàng tồn kho
+    public decimal ReceivablesTurnover { get; set; } // Vòng quay các khoản phải thu
     public decimal AssetTurnover { get; set; } // Vòng quay tổng tài sản
+
+    // Giá thị trường & định giá
+    public decimal EPS { get; set; } // Lãi cơ bản trên mỗi cổ phiếu
+    public decimal PE { get; set; } // Hệ số P/E
+    public decimal PB { get; set; } // Hệ số P/B
 
     // Đánh giá sức khỏe & rủi ro tài chính
     public decimal AltmanZScore { get; set; } // Chỉ số Z-Score dự báo nguy cơ phá sản
@@ -430,6 +439,34 @@ public class ReportBatch
 }
 
 /// <summary>
+/// Dòng tổng hợp thông tin mã cổ phiếu đã được số hóa trong hệ thống.
+/// </summary>
+public class DigitalizedTickerSummary
+{
+    public int Index { get; set; }
+    public string Ticker { get; set; } = string.Empty;
+    public string CompanyName { get; set; } = string.Empty;
+    public string Exchange { get; set; } = string.Empty;
+    public string Industry { get; set; } = string.Empty;
+    public int PeriodCount { get; set; }
+    public int QuarterCount { get; set; }
+    public int AnnualCount { get; set; }
+    public string PeriodCountDisplay => $"{PeriodCount} kỳ ({QuarterCount}Q, {AnnualCount}Y)";
+    public string LatestPeriod { get; set; } = string.Empty;
+    public decimal LatestRevenue { get; set; }
+    public decimal LatestProfit { get; set; }
+    public decimal LatestAssets { get; set; }
+    public string RevenueDisplay => LatestRevenue != 0 ? $"{LatestRevenue / 1_000_000_000m:N2}" : "-";
+    public string ProfitDisplay => LatestProfit != 0 ? $"{LatestProfit / 1_000_000_000m:N2}" : "-";
+    public string AssetsDisplay => LatestAssets != 0 ? $"{LatestAssets / 1_000_000_000m:N2}" : "-";
+    public int PdfCount { get; set; }
+    public string PdfDisplay => PdfCount > 0 ? $"{PdfCount} PDF" : "0 PDF";
+    public bool HasExcel { get; set; }
+    public string ExcelPath { get; set; } = string.Empty;
+    public string ExcelDisplay => HasExcel ? "✔ Có Excel" : "-";
+}
+
+/// <summary>
 /// Bộ lọc kỳ khi đọc lại dữ liệu từ cơ sở dữ liệu.
 /// - PrimaryQuarter: chỉ lấy báo cáo quý | YearlyOnly: chỉ lấy báo cáo năm | mặc định: lấy tất cả.
 /// </summary>
@@ -513,3 +550,14 @@ public record SyncJobRecord(
     int PeriodsSaved,
     string Result);
 
+
+/// <summary>
+/// Trạng thái lưu trữ tiến trình tải để hỗ trợ tự động tải nối tiếp khi mở lại ứng dụng.
+/// </summary>
+public class DownloadResumeState
+{
+    public bool IsInProgress { get; set; }
+    public DownloadPreset Preset { get; set; }
+    public string PresetName { get; set; } = string.Empty;
+    public DateTime Timestamp { get; set; }
+}

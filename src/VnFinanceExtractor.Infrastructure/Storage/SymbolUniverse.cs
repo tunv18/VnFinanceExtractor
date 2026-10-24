@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.RegularExpressions;
 using VnFinanceExtractor.Core.Domain;
 
@@ -34,6 +34,11 @@ public sealed class SymbolUniverse
     public static SymbolUniverse Load(StorageConfig? storageConfig = null)
     {
         var config = storageConfig ?? StorageConfig.Default;
+
+        if (!string.IsNullOrWhiteSpace(config.CustomWatchlistPath) && File.Exists(config.CustomWatchlistPath))
+        {
+            return new SymbolUniverse(config.CustomWatchlistPath, ParseFile(config.CustomWatchlistPath));
+        }
 
         if (File.Exists(config.WatchlistPath))
         {

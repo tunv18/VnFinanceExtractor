@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace VnFinanceExtractor.Infrastructure.Storage;
 
@@ -53,6 +53,7 @@ public class StorageConfig
     public string LogsDirectory { get; set; } = string.Empty;
 
     /// <summary>Danh sách mã chuẩn của phần mềm (mặc định: symbols_whatlists.txt ở thư mục chương trình).</summary>
+    public string? CustomWatchlistPath { get; set; }
     public string WatchlistPath { get; set; } = string.Empty;
 
     /// <summary>Danh mục dự phòng, chỉ dùng khi symbols_whatlists.txt không tồn tại.</summary>

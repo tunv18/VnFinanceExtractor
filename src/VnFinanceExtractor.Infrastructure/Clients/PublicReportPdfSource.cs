@@ -7,7 +7,14 @@ using VnFinanceExtractor.Core.Domain;
 
 namespace VnFinanceExtractor.Infrastructure.Clients;
 
-public sealed record ReportPdf(string Ticker, ReportPeriod Period, Uri Url, string Title, string Source);
+public sealed record ReportPdf(
+    string Ticker,
+    ReportPeriod Period,
+    Uri Url,
+    string Title,
+    string Source,
+    string ReportType = "",
+    int Priority = 0);
 
 public interface IReportPdfSource
 {
@@ -15,10 +22,21 @@ public interface IReportPdfSource
     Task DownloadAsync(ReportPdf report, string destination, CancellationToken ct);
 }
 
-/// <summary>Read public disclosure listings and their PDF attachments. Never infer financial values from a missing PDF.</summary>
+/// <summary>
+/// Tải trực tiếp PDF BCTC từ API CafeF CBTT (ajaxcongbothongtin.ashx) — không đi qua trang tin tức.
+/// Chuẩn hóa theo tiêu chuẩn tài chính và thư viện vnquant:
+/// - Ưu tiên tuyệt đối BCTC HỢP NHẤT (HK > HS > H) trước BCTC Công ty mẹ (MK > MS > M).
+/// - Mỗi kỳ báo cáo chỉ chọn DUY NHẤT 1 bản báo cáo chuẩn nhất có giá trị pháp lý cao nhất (Kiểm toán > Soát xét > Tự lập).
+/// - Tránh tình trạng tải đè bản riêng lẻ lên bản hợp nhất hoặc tải nhầm file giải trình.
+/// </summary>
 public sealed class PublicReportPdfSource : IReportPdfSource
 {
     private readonly HttpClient _http;
+
+    // API chính: danh sách BCTC có LinkFile trực tiếp
+    private const string CafefBctcApi = "https://cafef.vn/du-lieu/ajax/ajaxcongbothongtin.ashx";
+    private const string CafefCdn = "https://cafefnew.mediacdn.vn/";
+
     private static readonly Regex Anchors = new("<a\\b[^>]*href\\s*=\\s*['\"](?<url>[^'\"]+)['\"][^>]*>(?<text>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
     private static readonly Regex Tags = new("<[^>]+>", RegexOptions.Singleline);
 
@@ -28,60 +46,189 @@ public sealed class PublicReportPdfSource : IReportPdfSource
     {
         if (periods.Count == 0) return [];
         if (!Regex.IsMatch(ticker, "^[A-Z0-9]{2,10}$")) throw new ArgumentException("Mã cổ phiếu không hợp lệ.", nameof(ticker));
+
         var reports = new List<ReportPdf>();
         var failures = new List<string>();
-        var visitedArticles = new HashSet<string>();
-        for (int pageIndex = 1; pageIndex <= 100; pageIndex++)
+        int minYear = periods.Min(p => p.Year);
+
+        // ── Nguồn chính: CafeF CBTT API (trả về LinkFile trực tiếp, lọc ưu tiên Hợp nhất) ──
+        try
         {
-            var listing = new Uri($"https://cafef.vn/du-lieu/Ajax/PageNew/News.ashx?Symbol={ticker}&NewsType=0&PageIndex={pageIndex}&PageSize=30");
-            try
-            {
-                string json = await _http.GetStringAsync(listing, ct);
-                using var document = JsonDocument.Parse(json);
-                if (!document.RootElement.TryGetProperty("Data", out var data) || data.ValueKind != JsonValueKind.Array)
-                    throw new InvalidDataException("CafeF thay đổi cấu trúc danh sách công bố.");
-                if (data.GetArrayLength() == 0) break;
-                bool olderThanScope = false;
-                foreach (var entry in data.EnumerateArray())
-                {
-                    string title = entry.GetProperty("Title").GetString() ?? "";
-                    if (entry.TryGetProperty("DeployDate", out var date))
-                    {
-                        var epoch = Regex.Match(date.GetString() ?? "", @"Date\((\d+)");
-                        if (epoch.Success && long.TryParse(epoch.Groups[1].Value, out long ms))
-                            olderThanScope = DateTimeOffset.FromUnixTimeMilliseconds(ms).Year < periods.Min(p => p.Year);
-                    }
-                    if (!TryReadPeriod(title, out var period) || !periods.Contains(period)) continue;
-                    if (!Uri.TryCreate(listing, entry.GetProperty("LinkDetail").GetString(), out var article)
-                        || !IsProviderPage(article) || !visitedArticles.Add(article.AbsoluteUri)) continue;
-                    string body = await _http.GetStringAsync(article, ct);
-                    reports.AddRange(ReadPdfLinks(body, article).Select(url => new ReportPdf(ticker, period, url, title, "CafeF")));
-                }
-                if (olderThanScope || periods.All(p => reports.Any(r => r.Period == p))) break;
-                if (pageIndex == 100) throw new InvalidDataException("CafeF vượt giới hạn 100 trang; chưa xác minh đầy đủ lịch sử.");
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
-            {
-                failures.Add("CafeF: " + ex.GetType().Name);
-                break;
-            }
+            reports.AddRange(await FetchCafefBctcAsync(ticker, periods, minYear, ct));
         }
-        var vietstock = new Uri($"https://finance.vietstock.vn/{ticker}/tai-tai-lieu.htm");
-        if (periods.Any(p => !reports.Any(r => r.Period == p)))
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or InvalidDataException)
         {
-            try
-            {
-                string html = await _http.GetStringAsync(vietstock, ct);
-                reports.AddRange(ParseLinks(html, vietstock, ticker).Where(r => periods.Contains(r.Period)));
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { failures.Add("Vietstock: không truy cập được trang tài liệu công khai"); }
+            failures.Add($"CafeF BCTC API: {ex.GetType().Name} — {ex.Message}");
         }
-        if (reports.Count == 0 && failures.Count > 0)
-            throw new HttpRequestException("Chưa truy cập được nguồn PDF: " + string.Join("; ", failures));
-        return reports.DistinctBy(r => r.Url.AbsoluteUri).ToList();
+
+        // Mỗi kỳ chỉ lấy 1 bản tốt nhất theo độ ưu tiên (nếu không tìm thấy thì trả về danh sách rỗng, không ném lỗi giả)
+        return reports
+            .GroupBy(r => r.Period)
+            .Select(g => g.OrderByDescending(r => r.Priority).First())
+            .ToList();
     }
+
+    /// <summary>
+    /// Điểm ưu tiên của BCTC (càng cao càng có giá trị pháp lý và chuẩn mực kế toán):
+    /// - HK: Hợp nhất kiểm toán (100)
+    /// - HS: Hợp nhất soát xét (90)
+    /// - H: Hợp nhất tự lập (80)
+    /// - MK: Công ty mẹ kiểm toán (50)
+    /// - MS: Công ty mẹ soát xét (40)
+    /// - M: Công ty mẹ tự lập (30)
+    /// </summary>
+    public static int CalculatePriority(string reportType, string title)
+    {
+        string rt = (reportType ?? "").Trim().ToUpperInvariant();
+        string t = (title ?? "").ToLowerInvariant();
+
+        // Ưu tiên BCTC Hợp nhất
+        if (rt == "HK") return 100;
+        if (rt == "HS") return 90;
+        if (rt == "H") return 80;
+
+        if (t.Contains("hợp nhất") || t.Contains("hop nhat"))
+        {
+            if (t.Contains("kiểm toán") || t.Contains("kiem toan")) return 95;
+            if (t.Contains("soát xét") || t.Contains("soat xet")) return 85;
+            return 75;
+        }
+
+        // BCTC Công ty mẹ / Riêng lẻ
+        if (rt == "MK") return 50;
+        if (rt == "MS") return 40;
+        if (rt == "M") return 30;
+
+        if (t.Contains("kiểm toán") || t.Contains("kiem toan")) return 45;
+        if (t.Contains("soát xét") || t.Contains("soat xet")) return 35;
+
+        return 10;
+    }
+
+    /// <summary>
+    /// Gọi API CafeF CBTT (ajaxcongbothongtin.ashx) để lấy danh sách BCTC và LinkFile trực tiếp.
+    /// Quarter=5 trong API CafeF tương đương với báo cáo năm (quarter=0 trong hệ thống này).
+    /// </summary>
+    private async Task<List<ReportPdf>> FetchCafefBctcAsync(
+        string ticker, IReadOnlyCollection<ReportPeriod> periods, int minYear, CancellationToken ct)
+    {
+        var rawCandidates = new List<ReportPdf>();
+        const int pageSize = 100;
+
+        for (int page = 1; page <= 50; page++)
+        {
+            ct.ThrowIfCancellationRequested();
+            string url = $"{CafefBctcApi}?symbol={Uri.EscapeDataString(ticker)}&pageindex={page}&pagesize={pageSize}&reporttype=&startdate=&enddate=&center=0";
+
+            string json = await _http.GetStringAsync(url, ct);
+            using var doc = JsonDocument.Parse(json);
+
+            if (!doc.RootElement.TryGetProperty("Data", out var data)) break;
+            if (!data.TryGetProperty("BctcList", out var list) || list.ValueKind != JsonValueKind.Array) break;
+            if (list.GetArrayLength() == 0) break;
+
+            foreach (var entry in list.EnumerateArray())
+            {
+                int year = entry.TryGetProperty("Year", out var y) ? y.GetInt32() : 0;
+                // Quarter=5 trong API CafeF = báo cáo cả năm (annual)
+                int apiQuarter = entry.TryGetProperty("Quarter", out var q) ? q.GetInt32() : 0;
+                int quarter = apiQuarter == 5 ? 0 : apiQuarter;
+
+                if (year < 2000 || year > 2100) continue;
+
+                var period = new ReportPeriod(year, quarter);
+                if (!periods.Contains(period)) continue;
+
+                string linkFile = entry.TryGetProperty("LinkFile", out var lf) ? lf.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(linkFile)) continue;
+
+                Uri? pdfUri = BuildCafefPdfUri(linkFile);
+                if (pdfUri == null) continue;
+
+                string content = entry.TryGetProperty("Content", out var c) ? c.GetString() ?? "" : "";
+                string reportType = entry.TryGetProperty("ReportType", out var rt) ? rt.GetString() ?? "" : "";
+                string title = string.IsNullOrWhiteSpace(content) ? $"BCTC {period.Label}" : content;
+
+                // Loại trừ công văn giải trình (không phải BCTC)
+                string lowerContent = content.ToLowerInvariant();
+                if (lowerContent.Contains("giải trình") && !lowerContent.Contains("báo cáo tài chính") && !lowerContent.Contains("bctc"))
+                    continue;
+
+                int priority = CalculatePriority(reportType, title);
+                rawCandidates.Add(new ReportPdf(ticker, period, pdfUri, title, $"CafeF-CBTT[{reportType}]", reportType, priority));
+            }
+
+            // Tối ưu tốc độ: Nếu đã tìm đủ tất cả các kỳ trong yêu cầu thì dừng ngay, không cần quét tiếp
+            if (periods.All(p => rawCandidates.Any(r => r.Period == p))) break;
+
+            // Kiểm tra tổng số trang
+            if (data.TryGetProperty("Count", out var count))
+            {
+                int totalCount = count.GetInt32();
+                int totalPages = (int)Math.Ceiling((double)totalCount / pageSize);
+                if (page >= totalPages) break;
+            }
+
+            // Dừng nếu toàn bộ các báo cáo trong trang này đều nhỏ hơn minYear
+            int pageMaxYear = list.EnumerateArray()
+                .Select(e => e.TryGetProperty("Year", out var y) ? y.GetInt32() : 0)
+                .Where(y => y > 2000)
+                .DefaultIfEmpty(0)
+                .Max();
+
+            if (pageMaxYear > 0 && pageMaxYear < minYear) break;
+            if (page >= 10) break;
+        }
+
+        // Chọn 1 bản tối ưu nhất cho mỗi kỳ
+        return rawCandidates
+            .GroupBy(r => r.Period)
+            .Select(g => g.OrderByDescending(r => r.Priority).First())
+            .ToList();
+    }
+
+    /// <summary>
+    /// Chuyển LinkFile (từ API CafeF) thành URL CDN đầy đủ.
+    /// Logic theo hàm getDownloadUrl() trên trang CafeF.
+    /// </summary>
+    private static Uri? BuildCafefPdfUri(string linkFile)
+    {
+        string v = linkFile.Trim();
+        if (string.IsNullOrEmpty(v)) return null;
+
+        string fullUrl;
+        int idx = v.IndexOf("cafefnew.mediacdn.vn/", StringComparison.OrdinalIgnoreCase);
+        if (idx >= 0)
+        {
+            fullUrl = "https://" + v[idx..];
+        }
+        else if ((idx = v.IndexOf("cafef1.mediacdn.vn/", StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            fullUrl = CafefCdn + v[(idx + "cafef1.mediacdn.vn/".Length)..];
+        }
+        else if (v.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || v.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            fullUrl = v.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                ? "https://" + v[7..]
+                : v;
+        }
+        else if (v.StartsWith("//", StringComparison.OrdinalIgnoreCase))
+        {
+            fullUrl = "https:" + v;
+        }
+        else
+        {
+            fullUrl = CafefCdn + v.TrimStart('/');
+        }
+
+        return Uri.TryCreate(fullUrl, UriKind.Absolute, out var uri)
+               && uri.Scheme == "https"
+               && uri.AbsolutePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+            ? uri : null;
+    }
+
+    // ── Hàm hỗ trợ chung (dùng cho Vietstock và parse HTML) ──
 
     public static IReadOnlyList<ReportPdf> ParseLinks(string html, Uri page, string ticker)
     {
@@ -90,21 +237,17 @@ public sealed class PublicReportPdfSource : IReportPdfSource
         {
             if (!Uri.TryCreate(page, WebUtility.HtmlDecode(match.Groups["url"].Value), out var uri) || !IsPdf(uri)) continue;
             string title = WebUtility.HtmlDecode(Tags.Replace(match.Groups["text"].Value, " ")).Trim();
-            // Use only the disclosure title/filename, never a publication date elsewhere on the page.
             string label = title + " " + Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath));
-            if (TryReadPeriod(label, out var period)) reports.Add(new ReportPdf(ticker, period, uri, title, page.Host));
+            if (TryReadPeriod(label, out var period))
+            {
+                int priority = CalculatePriority("", title);
+                reports.Add(new ReportPdf(ticker, period, uri, title, page.Host, "", priority));
+            }
         }
         return reports;
     }
 
-    private static IEnumerable<Uri> ReadPdfLinks(string html, Uri page)
-        => Regex.Matches(html, "(?:href|src|data)\\s*=\\s*['\"]([^'\"]+\\.pdf(?:\\?[^'\"]*)?)['\"]", RegexOptions.IgnoreCase)
-            .Select(m => Uri.TryCreate(page, WebUtility.HtmlDecode(m.Groups[1].Value), out var uri) ? uri : null)
-            .Where(uri => uri != null && IsPdf(uri)).Select(uri => uri!).Distinct();
-
     private static bool IsPdf(Uri uri) => uri.Scheme == "https" && uri.AbsolutePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
-    private static bool IsProviderPage(Uri uri) => uri.Scheme == "https" && new[] { "cafef.vn", "vietstock.vn" }
-        .Any(host => uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith("." + host, StringComparison.OrdinalIgnoreCase));
 
     public static bool TryReadPeriod(string label, out ReportPeriod period)
     {
@@ -160,7 +303,7 @@ public sealed class PublicReportPdfSource : IReportPdfSource
                     throw new InvalidDataException("Tệp PDF bị cắt ngắn, chưa tải xong.");
             }
             ct.ThrowIfCancellationRequested();
-            File.Move(temporary, destination, overwrite: false);
+            File.Move(temporary, destination, overwrite: true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

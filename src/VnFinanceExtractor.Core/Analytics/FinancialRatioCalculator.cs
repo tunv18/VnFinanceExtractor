@@ -114,7 +114,7 @@ public static class FinancialRatioCalculator
         return r;
     }
 
-    public static FinancialRatios Compute(BalanceSheet bs, IncomeStatement inc)
+    public static FinancialRatios Compute(BalanceSheet bs, IncomeStatement inc, BalanceSheet? priorBs = null)
     {
         var ratios = new FinancialRatios
         {
@@ -123,7 +123,76 @@ public static class FinancialRatioCalculator
             Quarter = bs.Quarter
         };
 
-        // 1. Chỉ số sinh lời (Profitability)
+        // Tính các số dư bình quân nếu có kỳ trước cùng phạm vi
+        decimal avgInventory = priorBs != null && priorBs.Inventories > 0
+            ? (bs.Inventories + priorBs.Inventories) / 2m
+            : bs.Inventories;
+
+        decimal currentReceivables = bs.ShortTermReceivables + bs.LongTermReceivables;
+        decimal priorReceivables = priorBs != null ? (priorBs.ShortTermReceivables + priorBs.LongTermReceivables) : 0m;
+        decimal avgReceivables = priorBs != null && priorReceivables > 0
+            ? (currentReceivables + priorReceivables) / 2m
+            : currentReceivables;
+
+        decimal avgAssets = priorBs != null && priorBs.TotalAssets > 0
+            ? (bs.TotalAssets + priorBs.TotalAssets) / 2m
+            : bs.TotalAssets;
+
+        decimal avgEquity = priorBs != null && priorBs.Equity > 0
+            ? (bs.Equity + priorBs.Equity) / 2m
+            : bs.Equity;
+
+        // 1. Nhóm chỉ số khả năng thanh toán (Liquidity Ratios)
+        if (bs.ShortTermLiabilities > 0)
+        {
+            ratios.CurrentRatio = Math.Round(bs.ShortTermAssets / bs.ShortTermLiabilities, 2);
+
+            decimal quickAssets = bs.ShortTermAssets - bs.Inventories;
+            if (quickAssets < 0) quickAssets = bs.CashAndEquivalents + bs.ShortTermInvestments + bs.ShortTermReceivables;
+            ratios.QuickRatio = Math.Round(quickAssets / bs.ShortTermLiabilities, 2);
+
+            ratios.CashRatio = Math.Round(bs.CashAndEquivalents / bs.ShortTermLiabilities, 2);
+        }
+
+        // 2. Nhóm chỉ số đòn bẩy tài chính / Cơ cấu nợ (Leverage / Solvency Ratios)
+        if (bs.TotalAssets > 0)
+        {
+            ratios.DebtToAssets = Math.Round((bs.Liabilities / bs.TotalAssets) * 100m, 2);
+        }
+
+        if (bs.Equity > 0)
+        {
+            ratios.DebtToEquity = Math.Round(bs.Liabilities / bs.Equity, 2);
+
+            decimal totalBorrowings = bs.ShortTermDebt + bs.LongTermDebt;
+            ratios.BorrowingsToEquity = Math.Round(totalBorrowings / bs.Equity, 2);
+
+            ratios.FinancialLeverage = Math.Round(bs.TotalAssets / bs.Equity, 2);
+        }
+
+        decimal ebit = inc.ProfitBeforeTax + inc.InterestExpense;
+        if (inc.InterestExpense > 0)
+        {
+            ratios.InterestCoverage = Math.Round(ebit / inc.InterestExpense, 2);
+        }
+
+        // 3. Nhóm chỉ số hiệu suất / Hiệu quả hoạt động (Activity / Efficiency Ratios)
+        if (avgInventory > 0 && inc.CostOfGoodsSold > 0)
+        {
+            ratios.InventoryTurnover = Math.Round(inc.CostOfGoodsSold / avgInventory, 2);
+        }
+
+        if (avgReceivables > 0 && inc.NetRevenue > 0)
+        {
+            ratios.ReceivablesTurnover = Math.Round(inc.NetRevenue / avgReceivables, 2);
+        }
+
+        if (avgAssets > 0 && inc.NetRevenue > 0)
+        {
+            ratios.AssetTurnover = Math.Round(inc.NetRevenue / avgAssets, 2);
+        }
+
+        // 4. Nhóm chỉ số khả năng sinh lời (Profitability Ratios)
         if (inc.NetRevenue > 0)
         {
             ratios.GrossMargin = Math.Round((inc.GrossProfit / inc.NetRevenue) * 100m, 2);
@@ -131,48 +200,25 @@ public static class FinancialRatioCalculator
             ratios.OperatingMargin = Math.Round((inc.OperatingProfit / inc.NetRevenue) * 100m, 2);
         }
 
-        if (bs.Equity > 0)
+        if (avgEquity > 0)
         {
-            ratios.ROE = Math.Round((inc.ProfitAfterTax / bs.Equity) * 100m, 2);
+            ratios.ROE = Math.Round((inc.ProfitAfterTax / avgEquity) * 100m, 2);
         }
 
-        if (bs.TotalAssets > 0)
+        if (avgAssets > 0)
         {
-            ratios.ROA = Math.Round((inc.ProfitAfterTax / bs.TotalAssets) * 100m, 2);
-            ratios.AssetTurnover = Math.Round(inc.NetRevenue / bs.TotalAssets, 2);
+            ratios.ROA = Math.Round((inc.ProfitAfterTax / avgAssets) * 100m, 2);
         }
 
-        // 2. Chỉ số thanh khoản (Liquidity)
-        if (bs.ShortTermLiabilities > 0)
-        {
-            ratios.CurrentRatio = Math.Round(bs.ShortTermAssets / bs.ShortTermLiabilities, 2);
+        // 5. Nhóm chỉ số giá thị trường & Định giá (Market Value Ratios)
+        ratios.EPS = inc.BasicEarningsPerShare;
 
-            decimal quickAssets = bs.CashAndEquivalents + bs.ShortTermInvestments + bs.ShortTermReceivables;
-            ratios.QuickRatio = Math.Round(quickAssets / bs.ShortTermLiabilities, 2);
-
-            ratios.CashRatio = Math.Round(bs.CashAndEquivalents / bs.ShortTermLiabilities, 2);
-        }
-
-        // 3. Chỉ số đòn bẩy tài chính (Leverage)
-        decimal totalDebt = bs.ShortTermDebt + bs.LongTermDebt;
-        if (bs.Equity > 0)
-        {
-            ratios.DebtToEquity = Math.Round(totalDebt / bs.Equity, 2);
-            ratios.FinancialLeverage = Math.Round(bs.TotalAssets / bs.Equity, 2);
-        }
-
-        if (bs.TotalAssets > 0)
-        {
-            ratios.DebtToAssets = Math.Round(totalDebt / bs.TotalAssets, 2);
-        }
-
-        // 4. Mô hình dự báo phá sản Altman Z-Score (Dành cho công ty sản xuất & phi tài chính)
+        // Mô hình dự báo phá sản Altman Z-Score
         if (bs.TotalAssets > 0 && bs.Liabilities > 0)
         {
             decimal workingCapital = bs.ShortTermAssets - bs.ShortTermLiabilities;
             decimal x1 = workingCapital / bs.TotalAssets;
             decimal x2 = bs.UndistributedEarnings / bs.TotalAssets;
-            decimal ebit = inc.ProfitBeforeTax + inc.InterestExpense;
             decimal x3 = ebit / bs.TotalAssets;
             decimal x4 = bs.Equity / bs.Liabilities;
             decimal x5 = inc.NetRevenue / bs.TotalAssets;

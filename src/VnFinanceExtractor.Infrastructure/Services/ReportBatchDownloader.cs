@@ -45,6 +45,7 @@ public class ReportBatchDownloader
         DownloadPreset.Latest8Quarters => "BCTC Quý — 8 quý gần nhất (khuyên dùng)",
         DownloadPreset.Latest5Years => "BCTC Năm — 5 năm gần nhất",
         DownloadPreset.FullHistory => "Toàn bộ lịch sử BCTC (Quý + Năm)",
+        DownloadPreset.Recent8QAnd5Y => "BCTC Gần Nhất — 8 quý & 5 năm",
         _ => "Kỳ mới nhất theo mùa báo cáo"
     };
 
@@ -53,6 +54,7 @@ public class ReportBatchDownloader
         DownloadPreset.Latest8Quarters => "8Q",
         DownloadPreset.Latest5Years => "5Y",
         DownloadPreset.FullHistory => "FULL",
+        DownloadPreset.Recent8QAnd5Y => "RECENT",
         _ => "SEASON"
     };
 
@@ -65,6 +67,13 @@ public class ReportBatchDownloader
         int currentYear = asOf.Year;
         switch (preset)
         {
+            case DownloadPreset.Recent8QAnd5Y:
+            {
+                var p1 = BuildPlan(DownloadPreset.Latest8Quarters, asOf, historyLookbackYears);
+                var p2 = BuildPlan(DownloadPreset.Latest5Years, asOf, historyLookbackYears);
+                var combined = p1.Periods.Concat(p2.Periods).Distinct().OrderBy(p => p.SortKey).ToList();
+                return new PeriodPlan(PeriodType.Year, combined, $"{combined.Count} kỳ gồm 8 quý & 5 năm gần nhất");
+            }
             case DownloadPreset.Latest8Quarters:
             {
                 var periods = new List<ReportPeriod>();

@@ -29,7 +29,7 @@ public class VnStockApiClient : IVnStockApiClient
     private async Task<ReportBatch> ReadAsync(string ticker, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var batch = await _database.GetReportBatchAsync(ticker.Trim().ToUpperInvariant(), pdfOnly: true);
+        var batch = await _database.GetReportBatchAsync(ticker.Trim().ToUpperInvariant(), pdfOnly: false);
         ct.ThrowIfCancellationRequested();
         return batch;
     }

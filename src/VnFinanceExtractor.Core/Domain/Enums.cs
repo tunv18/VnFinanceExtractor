@@ -60,7 +60,8 @@ public enum DownloadPreset
     Latest8Quarters = 0, // 8 quý gần nhất (khuyên dùng)
     Latest5Years = 1,    // 5 năm gần nhất (báo cáo năm)
     FullHistory = 2,     // Toàn bộ lịch sử (Quý + Năm)
-    LatestSeason = 3     // Kỳ mới nhất đã tới hạn (dùng cho mùa BCTC)
+    LatestSeason = 3,    // Kỳ mới nhất đã tới hạn (dùng cho mùa BCTC)
+    Recent8QAnd5Y = 4    // Cả 8 quý gần nhất và 5 năm gần nhất
 }
 
 /// <summary>

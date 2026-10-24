@@ -678,7 +678,7 @@ public class SqliteDatabase
 
     // --- TRUY VẤN CHUỖI THỜI GIAN (đọc lại toàn bộ số liệu đã lưu từ SQLite) ---
 
-    public async Task<ReportBatch> GetReportBatchAsync(string ticker, ReportPeriodFilter? filter = null, bool pdfOnly = false)
+    public async Task<ReportBatch> GetReportBatchAsync(string ticker, ReportPeriodFilter? filter = null, bool pdfOnly = true)
     {
         filter ??= ReportPeriodFilter.All;
         var batch = new ReportBatch { Ticker = ticker };
@@ -1024,7 +1024,7 @@ public class SqliteDatabase
         catch (JsonException) { return new(); }
     }
 
-    public async Task<List<MarketSummaryItem>> GetMarketSummaryItemsAsync(int? year = null, string? ticker = null)
+    public async Task<List<MarketSummaryItem>> GetMarketSummaryItemsAsync(int? year = null, string? ticker = null, bool pdfOnly = true)
     {
         using var connection = await CreateOpenConnectionAsync();
         string sql = @"
@@ -1087,10 +1087,11 @@ public class SqliteDatabase
                 f.ending_cash AS f_ending_cash
             FROM balance_sheets b
             LEFT JOIN companies c ON c.ticker = b.ticker
-            LEFT JOIN income_statements i ON i.ticker = b.ticker AND i.year = b.year AND i.quarter = b.quarter AND i.source_file = b.source_file
-            LEFT JOIN cash_flows f ON f.ticker = b.ticker AND f.year = b.year AND f.quarter = b.quarter AND f.source_file = b.source_file
-            LEFT JOIN auditor_opinions op ON op.ticker = b.ticker AND op.year = b.year AND op.quarter = b.quarter AND op.source_file = b.source_file
-            WHERE b.source_file IS NOT NULL AND b.source_file <> ''";
+            LEFT JOIN income_statements i ON i.ticker = b.ticker AND i.year = b.year AND i.quarter = b.quarter
+            LEFT JOIN cash_flows f ON f.ticker = b.ticker AND f.year = b.year AND f.quarter = b.quarter
+            LEFT JOIN auditor_opinions op ON op.ticker = b.ticker AND op.year = b.year AND op.quarter = b.quarter
+            WHERE 1=1";
+        if (pdfOnly) sql += " AND b.source_file IS NOT NULL AND b.source_file <> ''";
         if (year.HasValue) sql += " AND b.year = $year";
         if (!string.IsNullOrWhiteSpace(ticker)) sql += " AND b.ticker = $ticker";
         sql += " ORDER BY b.ticker COLLATE NOCASE, b.year, CASE WHEN b.quarter = 0 THEN 5 ELSE b.quarter END";
