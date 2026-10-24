@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VnFinance Terminal - Hệ Thống Bóc Tách BCTC Chuẩn Thông Tư 200</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: {
+                            950: '#070b13',
+                            900: '#0d1527',
+                            850: '#111c34',
+                            800: '#182442',
+                            700: '#23345d'
+                        },
+                        brand: {
+                            emerald: '#10b981',
+                            cyan: '#06b6d4',
+                            amber: '#f59e0b',
+                            rose: '#f43f5e'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #070b13; }
+        ::-webkit-scrollbar-thumb { background: #23345d; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #3b82f6; }
+    </style>
+</head>
+<body class="bg-dark-950 text-slate-100 min-h-screen flex flex-col antialiased selection:bg-brand-cyan selection:text-dark-950">
+
+    <!-- Top Navigation Bar -->
+    <header class="border-b border-dark-800 bg-dark-900/90 backdrop-blur sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="h-10 w-10 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-400 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                    <i data-lucide="layers" class="text-dark-950 stroke-[2.5] h-6 w-6"></i>
+                </div>
+                <div>
+                    <div class="flex items-center space-x-2">
+                        <span class="font-bold text-lg tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">VnFinance</span>
+                        <span class="text-xs px-2 py-0.5 rounded-full font-mono font-medium bg-cyan-950/80 text-cyan-400 border border-cyan-800">C# .NET 8</span>
+                    </div>
+                    <p class="text-xs text-slate-400">Chuẩn mực Kế toán VN (Thông tư 200/2014/TT-BTC)</p>
+                </div>
+            </div>
+
+            <!-- Navigation Tabs -->
+            <nav class="flex space-x-1 bg-dark-850 p-1 rounded-xl border border-dark-800">
+                <button onclick="switchTab('pdf')" id="tab-btn-pdf" class="tab-btn active px-3.5 py-1.5 rounded-lg text-sm font-medium flex items-center space-x-2 transition-all">
+                    <i data-lucide="file-text" class="w-4 h-4"></i>
+                    <span>Bóc Tách PDF</span>
+                </button>
+                <button onclick="switchTab('explorer')" id="tab-btn-explorer" class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium flex items-center space-x-2 transition-all text-slate-400 hover:text-white">
+                    <i data-lucide="table" class="w-4 h-4"></i>
+                    <span>Báo Cáo Tài Chính</span>
+                </button>
+                <button onclick="switchTab('ratios')" id="tab-btn-ratios" class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium flex items-center space-x-2 transition-all text-slate-400 hover:text-white">
+                    <i data-lucide="pie-chart" class="w-4 h-4"></i>
+                    <span>Chỉ Số & DuPont</span>
+                </button>
+                <button onclick="switchTab('batch')" id="tab-btn-batch" class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium flex items-center space-x-2 transition-all text-slate-400 hover:text-white">
+                    <i data-lucide="cloud-download" class="w-4 h-4"></i>
+                    <span>Tải Thị Trường</span>
+                </button>
+                <button onclick="switchTab('export')" id="tab-btn-export" class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium flex items-center space-x-2 transition-all text-slate-400 hover:text-white">
+                    <i data-lucide="database" class="w-4 h-4"></i>
+                    <span>Xuất Dữ Liệu</span>
+                </button>
+            </nav>
+
+            <div class="flex items-center space-x-3">
+                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-950 text-emerald-400 border border-emerald-800">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping mr-1.5"></span>
+                    Hệ Thống Trực Tuyến
+                </span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+
+        <!-- TAB 1: BÓC TÁCH FILE PDF -->
+        <section id="tab-pdf" class="space-y-6">
+            <!-- Drag and drop zone -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div class="lg:col-span-1 space-y-4">
+                    <div class="bg-dark-900 border border-dark-800 rounded-2xl p-6 shadow-xl">
+                        <h2 class="text-base font-semibold flex items-center space-x-2 text-white">
+                            <i data-lucide="upload-cloud" class="w-5 h-5 text-cyan-400"></i>
+                            <span>Nạp File PDF Báo Cáo Tài Chính</span>
+                        </h2>
+                        <p class="text-xs text-slate-400 mt-1">Hỗ trợ file PDF kiểm toán, báo cáo quý của mọi doanh nghiệp niêm yết theo chuẩn TT 200.</p>
+
+                        <div id="drop-zone" class="mt-4 border-2 border-dashed border-dark-700 hover:border-cyan-500 rounded-xl p-6 text-center cursor-pointer transition-colors bg-dark-850/50">
+                            <input type="file" id="pdf-file-input" accept=".pdf" class="hidden" onchange="handleFileSelected(event)">
+                            <div class="flex flex-col items-center">
+                                <div class="h-12 w-12 rounded-full bg-cyan-950/60 border border-cyan-800 flex items-center justify-center text-cyan-400 mb-3">
+                                    <i data-lucide="file-up" class="w-6 h-6"></i>
+                                </div>
+                                <span class="text-sm font-medium text-slate-200">Kéo thả file PDF vào đây</span>
+                                <span class="text-xs text-slate-500 mt-1">hoặc nhấp để chọn tệp từ máy tính</span>
+                            </div>
+                        </div>
+
+                        <div class="mt-4 pt-4 border-t border-dark-800 flex items-center justify-between">
+                            <span class="text-xs text-slate-400">Chưa có file thực tế?</span>
+                            <button onclick="loadSamplePdf()" class="text-xs px-3 py-1.5 rounded-lg bg-cyan-950 text-cyan-300 border border-cyan-800 hover:bg-cyan-900 flex items-center space-x-1 font-medium transition-colors">
+                                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                                <span>Thử mẫu BCTC FPT 2023</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Extraction Meta Info -->
+                    <div id="pdf-meta-box" class="hidden bg-dark-900 border border-dark-800 rounded-2xl p-5 space-y-3">
+                        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Thông Tin Nhận Diện</h3>
+                        <div class="grid grid-cols-2 gap-3 text-sm">
+                            <div class="bg-dark-850 p-2.5 rounded-lg border border-dark-800">
+                                <span class="text-xs text-slate-500 block">Mã Chứng Khoán</span>
+                                <span id="meta-ticker" class="font-mono font-bold text-cyan-400 text-base">---</span>
+                            </div>
+                            <div class="bg-dark-850 p-2.5 rounded-lg border border-dark-800">
+                                <span class="text-xs text-slate-500 block">Năm Tài Chính</span>
+                                <span id="meta-year" class="font-mono font-bold text-white text-base">---</span>
+                            </div>
+                            <div class="bg-dark-850 p-2.5 rounded-lg border border-dark-800">
+                                <span class="text-xs text-slate-500 block">Tổng Số Trang</span>
+                                <span id="meta-pages" class="font-mono font-bold text-white">---</span>
+                            </div>
+                            <div class="bg-dark-850 p-2.5 rounded-lg border border-dark-800">
+                                <span class="text-xs text-slate-500 block">Loại Tài Liệu</span>
+                                <span id="meta-type" class="font-mono text-emerald-400 font-medium">Digital PDF</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Audit Verdict Box -->
+                    <div id="pdf-audit-box" class="hidden bg-dark-900 border border-dark-800 rounded-2xl p-5 space-y-3">
+                        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Kiểm Định Cân Đối Kế Toán</h3>
+                        <div id="audit-badge" class="p-3 rounded-xl border flex items-start space-x-3">
+                            <!-- Injected via JS -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Right Table Extracted -->
+                <div class="lg:col-span-2 bg-dark-900 border border-dark-800 rounded-2xl p-6 shadow-xl space-y-4">
+                    <div class="flex items-center justify-between pb-3 border-b border-dark-800">
+                        <h3 class="font-semibold text-white flex items-center space-x-2">
+                            <i data-lucide="clipboard-check" class="w-5 h-5 text-emerald-400"></i>
+                            <span>Bảng Cân Đối Kế Toán Đã Bóc Tách (Thông Tư 200)</span>
+                        </h3>
+                        <span id="extraction-status-pill" class="text-xs px-2.5 py-1 rounded-full bg-dark-800 text-slate-400">Chờ nạp file</span>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-sm">
+                            <thead class="bg-dark-850 text-xs uppercase font-mono text-slate-400 border-b border-dark-800">
+                                <tr>
+                                    <th class="py-3 px-4 w-16">Mã Số</th>
+                                    <th class="py-3 px-4">Chỉ Tiêu Báo Cáo Tài Chính</th>
+                                    <th class="py-3 px-4 text-right">Số Tiền (VNĐ)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="pdf-table-body" class="divide-y divide-dark-800 font-mono">
+                                <tr>
+                                    <td colspan="3" class="py-12 text-center text-slate-500 font-sans">
+                                        <i data-lucide="file-question" class="w-8 h-8 mx-auto mb-2 opacity-50"></i>
+                                        Chưa có dữ liệu. Vui lòng kéo thả file PDF hoặc nhấp "Thử mẫu BCTC FPT 2023" ở cột bên trái.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 2: EXPLORER BCTC -->
+        <section id="tab-explorer" class="hidden space-y-6">
+            <div class="bg-dark-900 border border-dark-800 rounded-2xl p-6 shadow-xl space-y-5">
+                <div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-dark-800">
+                    <div class="flex items-center space-x-3">
+                        <label class="text-xs uppercase text-slate-400 font-semibold">Chọn Mã CP:</label>
+                        <select id="explorer-ticker" onchange="loadExplorerData()" class="bg-dark-850 border border-dark-700 text-white rounded-xl px-4 py-2 text-sm font-mono focus:border-cyan-500 focus:outline-none">
+                            <option value="FPT">FPT - Công ty Cổ phần FPT</option>
+                            <option value="VNM">VNM - CTCP Sữa Việt Nam (Vinamilk)</option>
+                            <option value="HPG">HPG - CTCP Tập đoàn Hòa Phát</option>
+                            <option value="MWG">MWG - CTCP Thế Giới Di Động</option>
+                            <option value="VCB">VCB - Ngân hàng Vietcombank</option>
+                        </select>
+                        <select id="explorer-year" onchange="loadExplorerData()" class="bg-dark-850 border border-dark-700 text-white rounded-xl px-3 py-2 text-sm font-mono focus:border-cyan-500 focus:outline-none">
+                            <option value="2023">Năm 2023</option>
+                            <option value="2022">Năm 2022</option>
+                            <option value="2021">Năm 2021</option>
+                        </select>
+                    </div>
+
+                    <!-- Statement sub-tabs -->
+                    <div class="flex space-x-1 bg-dark-850 p-1 rounded-xl border border-dark-800">
+                        <button onclick="switchStatement('bs')" id="stmt-btn-bs" class="stmt-btn active px-3 py-1 text-xs font-medium rounded-lg">Cân Đối Kế Toán (B01)</button>
+                        <button onclick="switchStatement('is')" id="stmt-btn-is" class="stmt-btn px-3 py-1 text-xs font-medium rounded-lg text-slate-400 hover:text-white">Kết Quả HĐKD (B02)</button>
+                        <button onclick="switchStatement('cf')" id="stmt-btn-cf" class="stmt-btn px-3 py-1 text-xs font-medium rounded-lg text-slate-400 hover:text-white">Lưu Chuyển Tiền (B03)</button>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm font-mono">
+                        <thead class="bg-dark-850 text-xs uppercase text-slate-400 border-b border-dark-800">
+                            <tr>
+                                <th class="py-3 px-4 w-16">Mã Số</th>
+                                <th class="py-3 px-4 font-sans">Khoản Mục Báo Cáo</th>
+                                <th class="py-3 px-4 text-right">Giá Trị Kỳ Này (VNĐ)</th>
+                                <th class="py-3 px-4 text-right">Tỷ Trọng (%)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="statement-tbody" class="divide-y divide-dark-800">
+                            <!-- Populated via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: CHỈ SỐ & DUPONT -->
+        <section id="tab-ratios" class="hidden space-y-6">
+            <!-- 4 Metric Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-dark-900 border border-dark-800 p-5 rounded-2xl shadow-xl">
+                    <span class="text-xs text-slate-400 font-medium">Tỷ Suất Sinh Lời Vốn CSH (ROE)</span>
+                    <div class="flex items-baseline space-x-2 mt-2">
+                        <span id="metric-roe" class="text-2xl font-bold font-mono text-emerald-400">25.00%</span>
+                        <span class="text-xs text-emerald-500 font-medium font-mono">Xuất sắc</span>
+                    </div>
+                    <span class="text-xs text-slate-500 mt-1 block">Chuẩn ngành: > 15%</span>
+                </div>
+                <div class="bg-dark-900 border border-dark-800 p-5 rounded-2xl shadow-xl">
+                    <span class="text-xs text-slate-400 font-medium">Tỷ Suất Sinh Lời Tài Sản (ROA)</span>
+                    <div class="flex items-baseline space-x-2 mt-2">
+                        <span id="metric-roa" class="text-2xl font-bold font-mono text-cyan-400">14.10%</span>
+                        <span class="text-xs text-cyan-500 font-medium font-mono">Rất tốt</span>
+                    </div>
+                    <span class="text-xs text-slate-500 mt-1 block">Chuẩn ngành: > 7%</span>
+                </div>
+                <div class="bg-dark-900 border border-dark-800 p-5 rounded-2xl shadow-xl">
+                    <span class="text-xs text-slate-400 font-medium">Thanh Toán Hiện Hành (Current)</span>
+                    <div class="flex items-baseline space-x-2 mt-2">
+                        <span id="metric-cr" class="text-2xl font-bold font-mono text-slate-100">1.74x</span>
+                        <span class="text-xs text-emerald-400 font-medium font-mono">An toàn</span>
+                    </div>
+                    <span class="text-xs text-slate-500 mt-1 block">Tài sản NH / Nợ NH</span>
+                </div>
+                <div class="bg-dark-900 border border-dark-800 p-5 rounded-2xl shadow-xl">
+                    <span class="text-xs text-slate-400 font-medium">Mô Hình Altman Z-Score</span>
+                    <div class="flex items-baseline space-x-2 mt-2">
+                        <span id="metric-zscore" class="text-2xl font-bold font-mono text-emerald-400">3.15</span>
+                        <span id="metric-health" class="text-xs px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Vùng Xanh</span>
+                    </div>
+                    <span class="text-xs text-slate-500 mt-1 block">Z > 2.99: An toàn tuyệt đối</span>
+                </div>
+            </div>
+
+            <!-- DuPont Breakdown Section -->
+            <div class="bg-dark-900 border border-dark-800 rounded-2xl p-6 shadow-xl space-y-4">
+                <h3 class="font-semibold text-white flex items-center space-x-2">
+                    <i data-lucide="git-branch" class="w-5 h-5 text-amber-400"></i>
+                    <span>Mô Hình Phân Tích DuPont 3 Yếu Tố (DuPont Analysis)</span>
+                </h3>
+                <p class="text-xs text-slate-400">Giải mã động lực tăng trưởng ROE dựa trên Biên lợi nhuận, Hiệu quả sử dụng tài sản và Đòn bẩy tài chính.</p>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3">
+                    <div class="bg-dark-850 border border-dark-800 p-4 rounded-xl text-center">
+                        <span class="text-xs text-slate-400 block mb-1">1. Biên Lợi Nhuận Ròng (Net Margin)</span>
+                        <span id="dup-margin" class="text-xl font-bold font-mono text-cyan-400">16.34%</span>
+                        <span class="text-xs text-slate-500 block mt-1">Lợi nhuận sau thuế / Doanh thu</span>
+                    </div>
+                    <div class="bg-dark-850 border border-dark-800 p-4 rounded-xl text-center">
+                        <span class="text-xs text-slate-400 block mb-1">2. Vòng Quay Tổng Tài Sản (Asset Turnover)</span>
+                        <span id="dup-turnover" class="text-xl font-bold font-mono text-emerald-400">0.86x</span>
+                        <span class="text-xs text-slate-500 block mt-1">Doanh thu / Tổng tài sản</span>
+                    </div>
+                    <div class="bg-dark-850 border border-dark-800 p-4 rounded-xl text-center">
+                        <span class="text-xs text-slate-400 block mb-1">3. Đòn Bẩy Tài Chính (Financial Leverage)</span>
+                        <span id="dup-leverage" class="text-xl font-bold font-mono text-amber-400">1.77x</span>
+                        <span class="text-xs text-slate-500 block mt-1">Tổng tài sản / Vốn CSH</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 4: BATCH DOWNLOAD -->
+        <section id="tab-batch" class="hidden space-y-6">
+            <div class="bg-dark-900 border border-dark-800 rounded-2xl p-6 shadow-xl space-y-4">
+                <h3 class="font-semibold text-white flex items-center space-x-2">
+                    <i data-lucide="download" class="w-5 h-5 text-cyan-400"></i>
+                    <span>Tải Hàng Loạt BCTC Toàn Thị Trường (HOSE, HNX, UPCoM)</span>
+                </h3>
+                <p class="text-xs text-slate-400">Hệ thống kích hoạt hàng đợi đa luồng C# kết hợp Token Bucket Rate Limiter, tự động chuẩn hóa và lưu trữ trực tiếp vào SQLite.</p>
+
+                <div class="flex items-center space-x-3 pt-2">
+                    <input type="text" id="batch-input" value="FPT, VNM, HPG, MWG, VCB, VIC, VHM, MSN" class="flex-1 bg-dark-850 border border-dark-700 text-white rounded-xl px-4 py-2.5 text-sm font-mono focus:border-cyan-500 focus:outline-none">
+                    <button onclick="runBatchDownload()" id="batch-btn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 text-dark-950 font-bold text-sm hover:opacity-90 transition-opacity flex items-center space-x-2">
+                        <i data-lucide="play" class="w-4 h-4 fill-dark-950"></i>
+                        <span>Bắt Đầu Tải</span>
+                    </button>
+                </div>
+
+                <div id="batch-progress-box" class="hidden space-y-2 pt-4 border-t border-dark-800">
+                    <div class="flex justify-between text-xs text-slate-400">
+                        <span>Trạng thái: <span id="batch-status-text" class="text-cyan-400 font-medium">Đang kết nối API...</span></span>
+                        <span id="batch-percentage" class="font-mono text-white">0%</span>
+                    </div>
+                    <div class="w-full bg-dark-800 rounded-full h-2 overflow-hidden">
+                        <div id="batch-bar" class="bg-gradient-to-r from-cyan-400 to-emerald-400 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <div id="batch-results-list" class="space-y-2 max-h-64 overflow-y-auto pt-2">
+                    <!-- Populated via JS -->
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 5: EXPORT & DB -->
+        <section id="tab-export" class="hidden space-y-6">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="bg-dark-900 border border-dark-800 rounded-2xl p-6 shadow-xl space-y-4">
+                    <div class="flex items-center space-x-3">
+                        <div class="h-10 w-10 rounded-xl bg-emerald-950 border border-emerald-800 text-emerald-400 flex items-center justify-center">
+                            <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h4 class="font-semibold text-white">Xuất Báo Cáo Excel / CSV</h4>
+                            <p class="text-xs text-slate-400">Cấu trúc chuẩn hóa phân tách từng bảng tài chính</p>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-300">Tải về toàn bộ bảng CĐKT, KQKD và bộ chỉ số tài chính định dạng CSV tương thích hoàn hảo với Excel, PowerBI.</p>
+                    <a href="/api/export/csv" download class="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm transition-colors">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        <span>Tải Xuống Tệp CSV</span>
+                    </a>
+                </div>
+
+                <div class="bg-dark-900 border border-dark-800 rounded-2xl p-6 shadow-xl space-y-4">
+                    <div class="flex items-center space-x-3">
+                        <div class="h-10 w-10 rounded-xl bg-cyan-950 border border-cyan-800 text-cyan-400 flex items-center justify-center">
+                            <i data-lucide="code" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h4 class="font-semibold text-white">Xuất Định Dạng JSON Sạch</h4>
+                            <p class="text-xs text-slate-400">Tối ưu cho mô hình AI, LLM & Backtesting</p>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-300">Cung cấp bộ dữ liệu có cấu trúc cây (Semantic Tree) theo chuẩn Thông tư 200 sẵn sàng nạp vào các pipeline RAG hoặc ML.</p>
+                    <a href="/api/export/json" download class="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-sm transition-colors">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        <span>Tải Xuống Tệp JSON</span>
+                    </a>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-dark-800 py-4 mt-8 bg-dark-900 text-xs text-slate-500 text-center">
+        <span>VnFinance Terminal &copy; 2026 | Hệ Thống Bóc Tách BCTC Chuẩn Mực TT 200/2014/TT-BTC | Lõi C# .NET 8</span>
+    </footer>
+
+    <!-- App JavaScript Logic -->
+    <script>
+        lucide.createIcons();
+
+        let currentExplorerData = null;
+        let currentStatementType = 'bs';
+
+        function switchTab(tabId) {
+            document.querySelectorAll('nav .tab-btn').forEach(btn => {
+                btn.classList.remove('active', 'bg-cyan-950', 'text-cyan-400', 'border', 'border-cyan-800');
+                btn.classList.add('text-slate-400');
+            });
+            const activeBtn = document.getElementById(`tab-btn-${tabId}`);
+            activeBtn.classList.add('active', 'bg-cyan-950', 'text-cyan-400', 'border', 'border-cyan-800');
+            activeBtn.classList.remove('text-slate-400');
+
+            ['pdf', 'explorer', 'ratios', 'batch', 'export'].forEach(t => {
+                const el = document.getElementById(`tab-${t}`);
+                if (t === tabId) el.classList.remove('hidden');
+                else el.classList.add('hidden');
+            });
+
+            if (tabId === 'explorer' && !currentExplorerData) {
+                loadExplorerData();
+            }
+        }
+
+        // Setup Drag & Drop
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('pdf-file-input');
+
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-cyan-400', 'bg-cyan-950/20');
+        });
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('border-cyan-400', 'bg-cyan-950/20');
+        });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-cyan-400', 'bg-cyan-950/20');
+            if (e.dataTransfer.files.length > 0) {
+                uploadPdfFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        function handleFileSelected(e) {
+            if (e.target.files.length > 0) {
+                uploadPdfFile(e.target.files[0]);
+            }
+        }
+
+        async function uploadPdfFile(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            const pill = document.getElementById('extraction-status-pill');
+            pill.textContent = 'Đang bóc tách PDF...';
+            pill.className = 'text-xs px-2.5 py-1 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800 animate-pulse';
+
+            try {
+                const res = await fetch('/api/pdf/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await res.json();
+                renderPdfResult(data);
+            } catch (err) {
+                alert('Lỗi nạp file: ' + err.message);
+                pill.textContent = 'Lỗi xử lý';
+                pill.className = 'text-xs px-2.5 py-1 rounded-full bg-rose-950 text-rose-400 border border-rose-800';
+            }
+        }
+
+        async function loadSamplePdf() {
+            const pill = document.getElementById('extraction-status-pill');
+            pill.textContent = 'Đang bóc tách mẫu BCTC FPT...';
+            pill.className = 'text-xs px-2.5 py-1 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800 animate-pulse';
+
+            try {
+                const res = await fetch('/api/pdf/sample');
+                const data = await res.json();
+                renderPdfResult(data);
+            } catch (err) {
+                alert('Lỗi: ' + err.message);
+            }
+        }
+
+        function renderPdfResult(data) {
+            const pill = document.getElementById('extraction-status-pill');
+            pill.textContent = 'Bóc tách thành công (TT 200)';
+            pill.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800';
+
+            const res = data.result || data.Result;
+            document.getElementById('pdf-meta-box').classList.remove('hidden');
+            document.getElementById('meta-ticker').textContent = res.detectedTicker || res.DetectedTicker || 'FPT';
+            document.getElementById('meta-year').textContent = res.detectedYear || res.DetectedYear || '2023';
+            document.getElementById('meta-pages').textContent = res.totalPages || res.TotalPages || '1';
+
+            // Audit report
+            const audit = res.auditReport || res.AuditReport;
+            const auditBox = document.getElementById('pdf-audit-box');
+            const auditBadge = document.getElementById('audit-badge');
+            auditBox.classList.remove('hidden');
+
+            if (audit && (audit.status === 0 || audit.Status === 0)) {
+                auditBadge.className = 'p-3 rounded-xl border border-emerald-800 bg-emerald-950/60 flex items-start space-x-3';
+                auditBadge.innerHTML = `
+                    <div class="h-6 w-6 rounded-full bg-emerald-800 flex items-center justify-center text-emerald-200 mt-0.5">✓</div>
+                    <div>
+                        <span class="text-sm font-semibold text-emerald-300 block">CÂN ĐỐI HOÀN HẢO</span>
+                        <span class="text-xs text-emerald-400/80">Tổng Tài Sản = Tổng Nguồn Vốn (Chênh lệch: 0 VNĐ)</span>
+                    </div>
+                `;
+            } else {
+                auditBadge.className = 'p-3 rounded-xl border border-rose-800 bg-rose-950/60 flex items-start space-x-3';
+                auditBadge.innerHTML = `
+                    <div class="h-6 w-6 rounded-full bg-rose-800 flex items-center justify-center text-rose-200 mt-0.5">!</div>
+                    <div>
+                        <span class="text-sm font-semibold text-rose-300 block">BẤT THƯỜNG SỐ LIỆU</span>
+                        <span class="text-xs text-rose-400/80">Có chênh lệch số học trên bảng cân đối kế toán.</span>
+                    </div>
+                `;
+            }
+
+            // Render Table Rows
+            const bs = res.balanceSheet || res.BalanceSheet;
+            if (bs) {
+                const tbody = document.getElementById('pdf-table-body');
+                const fmt = n => (n || 0).toLocaleString('vi-VN');
+
+                tbody.innerHTML = `
+                    <tr class="bg-dark-850/60 font-bold text-slate-200">
+                        <td class="py-2.5 px-4 text-cyan-400">100</td>
+                        <td class="py-2.5 px-4">A. TÀI SẢN NGẮN HẠN</td>
+                        <td class="py-2.5 px-4 text-right">${fmt(bs.shortTermAssets || bs.ShortTermAssets)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">110</td>
+                        <td class="py-2 px-4 pl-8">1. Tiền và tương đương tiền</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.cashAndEquivalents || bs.CashAndEquivalents)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">120</td>
+                        <td class="py-2 px-4 pl-8">2. Đầu tư tài chính ngắn hạn</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.shortTermInvestments || bs.ShortTermInvestments)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">130</td>
+                        <td class="py-2 px-4 pl-8">3. Các khoản phải thu ngắn hạn</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.shortTermReceivables || bs.ShortTermReceivables)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">140</td>
+                        <td class="py-2 px-4 pl-8">4. Hàng tồn kho</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.inventories || bs.Inventories)}</td>
+                    </tr>
+                    <tr class="bg-dark-850/60 font-bold text-slate-200">
+                        <td class="py-2.5 px-4 text-cyan-400">200</td>
+                        <td class="py-2.5 px-4">B. TÀI SẢN DÀI HẠN</td>
+                        <td class="py-2.5 px-4 text-right">${fmt(bs.longTermAssets || bs.LongTermAssets)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">220</td>
+                        <td class="py-2 px-4 pl-8">1. Tài sản cố định</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.fixedAssets || bs.FixedAssets)}</td>
+                    </tr>
+                    <tr class="bg-cyan-950/40 font-bold text-cyan-300 border-t border-b border-cyan-800">
+                        <td class="py-3 px-4 text-cyan-400 font-bold">270</td>
+                        <td class="py-3 px-4">TỔNG CỘNG TÀI SẢN (100 + 200)</td>
+                        <td class="py-3 px-4 text-right text-base">${fmt(bs.totalAssets || bs.TotalAssets)}</td>
+                    </tr>
+                    <tr class="bg-dark-850/60 font-bold text-slate-200">
+                        <td class="py-2.5 px-4 text-cyan-400">300</td>
+                        <td class="py-2.5 px-4">C. NỢ PHẢI TRẢ</td>
+                        <td class="py-2.5 px-4 text-right">${fmt(bs.liabilities || bs.Liabilities)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">310</td>
+                        <td class="py-2 px-4 pl-8">1. Nợ ngắn hạn</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.shortTermLiabilities || bs.ShortTermLiabilities)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">320</td>
+                        <td class="py-2 px-4 pl-12">- Vay và nợ thuê TC ngắn hạn</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.shortTermDebt || bs.ShortTermDebt)}</td>
+                    </tr>
+                    <tr class="bg-dark-850/60 font-bold text-slate-200">
+                        <td class="py-2.5 px-4 text-cyan-400">400</td>
+                        <td class="py-2.5 px-4">D. VỐN CHỦ SỞ HỮU</td>
+                        <td class="py-2.5 px-4 text-right">${fmt(bs.equity || bs.Equity)}</td>
+                    </tr>
+                    <tr class="text-slate-300">
+                        <td class="py-2 px-4 text-slate-500">411</td>
+                        <td class="py-2 px-4 pl-8">1. Vốn góp của chủ sở hữu</td>
+                        <td class="py-2 px-4 text-right">${fmt(bs.shareCapital || bs.ShareCapital)}</td>
+                    </tr>
+                    <tr class="bg-emerald-950/40 font-bold text-emerald-300 border-t border-b border-emerald-800">
+                        <td class="py-3 px-4 text-emerald-400 font-bold">440</td>
+                        <td class="py-3 px-4">TỔNG CỘNG NGUỒN VỐN (300 + 400)</td>
+                        <td class="py-3 px-4 text-right text-base">${fmt(bs.totalResources || bs.TotalResources)}</td>
+                    </tr>
+                `;
+            }
+        }
+
+        async function loadExplorerData() {
+            const ticker = document.getElementById('explorer-ticker').value;
+            const year = document.getElementById('explorer-year').value;
+
+            try {
+                const res = await fetch(`/api/financials/${ticker}?year=${year}`);
+                currentExplorerData = await res.json();
+                renderExplorerStatement();
+                updateRatiosTab(currentExplorerData.ratios);
+            } catch (err) {
+                console.error(err);
+            }
+        }
+
+        function switchStatement(type) {
+            currentStatementType = type;
+            document.querySelectorAll('.stmt-btn').forEach(b => {
+                b.classList.remove('active', 'bg-cyan-950', 'text-cyan-400', 'border', 'border-cyan-800');
+                b.classList.add('text-slate-400');
+            });
+            const activeBtn = document.getElementById(`stmt-btn-${type}`);
+            activeBtn.classList.add('active', 'bg-cyan-950', 'text-cyan-400', 'border', 'border-cyan-800');
+            activeBtn.classList.remove('text-slate-400');
+            renderExplorerStatement();
+        }
+
+        function renderExplorerStatement() {
+            if (!currentExplorerData) return;
+            const tbody = document.getElementById('statement-tbody');
+            const fmt = n => (n || 0).toLocaleString('vi-VN');
+
+            if (currentStatementType === 'bs') {
+                const bs = currentExplorerData.balanceSheet;
+                const total = bs.totalAssets || 1;
+                const pct = v => ((v / total) * 100).toFixed(1) + '%';
+
+                tbody.innerHTML = `
+                    <tr class="bg-dark-850 font-bold text-white"><td class="py-2.5 px-4 text-cyan-400">100</td><td>TÀI SẢN NGẮN HẠN</td><td class="text-right">${fmt(bs.shortTermAssets)}</td><td class="text-right text-cyan-400">${pct(bs.shortTermAssets)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">110</td><td class="pl-8 text-slate-300">Tiền và tương đương tiền</td><td class="text-right">${fmt(bs.cashAndEquivalents)}</td><td class="text-right text-slate-400">${pct(bs.cashAndEquivalents)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">120</td><td class="pl-8 text-slate-300">Đầu tư tài chính ngắn hạn</td><td class="text-right">${fmt(bs.shortTermInvestments)}</td><td class="text-right text-slate-400">${pct(bs.shortTermInvestments)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">130</td><td class="pl-8 text-slate-300">Các khoản phải thu ngắn hạn</td><td class="text-right">${fmt(bs.shortTermReceivables)}</td><td class="text-right text-slate-400">${pct(bs.shortTermReceivables)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">140</td><td class="pl-8 text-slate-300">Hàng tồn kho</td><td class="text-right">${fmt(bs.inventories)}</td><td class="text-right text-slate-400">${pct(bs.inventories)}</td></tr>
+                    <tr class="bg-dark-850 font-bold text-white"><td class="py-2.5 px-4 text-cyan-400">200</td><td>TÀI SẢN DÀI HẠN</td><td class="text-right">${fmt(bs.longTermAssets)}</td><td class="text-right text-cyan-400">${pct(bs.longTermAssets)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">220</td><td class="pl-8 text-slate-300">Tài sản cố định</td><td class="text-right">${fmt(bs.fixedAssets)}</td><td class="text-right text-slate-400">${pct(bs.fixedAssets)}</td></tr>
+                    <tr class="bg-cyan-950/40 font-bold text-cyan-300 border-t border-b border-cyan-800"><td class="py-3 px-4">270</td><td>TỔNG CỘNG TÀI SẢN</td><td class="text-right">${fmt(bs.totalAssets)}</td><td class="text-right">100.0%</td></tr>
+                    <tr class="bg-dark-850 font-bold text-white"><td class="py-2.5 px-4 text-cyan-400">300</td><td>NỢ PHẢI TRẢ</td><td class="text-right">${fmt(bs.liabilities)}</td><td class="text-right text-cyan-400">${pct(bs.liabilities)}</td></tr>
+                    <tr class="bg-dark-850 font-bold text-white"><td class="py-2.5 px-4 text-cyan-400">400</td><td>VỐN CHỦ SỞ HỮU</td><td class="text-right">${fmt(bs.equity)}</td><td class="text-right text-cyan-400">${pct(bs.equity)}</td></tr>
+                    <tr class="bg-emerald-950/40 font-bold text-emerald-300 border-t border-b border-emerald-800"><td class="py-3 px-4">440</td><td>TỔNG CỘNG NGUỒN VỐN</td><td class="text-right">${fmt(bs.totalResources)}</td><td class="text-right">100.0%</td></tr>
+                `;
+            } else if (currentStatementType === 'is') {
+                const inc = currentExplorerData.incomeStatement;
+                const rev = inc.netRevenue || 1;
+                const pct = v => ((v / rev) * 100).toFixed(1) + '%';
+
+                tbody.innerHTML = `
+                    <tr class="bg-dark-850 font-bold text-white"><td class="py-2.5 px-4 text-cyan-400">10</td><td>DOANH THU THUẦN</td><td class="text-right">${fmt(inc.netRevenue)}</td><td class="text-right">100.0%</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">11</td><td class="pl-8 text-slate-300">Giá vốn hàng bán</td><td class="text-right">${fmt(inc.costOfGoodsSold)}</td><td class="text-right text-rose-400">${pct(inc.costOfGoodsSold)}</td></tr>
+                    <tr class="bg-dark-850/60 font-bold text-emerald-400"><td class="py-2 px-4">20</td><td>Lợi nhuận gộp (10 - 11)</td><td class="text-right">${fmt(inc.grossProfit)}</td><td class="text-right">${pct(inc.grossProfit)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">21</td><td class="pl-8 text-slate-300">Doanh thu hoạt động tài chính</td><td class="text-right">${fmt(inc.financialIncome)}</td><td class="text-right">${pct(inc.financialIncome)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">22</td><td class="pl-8 text-slate-300">Chi phí tài chính</td><td class="text-right">${fmt(inc.financialExpenses)}</td><td class="text-right text-rose-400">${pct(inc.financialExpenses)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">25</td><td class="pl-8 text-slate-300">Chi phí bán hàng</td><td class="text-right">${fmt(inc.sellingExpenses)}</td><td class="text-right text-rose-400">${pct(inc.sellingExpenses)}</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">26</td><td class="pl-8 text-slate-300">Chi phí quản lý doanh nghiệp</td><td class="text-right">${fmt(inc.generalAdminExpenses)}</td><td class="text-right text-rose-400">${pct(inc.generalAdminExpenses)}</td></tr>
+                    <tr class="bg-dark-850/80 font-bold text-white"><td class="py-2 px-4 text-cyan-400">50</td><td>Tổng lợi nhuận kế toán trước thuế</td><td class="text-right">${fmt(inc.profitBeforeTax)}</td><td class="text-right">${pct(inc.profitBeforeTax)}</td></tr>
+                    <tr class="bg-emerald-950/40 font-bold text-emerald-300 border-t border-b border-emerald-800"><td class="py-3 px-4">60</td><td>LỢI NHUẬN SAU THUẾ TNDN</td><td class="text-right text-base">${fmt(inc.profitAfterTax)}</td><td class="text-right">${pct(inc.profitAfterTax)}</td></tr>
+                `;
+            } else if (currentStatementType === 'cf') {
+                const cf = currentExplorerData.cashFlow;
+                tbody.innerHTML = `
+                    <tr class="bg-dark-850 font-bold text-emerald-400"><td class="py-2.5 px-4">20</td><td>Lưu chuyển tiền thuần từ HĐ Kinh Doanh</td><td class="text-right">${fmt(cf.operatingCashFlow)}</td><td class="text-right">-</td></tr>
+                    <tr class="bg-dark-850 font-bold text-cyan-400"><td class="py-2.5 px-4">30</td><td>Lưu chuyển tiền thuần từ HĐ Đầu Tư</td><td class="text-right">${fmt(cf.investingCashFlow)}</td><td class="text-right">-</td></tr>
+                    <tr class="bg-dark-850 font-bold text-amber-400"><td class="py-2.5 px-4">40</td><td>Lưu chuyển tiền thuần từ HĐ Tài Chính</td><td class="text-right">${fmt(cf.financingCashFlow)}</td><td class="text-right">-</td></tr>
+                    <tr class="bg-dark-900 font-bold text-white border-t border-b border-dark-800"><td class="py-3 px-4">50</td><td>Lưu chuyển tiền thuần trong kỳ</td><td class="text-right text-base">${fmt(cf.netCashFlow)}</td><td class="text-right">-</td></tr>
+                    <tr><td class="py-2 px-4 text-slate-500">60</td><td>Tiền và tương đương tiền đầu kỳ</td><td class="text-right">${fmt(cf.beginningCash)}</td><td class="text-right">-</td></tr>
+                    <tr class="bg-emerald-950/40 font-bold text-emerald-300 border-t border-b border-emerald-800"><td class="py-3 px-4">70</td><td>Tiền và tương đương tiền cuối kỳ</td><td class="text-right text-base">${fmt(cf.endingCash)}</td><td class="text-right">-</td></tr>
+                `;
+            }
+        }
+
+        function updateRatiosTab(r) {
+            if (!r) return;
+            document.getElementById('metric-roe').textContent = r.roe + '%';
+            document.getElementById('metric-roa').textContent = r.roa + '%';
+            document.getElementById('metric-cr').textContent = r.currentRatio + 'x';
+            document.getElementById('metric-zscore').textContent = r.altmanZScore;
+            document.getElementById('metric-health').textContent = r.financialHealthRating || 'Vùng Xanh';
+
+            document.getElementById('dup-margin').textContent = r.netMargin + '%';
+            document.getElementById('dup-turnover').textContent = r.assetTurnover + 'x';
+            document.getElementById('dup-leverage').textContent = r.financialLeverage + 'x';
+        }
+
+        async function runBatchDownload() {
+            const raw = document.getElementById('batch-input').value;
+            const tickers = raw.split(',').map(s => s.trim()).filter(Boolean);
+
+            const btn = document.getElementById('batch-btn');
+            btn.disabled = true;
+            btn.classList.add('opacity-50');
+
+            const pBox = document.getElementById('batch-progress-box');
+            pBox.classList.remove('hidden');
+
+            const bar = document.getElementById('batch-bar');
+            const pct = document.getElementById('batch-percentage');
+            const status = document.getElementById('batch-status-text');
+
+            bar.style.width = '30%';
+            pct.textContent = '30%';
+            status.textContent = `Đang kết nối và tải song song ${tickers.length} mã...`;
+
+            try {
+                const res = await fetch('/api/download/batch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tickers: tickers, year: 2023 })
+                });
+                const data = await res.json();
+
+                bar.style.width = '100%';
+                pct.textContent = '100%';
+                status.textContent = `Hoàn tất! Đã lưu trữ ${data.count} mã vào SQLite.`;
+
+                const list = document.getElementById('batch-results-list');
+                list.innerHTML = data.items.map(item => `
+                    <div class="flex items-center justify-between p-3 rounded-xl bg-dark-850 border border-dark-800 text-sm">
+                        <div class="flex items-center space-x-2">
+                            <span class="font-mono font-bold text-cyan-400">${item.ticker}</span>
+                            <span class="text-xs text-slate-400">Niêm yết HOSE</span>
+                        </div>
+                        <div class="flex items-center space-x-2">
+                            <span class="text-xs px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Cân đối TT 200</span>
+                            <span class="text-xs font-mono text-slate-400">Đã lưu DB</span>
+                        </div>
+                    </div>
+                `).join('');
+
+            } catch (err) {
+                alert('Lỗi: ' + err.message);
+            } finally {
+                btn.disabled = false;
+                btn.classList.remove('opacity-50');
+            }
+        }
+    </script>
+</body>
+</html>

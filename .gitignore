@@ -1,0 +1,75 @@
+## ==============================================================================
+## VnFinanceExtractor - Git Ignore Rules
+## Chuẩn hóa cho dự án C# .NET 8, WPF Desktop, SQLite & Tài liệu PDF
+## ==============================================================================
+
+# 1. Thư mục biên dịch và tập tin thực thi (Build Output & Binaries)
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+*.mdb
+*.msi
+*.apphost.exe
+
+# 2. Cơ sở dữ liệu cục bộ & tệp tạm SQLite (Không đẩy dữ liệu cá nhân/nội bộ lên Git)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+vnfinance_data.db
+
+# 3. Thư mục nạp file PDF, dữ liệu tải về & file xuất báo cáo
+pdf_inbox/
+uploads/
+exports/
+*.csv
+*.tsv
+*.xlsx
+*.parquet
+financial_dataset.json
+sample_bctc_*.pdf
+test_*.pdf
+
+# 4. Tập tin cấu hình môi trường phát triển & IDE (Visual Studio / VS Code / JetBrains Rider)
+.vs/
+.vscode/
+.idea/
+*.user
+*.userosscache
+*.sln.docstates
+*.suo
+*.userprefs
+*.DotSettings.user
+
+# 5. Gói thư viện NuGet (NuGet Packages Cache)
+*.nupkg
+*.snupkg
+packages/
+!packages/repositories.config
+project.lock.json
+project.assets.json
+
+# 6. Nhật ký hệ thống & kiểm thử (Test Results & Crash Dumps)
+TestResults/
+[Tt]est[Rr]esult*/
+*.trx
+*.dmp
+*.crash
+*.log
+
+# 7. Tệp rác của hệ điều hành (Windows / macOS)
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+.DS_Store
+._*

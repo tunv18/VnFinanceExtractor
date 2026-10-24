@@ -1,0 +1,43 @@
+namespace VnFinanceExtractor.Core.Domain;
+
+/// <summary>
+/// Loại chu kỳ báo cáo tài chính
+/// </summary>
+public enum PeriodType
+{
+    Year = 0,
+    Quarter = 1
+}
+
+/// <summary>
+/// Loại biểu mẫu báo cáo tài chính theo Thông tư 200/2014/TT-BTC
+/// </summary>
+public enum FinancialReportType
+{
+    BalanceSheet = 1,      // Bảng Cân Đối Kế Toán (Mẫu B01-DN)
+    IncomeStatement = 2,   // Báo Cáo Kết Quả Hoạt Động Kinh Doanh (Mẫu B02-DN)
+    CashFlowDirect = 3,    // Báo Cáo Lưu Chuyển Tiền Tệ Trực Tiếp (Mẫu B03a-DN)
+    CashFlowIndirect = 4,  // Báo Cáo Lưu Chuyển Tiền Tệ Gián Tiếp (Mẫu B03b-DN)
+    FinancialRatio = 5     // Bộ Chỉ Số Tài Chính
+}
+
+/// <summary>
+/// Phân loại ngành doanh nghiệp áp dụng mẫu biểu kế toán
+/// </summary>
+public enum IndustryType
+{
+    NonFinancial = 1, // Doanh nghiệp sản xuất, thương mại, dịch vụ (TT 200/2014)
+    Bank = 2,         // Ngân hàng thương mại (QĐ 479/2004/QĐ-NHNN & TT 49/2014)
+    Securities = 3,   // Công ty chứng khoán (TT 334/2016/TT-BTC)
+    Insurance = 4     // Công ty bảo hiểm (TT 232/2012/TT-BTC)
+}
+
+/// <summary>
+/// Trạng thái kiểm định cân đối kế toán
+/// </summary>
+public enum IntegrityStatus
+{
+    Balanced = 0,          // Cân đối hoàn hảo (Tổng Tài sản == Tổng Nguồn vốn)
+    ImbalanceWarning = 1,  // Lệch nhẹ do làm tròn số (<= 1.000 VNĐ)
+    CriticalDiscrepancy = 2 // Sai lệch lớn, bất thường số liệu cần rà soát
+}
