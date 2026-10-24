@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly SqliteDatabase _database;
     private readonly DataSyncManager _syncManager;
     private readonly BatchPdfProcessor _batchPdfProcessor;
+    private PdfExtractionResult? _lastExtractionResult;
 
     public MainWindow()
     {
@@ -211,20 +212,8 @@ public partial class MainWindow : Window
             }
 
             // Hiển thị DataGrid theo đúng chuẩn bảng BCTC: Chỉ tiêu | Mã số | Thuyết minh | Số cuối kỳ | Số đầu năm
-            if (result.BalanceSheet != null)
-            {
-                var standardRows = StandardBctcMapper.MapBalanceSheetRows(result.BalanceSheet);
-                var items = new ObservableCollection<FinancialRowModel>(standardRows.Select(r => new FinancialRowModel
-                {
-                    ItemName = r.ItemName,
-                    ItemCode = r.ItemCode,
-                    Note = r.Note,
-                    CurrentPeriod = r.CurrentPeriod,
-                    PreviousPeriod = r.PreviousPeriod
-                }));
-
-                GridPdfItems.ItemsSource = items;
-            }
+            _lastExtractionResult = result;
+            DisplayCurrentStatement();
 
             TxtStatus.Text = $"Bóc tách hoàn tất: {result.DetectedTicker} ({result.DetectedYear}) - {result.TotalPages} trang.";
             Log($"[Bóc tách PDF] Thành công mã {result.DetectedTicker}, năm {result.DetectedYear}. Trạng thái kiểm định: {result.AuditReport?.Status}");
@@ -234,6 +223,56 @@ public partial class MainWindow : Window
             MessageBox.Show($"Lỗi khi bóc tách file PDF: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
             Log($"[Lỗi bóc tách] {ex.Message}");
         }
+    }
+
+    private void RadStatement_Checked(object sender, RoutedEventArgs e)
+    {
+        if (RadStatementBs == null || RadStatementIs == null || RadStatementCf == null) return;
+
+        RadStatementBs.Foreground = RadStatementBs.IsChecked == true ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+        RadStatementIs.Foreground = RadStatementIs.IsChecked == true ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+        RadStatementCf.Foreground = RadStatementCf.IsChecked == true ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+
+        DisplayCurrentStatement();
+    }
+
+    private void DisplayCurrentStatement()
+    {
+        if (_lastExtractionResult == null) return;
+
+        List<BctcStandardRow> standardRows;
+        if (RadStatementIs?.IsChecked == true)
+        {
+            TxtExtractedTitle.Text = "BÁO CÁO KẾT QUẢ KINH DOANH (MẪU B02)";
+            standardRows = _lastExtractionResult.IncomeStatement != null
+                ? StandardBctcMapper.MapIncomeStatementRows(_lastExtractionResult.IncomeStatement)
+                : new List<BctcStandardRow>();
+        }
+        else if (RadStatementCf?.IsChecked == true)
+        {
+            TxtExtractedTitle.Text = "BÁO CÁO LƯU CHUYỂN TIỀN TỆ (MẪU B03)";
+            standardRows = _lastExtractionResult.CashFlowStatement != null
+                ? StandardBctcMapper.MapCashFlowRows(_lastExtractionResult.CashFlowStatement)
+                : new List<BctcStandardRow>();
+        }
+        else
+        {
+            TxtExtractedTitle.Text = "BẢNG CÂN ĐỐI KẾ TOÁN (MẪU B01)";
+            standardRows = _lastExtractionResult.BalanceSheet != null
+                ? StandardBctcMapper.MapBalanceSheetRows(_lastExtractionResult.BalanceSheet)
+                : new List<BctcStandardRow>();
+        }
+
+        var items = new ObservableCollection<FinancialRowModel>(standardRows.Select(r => new FinancialRowModel
+        {
+            ItemName = r.ItemName,
+            ItemCode = r.ItemCode,
+            Note = r.Note,
+            CurrentPeriod = r.CurrentPeriod,
+            PreviousPeriod = r.PreviousPeriod
+        }));
+
+        GridPdfItems.ItemsSource = items;
     }
 
     // --- TAB 2: BÁO CÁO TÀI CHÍNH 5 NĂM / 20 QUÝ ---

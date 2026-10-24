@@ -277,4 +277,74 @@ public class FinancialAccountingTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void Securities_IncomeStatement_And_CashFlow_Should_Match_All_Standard_BCTC_Rows()
+    {
+        var inc = SeedDataHelper.GetSampleIncomeStatement("VCI", 2026, 3);
+        var cf = SeedDataHelper.GetSampleCashFlow("VCI", 2026, 3);
+
+        var incRows = StandardBctcMapper.MapIncomeStatementRows(inc);
+        var cfRows = StandardBctcMapper.MapCashFlowRows(cf);
+
+        // Kiểm tra Báo cáo Kết quả kinh doanh CTCK có đủ các mục chính & phụ
+        Assert.True(incRows.Count >= 40);
+        Assert.Contains(incRows, r => r.ItemCode == "01" && r.ItemName.Contains("DOANH THU HOẠT ĐỘNG"));
+        Assert.Contains(incRows, r => r.ItemCode == "01.1a" && r.ItemName.Contains("Lãi bán các tài sản tài chính FVTPL"));
+        Assert.Contains(incRows, r => r.ItemCode == "06" && r.ItemName.Contains("Doanh thu nghiệp vụ môi giới"));
+        Assert.Contains(incRows, r => r.ItemCode == "20" && r.ItemName.Contains("Cộng doanh thu hoạt động"));
+        Assert.Contains(incRows, r => r.ItemCode == "21.1" && r.ItemName.Contains("Lỗ bán các tài sản tài chính FVTPL"));
+        Assert.Contains(incRows, r => r.ItemCode == "40" && r.ItemName.Contains("Cộng chi phí hoạt động"));
+        Assert.Contains(incRows, r => r.ItemCode == "50" && r.ItemName.Contains("Cộng doanh thu hoạt động tài chính"));
+        Assert.Contains(incRows, r => r.ItemCode == "60" && r.ItemName.Contains("Cộng chi phí tài chính"));
+        Assert.Contains(incRows, r => r.ItemCode == "70" && r.ItemName.Contains("KẾT QUẢ HOẠT ĐỘNG"));
+        Assert.Contains(incRows, r => r.ItemCode == "90" && r.ItemName.Contains("TỔNG LỢI NHUẬN KẾ TOÁN TRƯỚC THUẾ"));
+        Assert.Contains(incRows, r => r.ItemCode == "100" && r.ItemName.Contains("CHI PHÍ THUẾ TNDN"));
+        Assert.Contains(incRows, r => r.ItemCode == "200" && r.ItemName.Contains("LỢI NHUẬN KẾ TOÁN SAU THUẾ TNDN"));
+        Assert.Contains(incRows, r => r.ItemCode == "400" && r.ItemName.Contains("TỔNG THU NHẬP TOÀN DIỆN"));
+        Assert.Contains(incRows, r => r.ItemCode == "500" && r.ItemName.Contains("LÃI CƠ BẢN TRÊN CỔ PHIẾU"));
+
+        // Kiểm tra Báo cáo Lưu chuyển tiền tệ CTCK có đủ cả Phần CTCK và Phần KH
+        Assert.True(cfRows.Count >= 60);
+        Assert.Contains(cfRows, r => r.ItemCode == "01" && r.ItemName.Contains("Lợi nhuận trước Thuế"));
+        Assert.Contains(cfRows, r => r.ItemCode == "10" && r.ItemName.Contains("Tăng các chi phí phi tiền tệ"));
+        Assert.Contains(cfRows, r => r.ItemCode == "18" && r.ItemName.Contains("Giảm các doanh thu phi tiền tệ"));
+        Assert.Contains(cfRows, r => r.ItemCode == "30" && r.ItemName.Contains("Tổng thay đổi vốn lưu động"));
+        Assert.Contains(cfRows, r => r.ItemCode == "60" && r.ItemName.Contains("Lưu chuyển tiền thuần từ hoạt động kinh doanh"));
+        Assert.Contains(cfRows, r => r.ItemCode == "70" && r.ItemName.Contains("Lưu chuyển tiền thuần từ hoạt động đầu tư"));
+        Assert.Contains(cfRows, r => r.ItemCode == "80" && r.ItemName.Contains("Lưu chuyển tiền thuần từ hoạt động tài chính"));
+        Assert.Contains(cfRows, r => r.ItemCode == "90" && r.ItemName.Contains("Tăng/giảm tiền thuần trong kỳ"));
+        Assert.Contains(cfRows, r => r.ItemCode == "101" && r.ItemName.Contains("Tiền và các khoản tương đương tiền đầu kỳ"));
+        Assert.Contains(cfRows, r => r.ItemCode == "103" && r.ItemName.Contains("Tiền và các khoản tương đương tiền cuối kỳ"));
+        Assert.Contains(cfRows, r => r.ItemName.Contains("HOẠT ĐỘNG MÔI GIỚI, ỦY THÁC CỦA KHÁCH HÀNG"));
+    }
+
+    [Fact]
+    public void Corporate_IncomeStatement_And_CashFlow_Should_Match_All_Circular_200_Rows()
+    {
+        var inc = SeedDataHelper.GetSampleIncomeStatement("FPT", 2023, 0);
+        var cf = SeedDataHelper.GetSampleCashFlow("FPT", 2023, 0);
+
+        var incRows = StandardBctcMapper.MapIncomeStatementRows(inc);
+        var cfRows = StandardBctcMapper.MapCashFlowRows(cf);
+
+        // Doanh nghiệp sản xuất/thương mại theo TT 200 / TT 99
+        Assert.Equal(21, incRows.Count);
+        Assert.Contains(incRows, r => r.ItemCode == "01");
+        Assert.Contains(incRows, r => r.ItemCode == "10");
+        Assert.Contains(incRows, r => r.ItemCode == "20");
+        Assert.Contains(incRows, r => r.ItemCode == "30");
+        Assert.Contains(incRows, r => r.ItemCode == "50");
+        Assert.Contains(incRows, r => r.ItemCode == "60");
+        Assert.Contains(incRows, r => r.ItemCode == "70");
+
+        Assert.True(cfRows.Count >= 30);
+        Assert.Contains(cfRows, r => r.ItemCode == "01");
+        Assert.Contains(cfRows, r => r.ItemCode == "20");
+        Assert.Contains(cfRows, r => r.ItemCode == "30");
+        Assert.Contains(cfRows, r => r.ItemCode == "40");
+        Assert.Contains(cfRows, r => r.ItemCode == "50");
+        Assert.Contains(cfRows, r => r.ItemCode == "60");
+        Assert.Contains(cfRows, r => r.ItemCode == "70");
+    }
 }
