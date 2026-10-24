@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Data;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -252,6 +253,44 @@ public static class DataExporter
     /// </summary>
     public static Task ExportMarketSummaryWorkbookAsync(IEnumerable<MarketSummaryItem> items, string excelPath, IEnumerable<MarketSummaryItem>? comparisonContext = null)
         => MarketSummaryWorkbook.WriteAsync(items, excelPath, comparisonContext);
+
+    public static async Task ExportGrowthAnalysisWorkbookAsync(IEnumerable<GrowthAnalysis> results, string path, GrowthCriteria criteria, int year)
+    {
+        var rows = results.ToArray();
+        var table = new DataTable();
+        foreach (string header in new[] { "STT", "Mã", "Doanh nghiệp", "Năm", "Kết quả", "Phân loại tăng trưởng", "Đối chiếu CFO/LNST", "Doanh thu YoY (%)", "LNST YoY (%)", "ROE bình quân (%)", "CFO/LNST (lần)", "Lý do / dữ liệu còn thiếu", "PDF năm hiện tại", "PDF năm trước" })
+            table.Columns.Add(header, header is "STT" or "Năm" or "Doanh thu YoY (%)" or "LNST YoY (%)" or "ROE bình quân (%)" or "CFO/LNST (lần)" ? typeof(decimal) : typeof(string));
+        var findings = new DataTable();
+        findings.Columns.Add("Mã"); findings.Columns.Add("Năm", typeof(int)); findings.Columns.Add("Nhóm"); findings.Columns.Add("Nhận xét và bằng chứng");
+        int index = 0;
+        foreach (var row in rows)
+        {
+            table.Rows.Add(++index, row.Ticker, row.CompanyName, row.Year, row.Status, row.GrowthBasis, row.CashAssessment,
+                (object?)(row.RevenueGrowth * 100m) ?? DBNull.Value, (object?)(row.ProfitGrowth * 100m) ?? DBNull.Value,
+                (object?)(row.Roe * 100m) ?? DBNull.Value, (object?)row.CfoToProfit ?? DBNull.Value,
+                row.Reason, row.Current?.IncomeStatementSource ?? "", row.Prior?.IncomeStatementSource ?? "");
+            foreach (var finding in row.Observations) findings.Rows.Add(row.Ticker, row.Year, finding.Group, finding.Message);
+        }
+        var rules = new DataTable(); rules.Columns.Add("Tiêu chí"); rules.Columns.Add("Giá trị / diễn giải");
+        rules.Rows.Add("Năm đánh giá", year.ToString());
+        rules.Rows.Add("Phân loại cơ bản", "Doanh thu và LNST cùng tăng > 0 so với năm trước có nền dương. Không đồng nghĩa tăng trưởng bền vững.");
+        rules.Rows.Add("Ngưỡng lọc riêng", "Ngưỡng phần trăm/ROE là lựa chọn người dùng, không phải chuẩn tài chính chung. CFO/LNST là đối chiếu tiền với lợi nhuận, không phải kết luận chất lượng toàn diện.");
+        rules.Rows.Add("Doanh thu tăng tối thiểu (%)", (criteria.MinRevenueGrowth * 100m).ToString(CultureInfo.InvariantCulture));
+        rules.Rows.Add("LNST tăng tối thiểu (%)", (criteria.MinProfitGrowth * 100m).ToString(CultureInfo.InvariantCulture));
+        rules.Rows.Add("CFO năm dương", criteria.RequirePositiveCfo ? "Có" : "Không bắt buộc");
+        rules.Rows.Add("ROE tối thiểu (%)", criteria.MinRoe.HasValue ? (criteria.MinRoe.Value * 100m).ToString(CultureInfo.InvariantCulture) : "Không bắt buộc");
+        rules.Rows.Add("Đơn vị phần trăm", "Cột (%) lưu điểm phần trăm: 10 nghĩa là 10%, không phải 0,10. Ô trống là thiếu dữ liệu.");
+        rules.Rows.Add("Cơ sở so sánh", "Hai năm liền kề, cùng mã và phạm vi BCTC, đơn vị tiền được xác minh; không dùng quý thay năm.");
+        rules.Rows.Add("Nền LNST không dương", "Không tạo tỷ lệ tăng trưởng; trạng thái thiếu cơ sở so sánh và nêu phục hồi riêng nếu có.");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
+        try
+        {
+            await MiniExcel.SaveAsAsync(temp, new Dictionary<string, object> { ["Loc tang truong"] = table, ["Phan tich BCTC"] = findings, ["Tieu chi va nguon"] = rules }, overwriteFile: true);
+            File.Move(temp, path, true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
 
     // ================= XUẤT CHUỖI KỲ BÁO CÁO (8 QUÝ / 5 NĂM / TOÀN BỘ LỊCH SỬ) =================
 

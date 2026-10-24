@@ -132,8 +132,27 @@ Menu trái chọn nhóm; tab ngang đổi theo nhóm đang mở, không lặp l�
 
 - Tổng quan: Tổng quan / Báo cáo đã lưu / Báo cáo chậm.
 - BCTC: Cân đối kế toán / Kết quả kinh doanh / Lưu chuyển tiền tệ.
-- Chỉ số: Tất cả / Sinh lời / Thanh khoản / Cơ cấu vốn / Dòng tiền / DuPont và tăng trưởng.
+- Chỉ số: Lọc tăng trưởng / Phân tích tự động / Tất cả / Sinh lời / Thanh khoản / Cơ cấu vốn / Dòng tiền / DuPont và tăng trưởng.
 - PDF: Số hóa một PDF / Quét thư mục tải về.
 - Dữ liệu: Xuất theo mã / Tổng hợp danh mục / Nhật ký cập nhật.
 
 Vùng trung tâm sử dụng hàng/cột giãn theo cửa sổ và chiếm phần lớn diện tích. Các tab danh sách có lọc quý/năm, tìm kiếm, đếm bản ghi thật và phân trang 20/50/100 dòng. Nút Xem báo cáo mở đúng kỳ đã chọn. Khi quay lại nhóm chức năng, lựa chọn tab trước đó được giữ trong phiên ứng dụng. Không thêm các mô-đun thu/chi, bán hàng hoặc kế toán kho chưa có nghiệp vụ chỉ để mô phỏng ảnh tham chiếu.
+
+
+### Lọc tăng trưởng và phân tích BCTC tự động
+
+Trong nhóm **Chỉ số**, tab **Lọc tăng trưởng** quét danh sách mã đang theo dõi trên dữ liệu SQLite đã số hóa. Mặc định chọn năm hoàn tất gần nhất và phân loại tăng trưởng khi doanh thu, LNST đều tăng nghiêm ngặt (> 0) so với năm trước có nền dương. Đây là mô tả tăng trưởng năm, không phải chứng nhận tăng trưởng bền vững. CFO/LNST được đối chiếu riêng: CFO âm, chưa bù đắp hoặc bù đắp LNST; không dùng một tỷ số để kết luận chất lượng lợi nhuận. Không cài sẵn ngưỡng 10%, 15% tùy ý. Có thể bật **Thêm ngưỡng cá nhân**, yêu cầu thêm CFO dương hoặc ROE tối thiểu (trên VCSH bình quân), rồi nhấn **Lọc & phân tích**; các ngưỡng này được ghi rõ là lựa chọn sàng lọc, không phải chuẩn ngành. Chọn **Tất cả trạng thái** để xem cả mã thiếu dữ liệu, chưa đạt và cần mẫu chuyên ngành. Bảng kết quả chiếm vùng trung tâm; nút **Phân tích** mở nhận xét của đúng mã và năm.
+
+Chỉ so sánh hai BCTC **năm** cùng mã/phạm vi, có nguồn PDF, bằng chứng trường và đơn vị đã xác minh. Nền doanh thu/LNST không dương không được diễn đạt thành phần trăm tăng trưởng; chuyển từ lỗ sang lãi được ghi riêng là phục hồi. Chưa lọc tăng trưởng quý khi chưa xác minh được quý đơn lẻ hay lũy kế. Ngân hàng, chứng khoán, bảo hiểm được đánh dấu cần mẫu chuyên ngành. Thiếu dữ liệu giữ trống và ghi lý do, không được coi là đạt tiêu chí.
+
+Tab **Phân tích tự động** trình bày tăng trưởng, biên lợi nhuận, ROA/ROE, thanh khoản, cơ cấu nợ, CFO/LNST và các điểm cần đối chiếu khi đủ đầu vào. Nhận xét dùng công thức trên dữ liệu thật đã lưu, có nguồn PDF và thời điểm cập nhật; không tạo dự báo hay khuyến nghị mua bán. Sau số hóa/tải dữ liệu, kết quả đang mở được làm mới. **Xuất kết quả Excel** ghi đúng trạng thái đang hiển thị vào ba sheet kết quả, nhận xét và tiêu chí; cột tỷ lệ của file bộ lọc dùng điểm phần trăm (10 nghĩa là 10%).
+
+Kiểm thử đối chiếu tăng trưởng cần hai PDF BCTC năm thật của cùng mã, hai năm liên tiếp:
+
+```bash
+VNFINANCE_TEST_PDF=/duong-dan/BCTC_Nam_HienTai.pdf VNFINANCE_TEST_PRIOR_PDF=/duong-dan/BCTC_Nam_Truoc.pdf dotnet test tests/VnFinanceExtractor.Tests -c Release
+```
+
+Nếu chưa cung cấp PDF thật, các kiểm thử phụ thuộc PDF được bỏ qua; các kiểm thử chặn dữ liệu thiếu và xuất workbook rỗng vẫn chạy, không sinh số tài chính mẫu.
+
+Phân tích tự động ghi rõ chưa thể kết luận tăng trưởng bền vững nếu chưa xác minh lợi nhuận bất thường, hồi tố, ý kiến kiểm toán, xu hướng nhiều năm và bối cảnh ngành. Không có một mức tăng trưởng hay ROE chuẩn chung cho mọi doanh nghiệp.

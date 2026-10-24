@@ -92,6 +92,7 @@
             <Setter Property="Foreground" Value="#41444A"/><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="14,8"/><Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton"><Border x:Name="Chrome" BorderBrush="#92969E" BorderThickness="1" CornerRadius="16" Background="White" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#ECEEF0"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
         </Style>
+        <Style x:Key="PlainDataRow" TargetType="DataGridRow"><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F2F6EF"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#E8F3E2"/></Trigger></Style.Triggers></Style>
         <Style x:Key="MetricBand" TargetType="Border"><Setter Property="Padding" Value="14,11"/><Setter Property="Margin" Value="0,0,4,0"/></Style>
         <Style x:Key="BandValue" TargetType="TextBlock"><Setter Property="Foreground" Value="White"/><Setter Property="FontSize" Value="23"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
         <Style x:Key="BandCaption" TargetType="TextBlock"><Setter Property="Foreground" Value="White"/><Setter Property="FontSize" Value="11"/><Setter Property="Margin" Value="0,4,0,0"/></Style>
@@ -409,8 +410,9 @@
                     </TabControl>
                 </Grid>
 
-                <!-- ===== CHỈ SỐ ===== -->
                 <Grid x:Name="PanelRatios" Visibility="Collapsed">
+                <!-- ===== CHỈ SỐ ===== -->
+                <Grid x:Name="RatioTablePanel">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -426,6 +428,52 @@
                     <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
                         <Grid MinHeight="160"><DataGrid x:Name="GridRatios" Margin="4"/><Border IsHitTestVisible="False" VerticalAlignment="Center" Padding="18,64,18,32"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=GridRatios}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style><StackPanel HorizontalAlignment="Center"><TextBlock Text="Chưa đủ dữ liệu tính chỉ số" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Center"/><TextBlock Text="Dữ liệu hiển thị sau khi tải và số hóa PDF thật." Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0,7,0,0"/></StackPanel></Border></Grid>
                     </Border>
+                </Grid>
+
+
+                    <Grid x:Name="GrowthScreenPanel" Visibility="Collapsed"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Padding="14" Margin="0,0,0,10"><StackPanel>
+                            <WrapPanel>
+                                <CheckBox x:Name="GrowthCustomThresholds" Content="Thêm ngưỡng cá nhân" VerticalAlignment="Center" Margin="0,0,16,8"/>
+                                <StackPanel Margin="0,0,16,8"><TextBlock Text="Năm BCTC" Style="{StaticResource Caption}" Margin="0,0,0,5"/><ComboBox x:Name="GrowthYear" Width="95" SelectionChanged="ResearchYear_Changed"/></StackPanel>
+                                <StackPanel Margin="0,0,16,8"><TextBlock Text="Doanh thu tăng tối thiểu (%)" Style="{StaticResource Caption}" Margin="0,0,0,5"/><TextBox x:Name="GrowthRevenueMin" Text="0" IsEnabled="{Binding IsChecked, ElementName=GrowthCustomThresholds}" Width="150" HorizontalAlignment="Left"/></StackPanel>
+                                <StackPanel Margin="0,0,16,8"><TextBlock Text="LNST tăng tối thiểu (%)" Style="{StaticResource Caption}" Margin="0,0,0,5"/><TextBox x:Name="GrowthProfitMin" Text="0" IsEnabled="{Binding IsChecked, ElementName=GrowthCustomThresholds}" Width="150" HorizontalAlignment="Left"/></StackPanel>
+                                <StackPanel Margin="0,0,16,8" VerticalAlignment="Bottom"><CheckBox x:Name="GrowthRequireCfo" Content="Lọc thêm: CFO năm dương" IsChecked="False" Margin="0,0,0,12"/></StackPanel>
+                                <StackPanel Margin="0,0,16,8"><CheckBox x:Name="GrowthUseRoe" Content="Lọc riêng: ROE tối thiểu (%)" Margin="0,0,0,7"/><TextBox x:Name="GrowthRoeMin" Text="" Width="100" HorizontalAlignment="Left" IsEnabled="{Binding IsChecked, ElementName=GrowthUseRoe}"/></StackPanel>
+                                <Button x:Name="BtnApplyGrowth" Content="Lọc &amp; phân tích" Style="{StaticResource BaseBtn}" Click="ApplyGrowth_Click" VerticalAlignment="Bottom" Margin="0,0,0,8"/>
+                            </WrapPanel>
+                            <TextBlock Text="So sánh hai năm liền kề, cùng phạm vi BCTC và đơn vị đã xác minh. Tăng trưởng: doanh thu và LNST cùng tăng (&gt; 0); nền LNST không dương là phục hồi riêng. Ngưỡng cá nhân không phải chuẩn ngành." Style="{StaticResource Caption}"/>
+                        </StackPanel></Border>
+                        <Grid Grid.Row="1" Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="170"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="TxtGrowthSummary" TextWrapping="Wrap" Text="Chưa chạy bộ lọc. Dữ liệu thiếu sẽ được ghi rõ." Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="GrowthStatusFilter" Grid.Column="1" SelectedIndex="0" SelectionChanged="GrowthStatus_Changed"><ComboBoxItem Content="Đạt tiêu chí"/><ComboBoxItem Content="Tất cả trạng thái"/><ComboBoxItem Content="Chưa đạt"/><ComboBoxItem Content="Thiếu dữ liệu"/><ComboBoxItem Content="Cần mẫu chuyên ngành"/></ComboBox>
+                            <Button Grid.Column="2" Content="Xuất kết quả Excel" Style="{StaticResource GhostBtn}" Click="ExportGrowth_Click" Margin="9,0,0,0"/>
+                        </Grid>
+                        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0"><Grid>
+                            <DataGrid x:Name="GridGrowthResults" RowStyle="{StaticResource PlainDataRow}" FrozenColumnCount="2"><DataGrid.Columns>
+                                <DataGridTextColumn Header="STT" Binding="{Binding Index}" Width="60"/>
+                                <DataGridTextColumn Header="Mã" Binding="{Binding Ticker}" Width="75"/>
+                                <DataGridTextColumn Header="Doanh nghiệp" Binding="{Binding CompanyName}" Width="200"/>
+                                <DataGridTextColumn Header="Năm" Binding="{Binding Year}" Width="75"/>
+                                <DataGridTextColumn Header="Doanh thu YoY" Binding="{Binding RevenueGrowthText}" SortMemberPath="RevenueGrowth" Width="130" ElementStyle="{StaticResource NumericCell}"/>
+                                <DataGridTextColumn Header="LNST YoY" Binding="{Binding ProfitGrowthText}" SortMemberPath="ProfitGrowth" Width="115" ElementStyle="{StaticResource NumericCell}"/>
+                                <DataGridTextColumn Header="ROE bình quân" Binding="{Binding RoeText}" SortMemberPath="Roe" Width="130" ElementStyle="{StaticResource NumericCell}"/>
+                                <DataGridTextColumn Header="CFO/LNST" Binding="{Binding CfoToProfitText}" SortMemberPath="CfoToProfit" Width="105" ElementStyle="{StaticResource NumericCell}"/>
+                                <DataGridTextColumn Header="Phân loại tăng trưởng" Binding="{Binding GrowthBasis}" Width="235"/><DataGridTextColumn Header="Đối chiếu CFO/LNST" Binding="{Binding CashAssessment}" Width="205"/><DataGridTextColumn Header="Kết quả bộ lọc" Binding="{Binding Status}" Width="150"/>
+                                <DataGridTextColumn Header="Lý do / đầu vào còn thiếu" Binding="{Binding Reason}" Width="330"/>
+                                <DataGridTemplateColumn Header="Chi tiết" Width="100"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="Phân tích" Click="GrowthView_Click" Style="{StaticResource GhostBtn}" MinHeight="22" Padding="0" BorderThickness="0" Background="Transparent" Foreground="#4287A1" FontSize="11"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                            </DataGrid.Columns></DataGrid>
+                            <Border IsHitTestVisible="False" VerticalAlignment="Center" Padding="24"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=GridGrowthResults}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style><TextBlock Text="Không có mã trong trạng thái đang chọn. Chọn Tất cả trạng thái để xem lý do hoặc dữ liệu còn thiếu." TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" MaxWidth="580"/></Border>
+                        </Grid></Border>
+                    </Grid>
+                    <Grid x:Name="AutomaticAnalysisPanel" Visibility="Collapsed"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Padding="16" Margin="0,0,0,12"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel><TextBlock x:Name="TxtAnalysisHeading" Text="Phân tích BCTC tự động" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/><TextBlock x:Name="TxtAnalysisStatus" Text="Chọn doanh nghiệp để xem phân tích." Style="{StaticResource Caption}"/><TextBlock x:Name="TxtAnalysisCriteria" Style="{StaticResource Caption}" Margin="0,6,0,0"/></StackPanel>
+                            <ComboBox x:Name="AnalysisYear" Grid.Column="1" SelectionChanged="ResearchYear_Changed" VerticalAlignment="Top"/>
+                            <Button Grid.Column="2" Content="Phân tích lại" Click="AnalysisRefresh_Click" Style="{StaticResource BaseBtn}" Margin="10,0,0,0" VerticalAlignment="Top"/>
+                        </Grid></Border>
+                        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0"><DataGrid x:Name="GridAnalysisFindings" RowStyle="{StaticResource PlainDataRow}" RowHeight="Auto" MinRowHeight="40"><DataGrid.Columns><DataGridTextColumn Header="Nhóm phân tích" Binding="{Binding Group}" Width="165"/><DataGridTextColumn Header="Nhận xét và bằng chứng" Binding="{Binding Message}" Width="*"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,3"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn></DataGrid.Columns></DataGrid></Border>
+                    </Grid>
                 </Grid>
 
                 <!-- ===== SỐ HÓA PDF ===== -->

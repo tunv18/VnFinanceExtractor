@@ -45,6 +45,15 @@ public partial class MainWindow : Window
     private string _activeModule = "";
     private string _ratioGroup = "all";
     private bool _settingModuleTabs;
+    private GrowthCriteria _growthCriteria = new();
+    private List<GrowthAnalysis> _growthResults = [];
+    private List<GrowthAnalysis> _visibleGrowthResults = [];
+    private List<MarketSummaryItem> _growthReports = [];
+    private bool _growthLoaded;
+    private bool _growthBusy;
+    private bool _growthRefreshPending;
+    private bool _settingResearchYear;
+    private int _researchYear = FilingCalendar.VietnamNow.Year - 1;
     private readonly Dictionary<string, string> _moduleSelections = new();
     private DateTime _lastSyncAt;
     private bool _isBusy;
@@ -84,6 +93,7 @@ public partial class MainWindow : Window
             LoadWatchlist();
             RefreshSeasonPanel();
             await RefreshJobsAsync();
+            InitializeResearchYears();
             ConfigureModuleTabs();
 
             if (_tickers.Count > 0)
@@ -190,7 +200,7 @@ public partial class MainWindow : Window
         ModuleTab[] choices = module switch
         {
             "statements" => [new("balance", "Cân đối kế toán"), new("income", "Kết quả kinh doanh"), new("cashflow", "Lưu chuyển tiền tệ")],
-            "ratios" => [new("all", "Tất cả chỉ số"), new("profitability", "Sinh lời"), new("liquidity", "Thanh khoản"), new("leverage", "Cơ cấu vốn"), new("cash", "Dòng tiền"), new("dupont", "DuPont & tăng trưởng")],
+            "ratios" => [new("growth", "Lọc tăng trưởng"), new("analysis", "Phân tích tự động"), new("all", "Tất cả chỉ số"), new("profitability", "Sinh lời"), new("liquidity", "Thanh khoản"), new("leverage", "Cơ cấu vốn"), new("cash", "Dòng tiền"), new("dupont", "DuPont & tăng trưởng")],
             "pdf" => [new("single", "Số hóa một PDF"), new("folder", "Quét thư mục tải về")],
             "data" => [new("symbol", "Xuất theo mã"), new("master", "Tổng hợp danh mục"), new("activity", "Nhật ký cập nhật")],
             _ => [new("overview", "Tổng quan"), new("saved", "Báo cáo đã lưu"), new("late", "Báo cáo chậm")]
@@ -230,9 +240,26 @@ public partial class MainWindow : Window
                 UpdateStatementHint();
                 break;
             case "ratios":
-                _ratioGroup = tab.Key;
-                TxtPageTitle.Text = tab.Key == "all" ? "Phân tích chỉ số tài chính" : "Phân tích " + tab.Title.ToLowerInvariant();
-                if (_currentBatch != null) PopulateRatios(_currentBatch, RadRatioQuarter.IsChecked == true);
+                bool growth = tab.Key == "growth", analysis = tab.Key == "analysis";
+                GrowthScreenPanel.Visibility = growth ? Visibility.Visible : Visibility.Collapsed;
+                AutomaticAnalysisPanel.Visibility = analysis ? Visibility.Visible : Visibility.Collapsed;
+                RatioTablePanel.Visibility = growth || analysis ? Visibility.Collapsed : Visibility.Visible;
+                if (growth)
+                {
+                    TxtPageTitle.Text = "Lọc doanh nghiệp tăng trưởng";
+                    if (!_growthLoaded) _ = RefreshGrowthScreenAsync(reload: true);
+                }
+                else if (analysis)
+                {
+                    TxtPageTitle.Text = "Phân tích báo cáo tài chính tự động";
+                    UpdateAutomaticAnalysis();
+                }
+                else
+                {
+                    _ratioGroup = tab.Key;
+                    TxtPageTitle.Text = tab.Key == "all" ? "Phân tích chỉ số tài chính" : "Phân tích " + tab.Title.ToLowerInvariant();
+                    if (_currentBatch != null) PopulateRatios(_currentBatch, RadRatioQuarter.IsChecked == true);
+                }
                 break;
             case "pdf":
                 bool single = tab.Key == "single";
@@ -259,6 +286,147 @@ public partial class MainWindow : Window
         string source = TabStatements.SelectedIndex == 1 ? item.IncomeStatementSource : TabStatements.SelectedIndex == 2 ? item.CashFlowSource : item.BalanceSheetSource;
         TxtPeriodHint.Text = $"ĐVT: {evidence.Unit} · {evidence.Scope}";
         TxtPeriodHint.ToolTip = source.Length == 0 ? "Chưa có tài liệu cùng kỳ/phạm vi" : source;
+    }
+
+    private void InitializeResearchYears()
+    {
+        _settingResearchYear = true;
+        foreach (int year in Enumerable.Range(Math.Max(2000, _researchYear - 4), 5).Reverse())
+        { GrowthYear.Items.Add(year); AnalysisYear.Items.Add(year); }
+        GrowthYear.SelectedItem = AnalysisYear.SelectedItem = _researchYear;
+        _settingResearchYear = false;
+    }
+
+    private void ResearchYear_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_settingResearchYear || sender is not ComboBox { SelectedItem: int year }) return;
+        _researchYear = year;
+        _settingResearchYear = true;
+        GrowthYear.SelectedItem = AnalysisYear.SelectedItem = year;
+        _settingResearchYear = false;
+        UpdateAutomaticAnalysis();
+        if (_growthLoaded) ApplyGrowthResults();
+    }
+
+    private GrowthCriteria ReadGrowthCriteria()
+    {
+        static decimal Read(string text, string name)
+        {
+            text = text.Trim().TrimEnd('%').Replace(',', '.');
+            if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal value)
+                || value < 0 || value > 1000) throw new ArgumentException($"{name}: nhập tỷ lệ từ 0 đến 1000%, ví dụ 10 hoặc 10,5.");
+            return value / 100m;
+        }
+        return new(GrowthCustomThresholds.IsChecked == true ? Read(GrowthRevenueMin.Text, "Tăng trưởng doanh thu") : 0m, GrowthCustomThresholds.IsChecked == true ? Read(GrowthProfitMin.Text, "Tăng trưởng LNST") : 0m,
+            GrowthRequireCfo.IsChecked == true, GrowthUseRoe.IsChecked == true ? Read(GrowthRoeMin.Text, "ROE") : null);
+    }
+
+    private async void ApplyGrowth_Click(object sender, RoutedEventArgs e) => await RefreshGrowthScreenAsync(reload: true, applyCriteria: true);
+
+    private async Task RefreshGrowthScreenAsync(bool reload, bool applyCriteria = false)
+    {
+        if (_growthBusy) return;
+        try
+        {
+            if (applyCriteria) _growthCriteria = ReadGrowthCriteria();
+            _growthBusy = true; BtnApplyGrowth.IsEnabled = false;
+            TxtGrowthSummary.Text = "Đang đọc BCTC đã lưu và kiểm tra dữ liệu so sánh…";
+            if (reload || !_growthLoaded)
+                _growthReports = await Task.Run(() => _database.GetMarketSummaryItemsAsync(), _lifetime.Token);
+            _growthLoaded = true;
+            ApplyGrowthResults();
+            UpdateAutomaticAnalysis();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            TxtGrowthSummary.Text = ex.Message;
+            Log($"[Lọc tăng trưởng] {ex.Message}");
+        }
+        finally
+        {
+            _growthBusy = false; BtnApplyGrowth.IsEnabled = true;
+            if (_growthRefreshPending && !_lifetime.IsCancellationRequested)
+            { _growthRefreshPending = false; _ = RefreshGrowthScreenAsync(reload: true); }
+        }
+    }
+
+    private async Task RefreshResearchIfVisibleAsync()
+    {
+        _growthLoaded = false;
+        if (_growthBusy) { _growthRefreshPending = true; return; }
+        if (_activeModule == "ratios" && ModuleTabs.SelectedItem is ModuleTab { Key: "growth" })
+            await RefreshGrowthScreenAsync(reload: true);
+    }
+
+    private void ApplyGrowthResults()
+    {
+        _growthResults = FinancialGrowthAnalyzer.Screen(_growthReports, _tickers, _researchYear, _growthCriteria, FilingCalendar.VietnamNow);
+        TxtGrowthSummary.Text = $"Năm {_researchYear}: {_growthResults.Count(r => r.Passed)} mã đạt / {_growthResults.Count} mã; "
+            + $"{_growthResults.Count(r => r.Status == "Thiếu dữ liệu")} mã thiếu dữ liệu; {_growthResults.Count(r => r.Status == "Cần mẫu chuyên ngành")} mã chuyên ngành. "
+            + $"Cơ sở: DT và LNST cùng tăng > 0. Ngưỡng lọc riêng: DT ≥ {_growthCriteria.MinRevenueGrowth:P0}, LNST ≥ {_growthCriteria.MinProfitGrowth:P0}.";
+        FilterGrowthResults();
+    }
+
+    private void GrowthStatus_Changed(object sender, SelectionChangedEventArgs e) => FilterGrowthResults();
+
+    private void FilterGrowthResults()
+    {
+        if (GridGrowthResults == null || GrowthStatusFilter == null) return;
+        string selected = (GrowthStatusFilter.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Đạt tiêu chí";
+        _visibleGrowthResults = _growthResults.Where(r => selected == "Tất cả trạng thái" || r.Status == selected)
+            .OrderBy(r => r.Ticker, StringComparer.OrdinalIgnoreCase).ToList();
+        int index = 0; foreach (var row in _visibleGrowthResults) row.Index = ++index;
+        GridGrowthResults.ItemsSource = _visibleGrowthResults;
+    }
+
+    private void UpdateAutomaticAnalysis(string? selectedTicker = null)
+    {
+        if (GridAnalysisFindings == null || TxtAnalysisHeading == null) return;
+        string ticker = selectedTicker ?? SelectedTicker;
+        if (ticker.Length == 0)
+        {
+            TxtAnalysisHeading.Text = "Chưa chọn doanh nghiệp";
+            TxtAnalysisStatus.Text = "Chọn một mã trong ô tìm kiếm hoặc trong bộ lọc tăng trưởng.";
+            GridAnalysisFindings.ItemsSource = null;
+            return;
+        }
+        var current = _currentSummaryRows.FirstOrDefault(m => m.Year == _researchYear && m.Quarter == 0);
+        var prior = _currentSummaryRows.FirstOrDefault(m => m.Year == _researchYear - 1 && m.Quarter == 0);
+        var report = FinancialGrowthAnalyzer.Analyze(ticker, _researchYear, current, prior, _growthCriteria, FilingCalendar.VietnamNow);
+        TxtAnalysisHeading.Text = $"{ticker} — Phân tích BCTC năm {_researchYear}";
+        TxtAnalysisStatus.Text = $"Theo tiêu chí đang áp dụng: {report.Status}";
+        TxtAnalysisCriteria.Text = $"Cơ sở: DT và LNST cùng tăng > 0. Lọc riêng: Doanh thu ≥ {_growthCriteria.MinRevenueGrowth:P0}; LNST ≥ {_growthCriteria.MinProfitGrowth:P0}"
+            + (_growthCriteria.RequirePositiveCfo ? "; CFO dương" : "")
+            + (_growthCriteria.MinRoe.HasValue ? $"; ROE ≥ {_growthCriteria.MinRoe:P0}" : "");
+        GridAnalysisFindings.ItemsSource = report.Observations;
+    }
+
+    private async void GrowthView_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: GrowthAnalysis row }) return;
+        CboTicker.SelectionChanged -= CboTicker_SelectionChanged;
+        CboTicker.SelectedItem = row.Ticker;
+        CboTicker.SelectionChanged += CboTicker_SelectionChanged;
+        await LoadTickerAsync(row.Ticker);
+        ModuleTabs.SelectedItem = ModuleTabs.Items.OfType<ModuleTab>().FirstOrDefault(t => t.Key == "analysis");
+    }
+
+    private async void AnalysisRefresh_Click(object sender, RoutedEventArgs e) => await LoadTickerAsync(SelectedTicker);
+
+    private async void ExportGrowth_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog { Filter = "Excel workbook (*.xlsx)|*.xlsx", FileName = $"Loc_TangTruong_{_researchYear}.xlsx" };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            var snapshot = _visibleGrowthResults.ToArray();
+            var criteria = _growthCriteria; int year = _researchYear;
+            await Task.Run(() => DataExporter.ExportGrowthAnalysisWorkbookAsync(snapshot, dialog.FileName, criteria, year), _lifetime.Token);
+            SetStatus($"Đã xuất {snapshot.Length} kết quả bộ lọc: {dialog.FileName}");
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { Log($"[Xuất bộ lọc] {ex.Message}"); }
     }
 
     private bool IncludeRatio(string key) => _ratioGroup switch
@@ -476,10 +644,12 @@ public partial class MainWindow : Window
 
     private async Task RefreshAfterDownloadAsync()
     {
+        _growthLoaded = false;
         RefreshSeasonPanel();
         await RefreshWatchlistStatsAsync();
         await RefreshJobsAsync();
         await LoadTickerAsync(SelectedTicker);
+        await RefreshResearchIfVisibleAsync();
     }
 
     // ================= NẠP SỐ LIỆU CỦA MỘT MÃ =================
@@ -515,6 +685,7 @@ public partial class MainWindow : Window
             if (version != _loadVersion) return;
             _currentBatch = batch;
             _currentSummaryRows = summaryRows;
+            UpdateAutomaticAnalysis(ticker);
             var company = SymbolUniverse.ToCompanies([ticker], _storage).First();
             TxtSelectedTicker.Text = ticker;
             TxtCompanyName.Text = company.Name == ticker ? $"Hồ sơ doanh nghiệp {ticker}" : company.Name;
@@ -976,8 +1147,10 @@ public partial class MainWindow : Window
 
     private async Task RefreshAfterDigitalizeAsync(string ticker)
     {
+        _growthLoaded = false;
         await RefreshWatchlistStatsAsync();
         if (!string.IsNullOrEmpty(ticker)) await LoadTickerAsync(ticker);
+        await RefreshResearchIfVisibleAsync();
     }
 
     // ================= XUẤT DỮ LIỆU =================
