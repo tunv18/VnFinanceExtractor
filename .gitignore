@@ -24,6 +24,7 @@
 *.sqlite
 *.sqlite3
 vnfinance_data.db
+data/
 
 # 3. Thư mục nạp file PDF, dữ liệu tải về & file xuất báo cáo
 pdf_inbox/

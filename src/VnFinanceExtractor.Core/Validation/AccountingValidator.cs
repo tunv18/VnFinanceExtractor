@@ -98,7 +98,7 @@ public static class AccountingValidator
         }
 
         // 3. Lợi nhuận sau thuế == LN trước thuế - Thuế TNDN (60 == 50 - 51 - 52)
-        if (inc.ProfitBeforeTax != 0)
+        if (inc.ProfitBeforeTax != 0 && (inc.CurrentTaxExpense != 0 || inc.DeferredTaxExpense != 0))
         {
             decimal expectedPat = inc.ProfitBeforeTax - inc.CurrentTaxExpense - inc.DeferredTaxExpense;
             if (Math.Abs(expectedPat - inc.ProfitAfterTax) > RoundingTolerance)

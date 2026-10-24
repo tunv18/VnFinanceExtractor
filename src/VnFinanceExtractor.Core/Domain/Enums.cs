@@ -41,3 +41,16 @@ public enum IntegrityStatus
     ImbalanceWarning = 1,  // Lệch nhẹ do làm tròn số (<= 1.000 VNĐ)
     CriticalDiscrepancy = 2 // Sai lệch lớn, bất thường số liệu cần rà soát
 }
+
+/// <summary>
+/// Loại ý kiến của kiểm toán viên độc lập (Chuẩn mực kiểm toán Việt Nam VSA 700, 705)
+/// </summary>
+public enum AuditorOpinionType
+{
+    Unmodified = 0, // Chấp nhận toàn phần (Clean Opinion) - Trung thực và hợp lý trên các khía cạnh trọng yếu
+    Qualified = 1,  // Ý kiến ngoại trừ (Qualified Opinion) - Ngoại trừ ảnh hưởng của vấn đề...
+    Adverse = 2,    // Ý kiến trái ngược (Adverse Opinion) - Không phản ánh trung thực và hợp lý
+    Disclaimer = 3, // Từ chối đưa ra ý kiến (Disclaimer of Opinion) - Không thể thu thập đầy đủ bằng chứng
+    Unknown = 4     // Chưa xác định / Không tìm thấy báo cáo kiểm toán
+}
+

@@ -11,7 +11,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton<SqliteDatabase>(_ =>
 {
-    var db = new SqliteDatabase("vnfinance_data.db");
+    var db = new SqliteDatabase(StorageConfig.Default.DatabasePath);
     db.InitializeSchemaAsync().GetAwaiter().GetResult();
     return db;
 });
@@ -76,7 +76,7 @@ app.MapPost("/api/pdf/upload", async (IFormFile file, PdfFinancialParser parser)
         return Results.BadRequest(new { message = "Vui lòng chọn file PDF Báo cáo tài chính." });
     }
 
-    string uploadsDir = Path.Combine(Directory.GetCurrentDirectory(), "uploads");
+    string uploadsDir = StorageConfig.Default.DownloadsDirectory;
     Directory.CreateDirectory(uploadsDir);
 
     string tempFilePath = Path.Combine(uploadsDir, $"{Guid.NewGuid()}_{file.FileName}");
@@ -113,10 +113,10 @@ app.MapPost("/api/pdf/upload", async (IFormFile file, PdfFinancialParser parser)
 // 4. Tạo và bóc tách PDF mẫu thử nghiệm
 app.MapGet("/api/pdf/sample", async (PdfFinancialParser parser) =>
 {
-    string samplePath = Path.Combine(Directory.GetCurrentDirectory(), "sample_bctc_fpt_2023.pdf");
+    string samplePath = Path.Combine(StorageConfig.Default.DownloadsDirectory, "sample_bctc_fpt_2023.pdf");
     if (!File.Exists(samplePath))
     {
-        await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(samplePath);
+        await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(samplePath, "FPT", 2023);
     }
 
     var result = parser.Parse(samplePath);
@@ -164,7 +164,7 @@ app.MapPost("/api/download/batch", async ([FromBody] BatchDownloadRequest req, I
 // 6. Xuất file dữ liệu
 app.MapGet("/api/export/{format}", async (string format) =>
 {
-    string outDir = Path.Combine(Directory.GetCurrentDirectory(), "exports");
+    string outDir = StorageConfig.Default.ExportsDirectory;
     Directory.CreateDirectory(outDir);
 
     var sampleBs = new[] { SeedDataHelper.GetSampleBalanceSheet("FPT", 2023, 0), SeedDataHelper.GetSampleBalanceSheet("VNM", 2023, 0), SeedDataHelper.GetSampleBalanceSheet("HPG", 2023, 0) };

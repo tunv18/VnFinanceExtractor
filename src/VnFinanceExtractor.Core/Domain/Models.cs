@@ -180,4 +180,24 @@ public class AuditReport
     public decimal BalanceDiscrepancy { get; set; } // Lệch giữa Tổng Tài Sản và Tổng Nguồn Vốn
     public List<string> Findings { get; set; } = [];
     public bool IsPassed => Status == IntegrityStatus.Balanced || Status == IntegrityStatus.ImbalanceWarning;
+    public AuditorOpinion? AuditorOpinion { get; set; }
 }
+
+/// <summary>
+/// Ý kiến và Báo cáo của Kiểm toán viên độc lập (VSA 700 / 705)
+/// </summary>
+public class AuditorOpinion
+{
+    public string Ticker { get; set; } = string.Empty;
+    public int Year { get; set; }
+    public int Quarter { get; set; }
+    public string AuditFirm { get; set; } = string.Empty;              // Tên công ty kiểm toán (vd: PwC, KPMG, EY, Deloitte...)
+    public AuditorOpinionType OpinionType { get; set; } = AuditorOpinionType.Unmodified;
+    public string OpinionTitle { get; set; } = "Chấp nhận toàn phần";    // Tiêu đề ý kiến (vd: "Chấp nhận toàn phần", "Ý kiến ngoại trừ")
+    public string OpinionExcerpt { get; set; } = string.Empty;          // Trích đoạn nội dung ý kiến kiểm toán viên
+    public bool HasEmphasisOfMatter { get; set; }                     // Có đoạn "Vấn đề cần nhấn mạnh" không
+    public string EmphasisOfMatterText { get; set; } = string.Empty;   // Nội dung vấn đề cần nhấn mạnh (nếu có)
+    public string AuditorNames { get; set; } = string.Empty;           // Kiểm toán viên hành nghề ký tên
+    public string AuditDate { get; set; } = string.Empty;              // Ngày ký báo cáo kiểm toán
+}
+

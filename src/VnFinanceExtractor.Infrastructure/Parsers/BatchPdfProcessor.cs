@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Core.Validation;
@@ -8,99 +10,168 @@ namespace VnFinanceExtractor.Infrastructure.Parsers;
 public class BatchProcessingSummary
 {
     public int TotalFilesFound { get; set; }
-    public int NewlyProcessedCount { get; set; }        // Số file mới được bóc tách trong đợt này
-    public int SkippedAlreadyProcessedCount { get; set; } // Số file đã xử lý trước đó, tự động bỏ qua
+    public int NewlyProcessedCount { get; set; }          // Số file mới được bóc tách
+    public int SkippedAlreadyProcessedCount { get; set; } // Số file đã có trước đó (bỏ qua)
     public int FailedFiles { get; set; }
     public int BalancedCount { get; set; }
     public int ImbalanceWarningCount { get; set; }
+    public long ElapsedMilliseconds { get; set; }
+    public int DegreeOfParallelism { get; set; }
     public List<PdfExtractionResult> Results { get; set; } = [];
 }
 
+public record BatchProgressInfo(int Current, int Total, string FileName, bool IsSkipped, int ThreadId, string StatusMessage);
+
 /// <summary>
-/// Động cơ bóc tách tự động hàng loạt file PDF có cơ chế Checkpointing & Deduplication:
-/// - File đã xử lý thành công sẽ TỰ ĐỘNG BỎ QUA không tốn tài nguyên xử lý lại.
-/// - Tự động phát hiện và nối tiếp xử lý khi có file BCTC mới xuất hiện.
+/// Động cơ bóc tách BCTC hàng loạt ĐA LUỒNG TỐI ƯU TỐC ĐỘ CAO (High-Performance Parallel Engine):
+/// - Chạy song song trên toàn bộ logical CPU cores (Parallel.ForEachAsync)
+/// - Checkpoint SHA-256 & Bỏ qua file cũ tức thì, không tốn tài nguyên
+/// - Bóc tách trọn vẹn Thông tư 200 & Ý kiến kiểm toán viên độc lập (VSA 700 / 705)
+/// - Lưu trữ SQLite đa luồng đồng thời cực nhanh qua WAL Mode
 /// </summary>
 public class BatchPdfProcessor
 {
     private readonly PdfFinancialParser _parser;
     private readonly SqliteDatabase _database;
+    private readonly StorageConfig _storageConfig;
 
-    public BatchPdfProcessor(PdfFinancialParser? parser = null, SqliteDatabase? database = null)
+    public BatchPdfProcessor(PdfFinancialParser? parser = null, SqliteDatabase? database = null, StorageConfig? storageConfig = null)
     {
+        _storageConfig = storageConfig ?? StorageConfig.Default;
         _parser = parser ?? new PdfFinancialParser();
-        _database = database ?? new SqliteDatabase("vnfinance_data.db");
+        _database = database ?? new SqliteDatabase(_storageConfig.DatabasePath);
     }
 
     public async Task<BatchProcessingSummary> ProcessFolderAsync(
-        string folderPath, 
-        IProgress<(int current, int total, string currentFile, bool isSkipped)>? progress = null,
+        string? folderPath = null, 
+        int maxDegreeOfParallelism = -1,
+        IProgress<BatchProgressInfo>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        var summary = new BatchProcessingSummary();
+        string targetFolder = !string.IsNullOrWhiteSpace(folderPath) 
+            ? folderPath 
+            : _storageConfig.DownloadsDirectory;
 
-        if (!Directory.Exists(folderPath))
+        if (!Directory.Exists(targetFolder))
         {
-            Directory.CreateDirectory(folderPath);
+            Directory.CreateDirectory(targetFolder);
+            return new BatchProcessingSummary { TotalFilesFound = 0 };
+        }
+
+        var pdfFiles = Directory.GetFiles(targetFolder, "*.pdf", SearchOption.TopDirectoryOnly).ToList();
+        return await ProcessFilesParallelAsync(pdfFiles, maxDegreeOfParallelism, progress, cancellationToken);
+    }
+
+    public async Task<BatchProcessingSummary> ProcessFilesParallelAsync(
+        List<string> pdfFiles,
+        int maxDegreeOfParallelism = -1,
+        IProgress<BatchProgressInfo>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var stopwatch = Stopwatch.StartNew();
+
+        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : Math.Max(2, Environment.ProcessorCount);
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = threads,
+            CancellationToken = cancellationToken
+        };
+
+        var summary = new BatchProcessingSummary
+        {
+            TotalFilesFound = pdfFiles.Count,
+            DegreeOfParallelism = threads
+        };
+
+        if (pdfFiles.Count == 0)
+        {
+            stopwatch.Stop();
+            summary.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
             return summary;
         }
 
-        var pdfFiles = Directory.GetFiles(folderPath, "*.pdf", SearchOption.TopDirectoryOnly).ToList();
-        summary.TotalFilesFound = pdfFiles.Count;
+        var resultsBag = new ConcurrentBag<PdfExtractionResult>();
+        int processedCounter = 0;
+        int newlyProcessedCount = 0;
+        int skippedCount = 0;
+        int failedCount = 0;
+        int balancedCount = 0;
+        int warningCount = 0;
 
-        for (int i = 0; i < pdfFiles.Count; i++)
+        await Parallel.ForEachAsync(pdfFiles, parallelOptions, async (filePath, ct) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            string file = pdfFiles[i];
-            string fileName = Path.GetFileName(file);
-            var fileInfo = new FileInfo(file);
+            ct.ThrowIfCancellationRequested();
 
-            // 1. Tính toán mã băm SHA-256 duy nhất của file PDF
-            string fileHash = ComputeSha256(file);
+            string fileName = Path.GetFileName(filePath);
+            var fileInfo = new FileInfo(filePath);
+            int currentThreadId = Environment.CurrentManagedThreadId;
 
-            // 2. KIỂM TRA CHECKPOINT: Nếu file này đã từng được bóc tách thành công -> BỎ QUA
+            // 1. Tính mã Hash SHA-256 cực nhanh
+            string fileHash = ComputeSha256(filePath);
+
+            // 2. Kiểm tra Checkpoint trong SQLite
             bool alreadyProcessed = await _database.IsFileAlreadyProcessedAsync(fileHash);
             if (alreadyProcessed)
             {
-                summary.SkippedAlreadyProcessedCount++;
-                progress?.Report((i + 1, pdfFiles.Count, $"{fileName} (Đã có trong DB - Bỏ qua)", true));
-                continue;
+                Interlocked.Increment(ref skippedCount);
+                int current = Interlocked.Increment(ref processedCounter);
+                progress?.Report(new BatchProgressInfo(current, pdfFiles.Count, fileName, true, currentThreadId, $"[Luồng #{currentThreadId}] {fileName} (Đã có trong DB - Bỏ qua)"));
+                return;
             }
 
-            // 3. FILE MỚI: Tiến hành bóc tách và nối tiếp lưu vào cơ sở dữ liệu
-            progress?.Report((i + 1, pdfFiles.Count, $"{fileName} (Tệp mới - Đang bóc tách...)", false));
-            var result = _parser.Parse(file);
-            summary.Results.Add(result);
+            // 3. File mới: Bóc tách song song độc lập trên luồng riêng
+            int currentProgress = Interlocked.Increment(ref processedCounter);
+            progress?.Report(new BatchProgressInfo(currentProgress, pdfFiles.Count, fileName, false, currentThreadId, $"[Luồng #{currentThreadId}] Đang bóc tách TT 200 & Ý kiến kiểm toán: {fileName}"));
+
+            var result = _parser.Parse(filePath);
+            resultsBag.Add(result);
 
             if (result.BalanceSheet != null)
             {
-                summary.NewlyProcessedCount++;
+                Interlocked.Increment(ref newlyProcessedCount);
 
                 if (result.AuditReport?.Status == IntegrityStatus.Balanced)
-                    summary.BalancedCount++;
+                    Interlocked.Increment(ref balancedCount);
                 else
-                    summary.ImbalanceWarningCount++;
+                    Interlocked.Increment(ref warningCount);
 
-                // Lưu dữ liệu kế toán vào SQLite
+                // Lưu dữ liệu vào SQLite
                 await _database.SaveBalanceSheetAsync(result.BalanceSheet);
                 if (result.IncomeStatement != null) await _database.SaveIncomeStatementAsync(result.IncomeStatement);
+                if (result.CashFlowStatement != null) await _database.SaveCashFlowAsync(result.CashFlowStatement);
                 if (result.AuditReport != null) await _database.SaveAuditReportAsync(result.AuditReport);
 
-                // Ghi nhận Checkpoint để các lần chạy sau không bao giờ xử lý lại file này
+                // Lưu ý kiến kiểm toán viên độc lập nếu có
+                if (result.AuditorOpinion != null)
+                {
+                    await _database.SaveAuditorOpinionAsync(result.AuditorOpinion);
+                }
+
+                // Ghi nhận Checkpoint
                 await _database.RecordProcessedFileAsync(
-                    fileHash, 
-                    fileName, 
-                    fileInfo.Length, 
-                    result.DetectedTicker, 
-                    result.DetectedYear, 
-                    result.DetectedQuarter, 
+                    fileHash,
+                    fileName,
+                    fileInfo.Length,
+                    result.DetectedTicker,
+                    result.DetectedYear,
+                    result.DetectedQuarter,
                     "SUCCESS");
             }
             else
             {
-                summary.FailedFiles++;
+                Interlocked.Increment(ref failedCount);
             }
-        }
+        });
+
+        stopwatch.Stop();
+
+        summary.NewlyProcessedCount = newlyProcessedCount;
+        summary.SkippedAlreadyProcessedCount = skippedCount;
+        summary.FailedFiles = failedCount;
+        summary.BalancedCount = balancedCount;
+        summary.ImbalanceWarningCount = warningCount;
+        summary.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
+        summary.Results = resultsBag.OrderBy(r => r.DetectedTicker).ThenBy(r => r.DetectedYear).ToList();
 
         return summary;
     }
@@ -108,7 +179,7 @@ public class BatchPdfProcessor
     private static string ComputeSha256(string filePath)
     {
         using var sha256 = SHA256.Create();
-        using var stream = File.OpenRead(filePath);
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 64 * 1024, useAsync: true);
         byte[] hash = sha256.ComputeHash(stream);
         return Convert.ToHexString(hash);
     }

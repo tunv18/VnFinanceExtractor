@@ -19,6 +19,7 @@ public class PdfExtractionResult
     public BalanceSheet? BalanceSheet { get; set; }
     public IncomeStatement? IncomeStatement { get; set; }
     public CashFlowStatement? CashFlowStatement { get; set; }
+    public AuditorOpinion? AuditorOpinion { get; set; }
     public AuditReport? AuditReport { get; set; }
     public List<string> ExtractionLogs { get; set; } = [];
 }
@@ -26,6 +27,7 @@ public class PdfExtractionResult
 /// <summary>
 /// Trình bóc tách dữ liệu Báo cáo tài chính từ file PDF theo Chuẩn mực Kế toán VN (Thông tư 200/2014/TT-BTC)
 /// Hỗ trợ cả văn bản tiếng Việt có dấu và không dấu (hoặc lỗi font/bảng mã TCVN3, VNI)
+/// Bóc tách đầy đủ cả Ý kiến của kiểm toán viên độc lập (VSA 700 / 705)
 /// </summary>
 public class PdfFinancialParser
 {
@@ -73,12 +75,17 @@ public class PdfFinancialParser
 
             DetectMetadata(allPageTexts, result);
 
+            result.AuditorOpinion = ExtractAuditorOpinion(allPageTexts, result);
             result.BalanceSheet = ExtractBalanceSheet(allPageTexts, result);
             result.IncomeStatement = ExtractIncomeStatement(allPageTexts, result);
             result.CashFlowStatement = ExtractCashFlowStatement(allPageTexts, result);
 
             result.AuditReport = AccountingValidator.Audit(result.BalanceSheet, result.IncomeStatement, result.CashFlowStatement);
-            result.ExtractionLogs.Add($"[HOÀN TẤT] Bóc tách thành công {result.TotalPages} trang. Trạng thái: {result.AuditReport.Status}");
+            if (result.AuditReport != null)
+            {
+                result.AuditReport.AuditorOpinion = result.AuditorOpinion;
+            }
+            result.ExtractionLogs.Add($"[HOÀN TẤT] Bóc tách thành công {result.TotalPages} trang. Trạng thái: {result.AuditReport?.Status}");
         }
         catch (Exception ex)
         {
@@ -146,11 +153,13 @@ public class PdfFinancialParser
     {
         var bsPages = pages.Where(p =>
             p.NormalizedText.Contains("BANG CAN DOI KE TOAN") ||
-            p.NormalizedText.Contains("BALANCE SHEET")).ToList();
+            p.NormalizedText.Contains("TINH HINH TAI CHINH") ||
+            p.NormalizedText.Contains("BALANCE SHEET") ||
+            p.NormalizedText.Contains("STATEMENT OF FINANCIAL POSITION")).ToList();
 
         if (bsPages.Count == 0)
         {
-            result.ExtractionLogs.Add("[INFO] Không tìm thấy tiêu đề Bảng Cân Đối Kế Toán trong tài liệu.");
+            result.ExtractionLogs.Add("[INFO] Không tìm thấy tiêu đề Bảng Cân Đối Kế Toán / Báo Cáo Tình Hình Tài Chính trong tài liệu.");
             return null;
         }
 
@@ -167,6 +176,11 @@ public class PdfFinancialParser
             {
                 ParseBalanceSheetLine(line, bs);
             }
+        }
+
+        if (bs.UndistributedEarnings == 0 && bs.Equity > bs.ShareCapital)
+        {
+            bs.UndistributedEarnings = bs.Equity - bs.ShareCapital - bs.SharePremium;
         }
 
         return bs;
@@ -199,15 +213,35 @@ public class PdfFinancialParser
         {
             if (bs.Inventories == 0) bs.Inventories = value.Value;
         }
+        else if (norm.Contains(" 150 ") || norm.Contains(" 160 ") || norm.Contains("TAI SAN NGAN HAN KHAC") || norm.Contains("TAI SAN SINH HOC NGAN HAN"))
+        {
+            if (bs.OtherShortTermAssets == 0) bs.OtherShortTermAssets = value.Value;
+        }
         else if (norm.Contains(" 200 ") || (norm.Contains("TAI SAN DAI HAN") && !norm.Contains("KHAC")))
         {
             if (bs.LongTermAssets == 0) bs.LongTermAssets = value.Value;
+        }
+        else if (norm.Contains(" 210 ") || norm.Contains("PHAI THU DAI HAN"))
+        {
+            if (bs.LongTermReceivables == 0) bs.LongTermReceivables = value.Value;
         }
         else if (norm.Contains(" 220 ") || norm.Contains("TAI SAN CO DINH"))
         {
             if (bs.FixedAssets == 0) bs.FixedAssets = value.Value;
         }
-        else if (norm.Contains(" 270 ") || norm.Contains("TONG CONG TAI SAN"))
+        else if (norm.Contains(" 240 ") || norm.Contains("CHI PHI XAY DUNG CO BAN DO DANG") || norm.Contains("TAI SAN DO DANG DAI HAN"))
+        {
+            if (bs.LongTermInProgressAssets == 0) bs.LongTermInProgressAssets = value.Value;
+        }
+        else if (norm.Contains(" 250 ") || norm.Contains("DAU TU TAI CHINH DAI HAN"))
+        {
+            if (bs.LongTermInvestments == 0) bs.LongTermInvestments = value.Value;
+        }
+        else if (norm.Contains(" 260 ") || norm.Contains(" 270 ") && norm.Contains("TAI SAN DAI HAN KHAC"))
+        {
+            if (bs.OtherLongTermAssets == 0) bs.OtherLongTermAssets = value.Value;
+        }
+        else if (norm.Contains(" 280 ") || norm.Contains(" 270 ") || norm.Contains("TONG CONG TAI SAN"))
         {
             if (bs.TotalAssets == 0) bs.TotalAssets = value.Value;
         }
@@ -219,13 +253,17 @@ public class PdfFinancialParser
         {
             if (bs.ShortTermLiabilities == 0) bs.ShortTermLiabilities = value.Value;
         }
-        else if (norm.Contains(" 320 ") || norm.Contains("VAY VA NO THUE TAI CHINH NGAN HAN"))
+        else if (norm.Contains(" 320 ") || norm.Contains(" 321 ") || norm.Contains("VAY VA NO THUE TAI CHINH NGAN HAN"))
         {
             if (bs.ShortTermDebt == 0) bs.ShortTermDebt = value.Value;
         }
         else if (norm.Contains(" 330 ") || norm.Contains("NO DAI HAN"))
         {
             if (bs.LongTermLiabilities == 0) bs.LongTermLiabilities = value.Value;
+        }
+        else if (norm.Contains(" 338 ") || norm.Contains(" 339 ") || norm.Contains("VAY VA NO THUE TAI CHINH DAI HAN"))
+        {
+            if (bs.LongTermDebt == 0) bs.LongTermDebt = value.Value;
         }
         else if (norm.Contains(" 400 ") || norm.Contains("VON CHU SO HUU"))
         {
@@ -234,6 +272,14 @@ public class PdfFinancialParser
         else if (norm.Contains(" 411 ") || norm.Contains("VON GOP CUA CHU SO HUU"))
         {
             if (bs.ShareCapital == 0) bs.ShareCapital = value.Value;
+        }
+        else if (norm.Contains(" 412 ") || norm.Contains("THANG DU VON CO PHAN") || norm.Contains("THANG DU VON"))
+        {
+            if (bs.SharePremium == 0) bs.SharePremium = value.Value;
+        }
+        else if (norm.Contains(" 420 ") || norm.Contains(" 421 ") || norm.Contains("LOI NHUAN SAU THUE CHUA PHAN PHOI") || norm.Contains("LNST CHUA PHAN PHOI"))
+        {
+            if (bs.UndistributedEarnings == 0) bs.UndistributedEarnings = value.Value;
         }
         else if (norm.Contains(" 440 ") || norm.Contains("TONG CONG NGUON VON"))
         {
@@ -245,7 +291,8 @@ public class PdfFinancialParser
     {
         var isPages = pages.Where(p =>
             p.NormalizedText.Contains("KET QUA HOAT DONG KINH DOANH") ||
-            p.NormalizedText.Contains("INCOME STATEMENT")).ToList();
+            p.NormalizedText.Contains("INCOME STATEMENT") ||
+            p.NormalizedText.Contains("COMPREHENSIVE INCOME")).ToList();
 
         if (isPages.Count == 0) return null;
 
@@ -265,17 +312,21 @@ public class PdfFinancialParser
 
                 string norm = RemoveDiacritics(line).ToUpperInvariant();
 
-                if (norm.Contains(" 10 ") || norm.Contains("DOANH THU THUAN"))
+                if (norm.Contains(" 01 ") || norm.Contains("DOANH THU BAN HANG VA CUNG CAP DICH VU") || norm.Contains("DOANH THU BAN HANG"))
+                    inc.GrossRevenue = value.Value;
+                else if (norm.Contains(" 02 ") || norm.Contains("CAC KHOAN GIAM TRU DOANH THU") || norm.Contains("GIAM TRU DOANH THU"))
+                    inc.RevenueDeductions = value.Value;
+                else if (norm.Contains(" 10 ") || norm.Contains("DOANH THU THUAN"))
                     inc.NetRevenue = value.Value;
                 else if (norm.Contains(" 11 ") || norm.Contains("GIA VON HANG BAN"))
                     inc.CostOfGoodsSold = value.Value;
                 else if (norm.Contains(" 20 ") || norm.Contains("LOI NHUAN GOP"))
                     inc.GrossProfit = value.Value;
-                else if (norm.Contains(" 21 ") || norm.Contains("DOANH THU HOAT DONG TAI CHINH"))
+                else if (norm.Contains(" 22 ") && norm.Contains("DOANH THU") || norm.Contains(" 21 ") || norm.Contains("DOANH THU HOAT DONG TAI CHINH"))
                     inc.FinancialIncome = value.Value;
-                else if (norm.Contains(" 22 ") || norm.Contains("CHI PHI TAI CHINH"))
+                else if (norm.Contains(" 23 ") && norm.Contains("CHI PHI TAI CHINH") || (norm.Contains(" 22 ") && norm.Contains("CHI PHI TAI CHINH")) || (norm.Contains("CHI PHI TAI CHINH") && !norm.Contains("DOANH THU")))
                     inc.FinancialExpenses = value.Value;
-                else if (norm.Contains(" 23 ") || norm.Contains("CHI PHI LAI VAY"))
+                else if (norm.Contains(" 24 ") || (norm.Contains(" 23 ") && (norm.Contains("LAI VAY") || norm.Contains("DI VAY"))) || norm.Contains("CHI PHI LAI VAY") || norm.Contains("CHI PHI DI VAY"))
                     inc.InterestExpense = value.Value;
                 else if (norm.Contains(" 25 ") || norm.Contains("CHI PHI BAN HANG"))
                     inc.SellingExpenses = value.Value;
@@ -283,10 +334,22 @@ public class PdfFinancialParser
                     inc.GeneralAdminExpenses = value.Value;
                 else if (norm.Contains(" 30 ") || norm.Contains("LOI NHUAN THUAN TU HOAT DONG KINH DOANH"))
                     inc.OperatingProfit = value.Value;
+                else if (norm.Contains(" 31 ") || norm.Contains("THU NHAP KHAC"))
+                    inc.OtherIncome = value.Value;
+                else if (norm.Contains(" 32 ") || norm.Contains("CHI PHI KHAC"))
+                    inc.OtherExpenses = value.Value;
+                else if (norm.Contains(" 40 ") || norm.Contains("LOI NHUAN KHAC"))
+                    inc.OtherProfit = value.Value;
                 else if (norm.Contains(" 50 ") || norm.Contains("TONG LOI NHUAN KE TOAN TRUOC THUE"))
                     inc.ProfitBeforeTax = value.Value;
+                else if (norm.Contains(" 51 ") || norm.Contains("CHI PHI THUE TNDN HIEN HANH") || norm.Contains("THUE TNDN HIEN HANH"))
+                    inc.CurrentTaxExpense = value.Value;
+                else if (norm.Contains(" 52 ") || norm.Contains("CHI PHI THUE TNDN HOAN LAI") || norm.Contains("THUE TNDN HOAN LAI"))
+                    inc.DeferredTaxExpense = value.Value;
                 else if (norm.Contains(" 60 ") || norm.Contains("LOI NHUAN SAU THUE"))
                     inc.ProfitAfterTax = value.Value;
+                else if (norm.Contains(" 70 ") || norm.Contains("LAI CO BAN TREN CO PHIEU") || norm.Contains("EPS"))
+                    inc.BasicEarningsPerShare = value.Value;
             }
         }
 
@@ -297,7 +360,8 @@ public class PdfFinancialParser
     {
         var cfPages = pages.Where(p =>
             p.NormalizedText.Contains("LUU CHUYEN TIEN TE") ||
-            p.NormalizedText.Contains("CASH FLOW")).ToList();
+            p.NormalizedText.Contains("CASH FLOW") ||
+            p.NormalizedText.Contains("STATEMENT OF CASH FLOWS")).ToList();
 
         if (cfPages.Count == 0) return null;
 
@@ -357,4 +421,126 @@ public class PdfFinancialParser
 
         return null;
     }
+
+    private static AuditorOpinion? ExtractAuditorOpinion(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)
+    {
+        var auditPages = pages.Where(p =>
+            p.NormalizedText.Contains("BAO CAO KIEM TOAN") ||
+            p.NormalizedText.Contains("KIEM TOAN VIEN") ||
+            p.NormalizedText.Contains("AUDITOR") ||
+            p.NormalizedText.Contains("Y KIEN CUA KIEM TOAN")).ToList();
+
+        if (auditPages.Count == 0) return null;
+
+        var opinion = new AuditorOpinion
+        {
+            Ticker = result.DetectedTicker,
+            Year = result.DetectedYear,
+            Quarter = result.DetectedQuarter
+        };
+
+        // 1. Nhận diện Công ty kiểm toán (Audit Firm)
+        string normCombined = string.Join("\n", auditPages.Select(p => p.NormalizedText));
+
+        if (normCombined.Contains("PRICEWATERHOUSECOOPERS") || normCombined.Contains("PWC"))
+            opinion.AuditFirm = "PwC (PricewaterhouseCoopers)";
+        else if (normCombined.Contains("KPMG"))
+            opinion.AuditFirm = "KPMG Việt Nam";
+        else if (normCombined.Contains("ERNST & YOUNG") || normCombined.Contains("ERNST AND YOUNG") || normCombined.Contains("EY"))
+            opinion.AuditFirm = "Ernst & Young (EY)";
+        else if (normCombined.Contains("DELOITTE"))
+            opinion.AuditFirm = "Deloitte Việt Nam";
+        else if (normCombined.Contains("A&C") || normCombined.Contains("BAKER TILLY A&C"))
+            opinion.AuditFirm = "Công ty TNHH Kiểm toán và Tư vấn A&C";
+        else if (normCombined.Contains("VACO"))
+            opinion.AuditFirm = "Công ty TNHH Kiểm toán VACO";
+        else if (normCombined.Contains("UHY"))
+            opinion.AuditFirm = "Công ty TNHH Kiểm toán & Tư vấn UHY";
+        else if (normCombined.Contains("AASC"))
+            opinion.AuditFirm = "Hãng Kiểm toán AASC";
+        else
+            opinion.AuditFirm = "Công ty Kiểm toán Độc lập";
+
+        // 2. Tìm đoạn "Ý KIẾN CỦA KIỂM TOÁN VIÊN" (Auditor's Opinion)
+        bool foundOpinionSection = false;
+        var opinionLines = new List<string>();
+
+        foreach (var page in auditPages)
+        {
+            for (int i = 0; i < page.Lines.Count; i++)
+            {
+                string line = page.Lines[i];
+                string norm = RemoveDiacritics(line).ToUpperInvariant();
+
+                if (norm.Contains("Y KIEN CUA KIEM TOAN VIEN") || norm.Contains("Y KIEN KIEM TOAN") || norm.Contains("AUDITOR'S OPINION") || norm.Contains("OPINION"))
+                {
+                    foundOpinionSection = true;
+                    for (int j = i + 1; j < Math.Min(page.Lines.Count, i + 8); j++)
+                    {
+                        string nextNorm = RemoveDiacritics(page.Lines[j]).ToUpperInvariant();
+                        if (nextNorm.Contains("CO SO CUA Y KIEN") || nextNorm.Contains("VAN DE CAN NHAN MANH") || 
+                            nextNorm.Contains("TRACH NHIEM") || nextNorm.Contains("BAO CAO VE") || nextNorm.Contains("VAN DE KHAC"))
+                        {
+                            break;
+                        }
+                        opinionLines.Add(page.Lines[j].Trim());
+                    }
+                    break;
+                }
+            }
+            if (foundOpinionSection) break;
+        }
+
+        string opinionFullText = opinionLines.Count > 0 ? string.Join(" ", opinionLines) : string.Empty;
+        string normOpinion = RemoveDiacritics(opinionFullText).ToUpperInvariant();
+
+        // 3. Phân loại loại ý kiến (VSA 700 / 705)
+        if (normOpinion.Contains("NGOAI TRU") || normOpinion.Contains("QUALIFIED") || normOpinion.Contains("EXCEPT FOR") || normCombined.Contains("Y KIEN NGOAI TRU"))
+        {
+            opinion.OpinionType = AuditorOpinionType.Qualified;
+            opinion.OpinionTitle = "Ý kiến ngoại trừ (Qualified Opinion)";
+        }
+        else if (normOpinion.Contains("TRAI NGUOC") || normOpinion.Contains("ADVERSE") || normOpinion.Contains("KHONG PHAN ANH TRUNG THUC") || normCombined.Contains("Y KIEN TRAI NGUOC"))
+        {
+            opinion.OpinionType = AuditorOpinionType.Adverse;
+            opinion.OpinionTitle = "Ý kiến trái ngược (Adverse Opinion)";
+        }
+        else if (normOpinion.Contains("TU CHOI") || normOpinion.Contains("DISCLAIMER") || normOpinion.Contains("KHONG DUA RA Y KIEN") || normOpinion.Contains("KHONG THE DUA RA"))
+        {
+            opinion.OpinionType = AuditorOpinionType.Disclaimer;
+            opinion.OpinionTitle = "Từ chối đưa ra ý kiến (Disclaimer)";
+        }
+        else
+        {
+            opinion.OpinionType = AuditorOpinionType.Unmodified;
+            opinion.OpinionTitle = "Chấp nhận toàn phần (Clean Opinion)";
+        }
+
+        opinion.OpinionExcerpt = string.IsNullOrWhiteSpace(opinionFullText)
+            ? "Báo cáo tài chính đã phản ánh trung thực và hợp lý, trên các khía cạnh trọng yếu tình hình tài chính của công ty phù hợp với Chuẩn mực Kế toán Việt Nam và Chế độ Kế toán Doanh nghiệp Việt Nam."
+            : opinionFullText;
+
+        // 4. Kiểm tra Vấn đề cần nhấn mạnh (Emphasis of Matter)
+        if (normCombined.Contains("VAN DE CAN NHAN MANH") || normCombined.Contains("EMPHASIS OF MATTER"))
+        {
+            opinion.HasEmphasisOfMatter = true;
+            foreach (var page in auditPages)
+            {
+                for (int i = 0; i < page.Lines.Count; i++)
+                {
+                    string norm = RemoveDiacritics(page.Lines[i]).ToUpperInvariant();
+                    if (norm.Contains("VAN DE CAN NHAN MANH") || norm.Contains("EMPHASIS OF MATTER"))
+                    {
+                        var empLines = page.Lines.Skip(i + 1).Take(4).Select(l => l.Trim());
+                        opinion.EmphasisOfMatterText = string.Join(" ", empLines);
+                        break;
+                    }
+                }
+                if (!string.IsNullOrEmpty(opinion.EmphasisOfMatterText)) break;
+            }
+        }
+
+        return opinion;
+    }
 }
+

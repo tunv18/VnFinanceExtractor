@@ -29,9 +29,9 @@ public partial class MainWindow : Window
 
         _apiClient = new VnStockApiClient();
         _pdfParser = new PdfFinancialParser();
-        _database = new SqliteDatabase("vnfinance_data.db");
-        _syncManager = new DataSyncManager(_apiClient, _database);
-        _batchPdfProcessor = new BatchPdfProcessor(_pdfParser, _database);
+        _database = new SqliteDatabase(StorageConfig.Default.DatabasePath);
+        _syncManager = new DataSyncManager(_apiClient, _database, StorageConfig.Default);
+        _batchPdfProcessor = new BatchPdfProcessor(_pdfParser, _database, StorageConfig.Default);
 
         Loaded += MainWindow_Loaded;
     }
@@ -42,16 +42,16 @@ public partial class MainWindow : Window
     {
         try
         {
-            TxtStatus.Text = "⚡ Đang kích hoạt TỰ ĐỘNG CẬP NHẬT NỐI TIẾP (Incremental Sync)...";
-            Log("[Tự động nối tiếp] Bắt đầu quét: Kỳ nào đã có trong SQLite sẽ BỎ QUA, chỉ tải kỳ mới...");
+            TxtStatus.Text = "⚡ Đang kích hoạt TỰ ĐỘNG CẬP NHẬT NỐI TIẾP ĐA LUỒNG (Incremental Sync)...";
+            Log("[Tự động nối tiếp] Bắt đầu quét đa luồng: Kỳ nào đã có trong SQLite sẽ BỎ QUA, chỉ tải kỳ mới...");
 
             var progress = new Progress<SyncProgress>(p =>
             {
-                TxtStatus.Text = $"[Tự động {p.Percentage}%] {p.StatusMessage}";
+                TxtStatus.Text = $"[Tự động {p.Percentage}%] [Luồng #{p.ThreadId}] {p.StatusMessage}";
                 Log($"[Đồng bộ {p.Current}/{p.Total}] {p.CurrentTicker} - Mới: {p.NewlyAddedCount} kỳ | Bỏ qua đã có: {p.SkippedExistingCount} kỳ.");
             });
 
-            var (newCount, skippedCount) = await _syncManager.AutoSyncAllMarketIncrementalAsync(progress);
+            var (newCount, skippedCount) = await _syncManager.AutoSyncAllMarketIncrementalAsync(progress: progress);
 
             TxtStatus.Text = $"✔ Hoàn tất! Mới nạp: {newCount} kỳ | Đã bỏ qua: {skippedCount} kỳ đã có sẵn.";
             MessageBox.Show($"Đồng bộ nối tiếp hoàn tất!\n- Báo cáo tài chính mới nạp: {newCount} kỳ\n- Báo cáo đã có sẵn (bỏ qua): {skippedCount} kỳ\nKhông lặp lại dữ liệu cũ, sẵn sàng cho vn stock data!", "Cập Nhật Nối Tiếp Thành Công", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -82,29 +82,27 @@ public partial class MainWindow : Window
     {
         try
         {
-            string inboxFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pdf_inbox");
+            string inboxFolder = StorageConfig.Default.DownloadsDirectory;
             if (!Directory.Exists(inboxFolder))
             {
                 Directory.CreateDirectory(inboxFolder);
-                // Tạo sẵn 1 file PDF mẫu trong thư mục inbox để test ngay
-                await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(Path.Combine(inboxFolder, "FPT_BCTC_2023.pdf"));
+                await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(Path.Combine(inboxFolder, "FPT_BCTC_2023.pdf"), "FPT", 2023);
             }
 
-            TxtStatus.Text = $"Đang quét và bóc tách tự động thư mục: {inboxFolder}...";
-            Log($"[Bóc tách tự động] Đang quét thư mục: {inboxFolder}");
+            TxtStatus.Text = $"Đang quét và bóc tách tự động đa luồng thư mục: {inboxFolder}...";
+            Log($"[Bóc tách tự động đa luồng] Đang quét thư mục: {inboxFolder}");
 
-            var progress = new Progress<(int current, int total, string currentFile, bool isSkipped)>(p =>
+            var progress = new Progress<BatchProgressInfo>(p =>
             {
-                string tag = p.isSkipped ? "[Đã có - Bỏ qua]" : "[Mới - Đang xử lý]";
-                TxtStatus.Text = $"{tag} ({p.current}/{p.total}): {p.currentFile}";
-                Log($"[Auto Scanner] {tag} {p.currentFile}");
+                string tag = p.IsSkipped ? "[Đã có - Bỏ qua]" : "[Mới - Đang xử lý]";
+                TxtStatus.Text = $"{tag} ({p.Current}/{p.Total}): {p.FileName}";
+                Log($"[Auto Scanner] [Luồng #{p.ThreadId}] {tag} {p.FileName}");
             });
 
-            var summary = await _batchPdfProcessor.ProcessFolderAsync(inboxFolder, progress);
+            var summary = await _batchPdfProcessor.ProcessFolderAsync(inboxFolder, progress: progress);
 
-            if (summary.Results.Count > 0 && summary.Results[0].BalanceSheet != null)
+            if (summary.Results.Count > 0 && summary.Results[0].BalanceSheet is { } bs)
             {
-                var bs = summary.Results[0].BalanceSheet;
                 TxtDetectedTicker.Text = summary.Results[0].DetectedTicker;
                 TxtDetectedYear.Text = summary.Results[0].DetectedYear.ToString();
                 TxtTotalPages.Text = summary.Results[0].TotalPages.ToString();
@@ -127,8 +125,8 @@ public partial class MainWindow : Window
                 GridPdfItems.ItemsSource = items;
             }
 
-            TxtStatus.Text = $"✔ Hoàn tất! File mới: {summary.NewlyProcessedCount} | Đã bỏ qua: {summary.SkippedAlreadyProcessedCount} file cũ.";
-            MessageBox.Show($"Bóc tách tự động nối tiếp hoàn tất!\n- File mới được bóc tách: {summary.NewlyProcessedCount}\n- File đã có trước đó (Tự động bỏ qua): {summary.SkippedAlreadyProcessedCount}\n- Cân đối kế toán chuẩn: {summary.BalancedCount}\nKhông lãng phí tài nguyên xử lý lại file cũ!", "Bóc Tách Nối Tiếp Thành Công", MessageBoxButton.OK, MessageBoxImage.Information);
+            TxtStatus.Text = $"✔ Hoàn tất! File mới: {summary.NewlyProcessedCount} | Đã bỏ qua: {summary.SkippedAlreadyProcessedCount} file cũ ({summary.ElapsedMilliseconds}ms, {summary.DegreeOfParallelism} luồng).";
+            MessageBox.Show($"Bóc tách tự động đa luồng hoàn tất trong {summary.ElapsedMilliseconds} ms ({summary.DegreeOfParallelism} luồng)!\n- File mới được bóc tách: {summary.NewlyProcessedCount}\n- File đã có trước đó (Tự động bỏ qua): {summary.SkippedAlreadyProcessedCount}\n- Cân đối kế toán chuẩn: {summary.BalancedCount}\nKhông lãng phí tài nguyên xử lý lại file cũ!", "Bóc Tách Nối Tiếp Thành Công", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
@@ -182,10 +180,10 @@ public partial class MainWindow : Window
 
     private async void BtnLoadSamplePdf_Click(object sender, RoutedEventArgs e)
     {
-        string samplePath = "sample_bctc_fpt_2023.pdf";
+        string samplePath = Path.Combine(StorageConfig.Default.DownloadsDirectory, "sample_bctc_fpt_2023.pdf");
         if (!File.Exists(samplePath))
         {
-            await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(samplePath);
+            await SamplePdfGenerator.CreateSampleFinancialStatementPdfAsync(samplePath, "FPT", 2023);
             Log($"Đã tạo file PDF BCTC chuẩn mẫu tại: {samplePath}");
         }
 
@@ -205,24 +203,28 @@ public partial class MainWindow : Window
             TxtTotalPages.Text = result.TotalPages.ToString();
             TxtDocType.Text = result.IsScannedPdf ? "Scan Ảnh (Cần OCR)" : "Digital PDF (Văn bản số)";
 
-            // Hiển thị kết quả kiểm định cân đối
+            // Hiển thị kết quả kiểm định cân đối & Ý kiến kiểm toán viên
             if (result.AuditReport != null)
             {
+                string auditorTag = result.AuditorOpinion != null
+                    ? $" | Kiểm toán: {result.AuditorOpinion.AuditFirm} ({result.AuditorOpinion.OpinionTitle})"
+                    : "";
+
                 if (result.AuditReport.Status == IntegrityStatus.Balanced)
                 {
                     BorderAuditVerdict.Background = new SolidColorBrush(Color.FromRgb(6, 78, 59));
                     BorderAuditVerdict.BorderBrush = new SolidColorBrush(Color.FromRgb(5, 150, 105));
-                    TxtAuditStatus.Text = "✔ CÂN ĐỐI HOÀN HẢO";
+                    TxtAuditStatus.Text = $"✔ CÂN ĐỐI HOÀN HẢO{auditorTag}";
                     TxtAuditStatus.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
-                    TxtAuditDetail.Text = "Tổng Tài Sản = Tổng Nguồn Vốn (Chênh lệch = 0 VNĐ). Số liệu tuân thủ chuẩn Thông tư 200.";
+                    TxtAuditDetail.Text = $"Tổng Tài Sản = Tổng Nguồn Vốn (Chênh lệch = 0 VNĐ). {result.AuditorOpinion?.OpinionExcerpt ?? "Số liệu tuân thủ chuẩn Thông tư 200."}";
                 }
                 else
                 {
                     BorderAuditVerdict.Background = new SolidColorBrush(Color.FromRgb(136, 19, 55));
                     BorderAuditVerdict.BorderBrush = new SolidColorBrush(Color.FromRgb(225, 29, 72));
-                    TxtAuditStatus.Text = "⚠ PHÁT HIỆN SAI LỆCH CÂN ĐỐI";
+                    TxtAuditStatus.Text = $"⚠ PHÁT HIỆN SAI LỆCH CÂN ĐỐI{auditorTag}";
                     TxtAuditStatus.Foreground = new SolidColorBrush(Color.FromRgb(251, 113, 133));
-                    TxtAuditDetail.Text = $"Chênh lệch giữa Tài sản và Nguồn vốn: {result.AuditReport.BalanceDiscrepancy:N0} VNĐ";
+                    TxtAuditDetail.Text = $"Chênh lệch giữa Tài sản và Nguồn vốn: {result.AuditReport.BalanceDiscrepancy:N0} VNĐ. {result.AuditorOpinion?.OpinionExcerpt ?? ""}";
                 }
             }
 
@@ -434,7 +436,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            string outDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "exports");
+            string outDir = StorageConfig.Default.ExportsDirectory;
             Directory.CreateDirectory(outDir);
 
             var bsList = await _apiClient.GetBalanceSheets5YearsAsync("FPT");
@@ -462,7 +464,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            string outDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "exports");
+            string outDir = StorageConfig.Default.ExportsDirectory;
             Directory.CreateDirectory(outDir);
 
             var bsList = await _apiClient.GetBalanceSheets5YearsAsync("FPT");
@@ -483,7 +485,7 @@ public partial class MainWindow : Window
 
     private void BtnOpenExportDir_Click(object sender, RoutedEventArgs e)
     {
-        string outDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "exports");
+        string outDir = StorageConfig.Default.ExportsDirectory;
         Directory.CreateDirectory(outDir);
         Process.Start(new ProcessStartInfo("explorer.exe", outDir) { UseShellExecute = true });
     }
