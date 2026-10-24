@@ -1,0 +1,60 @@
+name: Windows build and startup check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test data integrity guards
+        run: dotnet test tests/VnFinanceExtractor.Tests -c Release --logger trx
+      - name: Publish self-contained Windows application
+        run: dotnet publish src/VnFinanceExtractor.Desktop/VnFinanceExtractor.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -o artifacts/windows
+      - name: Check real Windows startup and prepare launcher
+        shell: pwsh
+        env:
+          VNFINANCE_SMOKE_DIR: ${{ runner.temp }}\VnFinanceSmoke
+        run: |
+          $executable = Join-Path $PWD 'artifacts/windows/VnFinanceExtractor.Desktop.exe'
+          $process = Start-Process -FilePath $executable -ArgumentList '--smoke-test' -PassThru
+          if (-not $process.WaitForExit(120000)) {
+            $process.Kill()
+            throw 'Windows startup did not finish within 120 seconds.'
+          }
+          if ($process.ExitCode -ne 0) { throw "Windows startup failed: $($process.ExitCode)" }
+          if (-not (Test-Path (Join-Path $env:VNFINANCE_SMOKE_DIR 'startup-smoke-ok.json'))) {
+            throw 'Missing Windows startup success marker.'
+          }
+          @('@echo off', 'cd /d "%~dp0"', 'start "" "%~dp0VnFinanceExtractor.Desktop.exe"') | Set-Content artifacts/windows/Chay_VnFinance.bat -Encoding ascii
+          @(
+            'VnFinance Windows x64 — self-contained .NET Desktop Runtime.',
+            'Extract the complete ZIP, then open Chay_VnFinance.bat or the EXE.',
+            'Windows OCR results remain pending until financial values are verified.',
+            'Missing values can be entered from Utilities; the master workbook syncs to Desktop/VnFinance.',
+            'Only fully verified current-period model data can qualify for a no-download archive receipt.'
+          ) | Set-Content artifacts/windows/README.txt -Encoding utf8
+          git rev-parse HEAD | Set-Content artifacts/windows/SOURCE_COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VnFinance-Windows-x64-Portable
+          path: artifacts/windows/
+          retention-days: 14
+      - name: Collect startup error logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-startup-diagnostics
+          path: |
+            ~/AppData/Local/VnFinanceExtractor/logs/
+            **/TestResults/*.trx
+          if-no-files-found: ignore
+          retention-days: 7
