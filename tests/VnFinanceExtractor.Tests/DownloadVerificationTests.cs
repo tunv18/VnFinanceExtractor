@@ -7,7 +7,7 @@ namespace VnFinanceExtractor.Tests;
 
 public class DownloadVerificationTests
 {
-    [Fact]
+    [LiveSourceFact]
     public async Task Can_Find_And_Download_Real_Pdf_From_CafeF()
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };

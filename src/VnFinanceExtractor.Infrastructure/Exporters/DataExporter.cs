@@ -31,19 +31,8 @@ public static class DataExporter
 {
     private static readonly CultureInfo ViVn = new("vi-VN");
 
-    public static string FormatMoney(decimal? val)
-    {
-        if (!val.HasValue || val.Value == 0m) return "-";
-        decimal mag = Math.Abs(val.Value);
-        if (mag >= 1_000_000m)
-        {
-            decimal inBillions = val.Value / 1_000_000_000m;
-            if (inBillions < 0) return $"({Math.Abs(inBillions):N2})";
-            return inBillions.ToString("N2", ViVn);
-        }
-        if (val.Value < 0) return $"({Math.Abs(val.Value):N0})";
-        return val.Value.ToString("N0", ViVn);
-    }
+    public static string FormatMoney(decimal? value)
+        => value?.ToString("#,0.############################", ViVn) ?? "—";
 
     /// <summary>
     /// Xuất trọn bộ BCTC của 1 mã vào 1 file Excel (.xlsx) duy nhất gồm 4 sheet chuẩn mực
@@ -58,7 +47,8 @@ public static class DataExporter
         FinancialRatios? ratios,
         AuditorOpinion? opinion,
         AuditReport? audit,
-        string filePath)
+        string filePath,
+        MarketSummaryItem? financialContext = null, MarketSummaryItem? priorContext = null)
     {
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
@@ -78,8 +68,13 @@ public static class DataExporter
                     ["Chỉ tiêu"] = r.ItemName,
                     ["Mã số"] = r.ItemCode,
                     ["Thuyết minh"] = r.Note,
-                    [$"Số cuối kỳ ({year})"] = FormatMoney(r.CurrentPeriod),
-                    [$"Số đầu năm ({year - 1})"] = FormatMoney(r.PreviousPeriod)
+                    ["Cột số liệu 1 (ĐVT gốc)"] = (object?)r.CurrentPeriod ?? "",
+                    ["Cột số liệu 2 (ĐVT gốc)"] = (object?)r.PreviousPeriod ?? "",
+                    ["Cột số liệu 3 (theo PDF)"] = r.SourceColumns.Count > 2 ? (object?)r.SourceColumns[2] ?? "" : "",
+                    ["Cột số liệu 4 (theo PDF)"] = r.SourceColumns.Count > 3 ? (object?)r.SourceColumns[3] ?? "" : "",
+                    ["Kiểm định ô"] = r.RequiresReview ? "OCR — cần đối chiếu" : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn",
+                    ["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "",
+                    ["Dòng gốc PDF"] = r.SourceText
                 });
             }
         }
@@ -96,8 +91,13 @@ public static class DataExporter
                     ["Chỉ tiêu"] = r.ItemName,
                     ["Mã số"] = r.ItemCode,
                     ["Thuyết minh"] = r.Note,
-                    [$"Năm nay ({year})"] = FormatMoney(r.CurrentPeriod),
-                    [$"Năm trước ({year - 1})"] = FormatMoney(r.PreviousPeriod)
+                    ["Cột số liệu 1 (ĐVT gốc)"] = (object?)r.CurrentPeriod ?? "",
+                    ["Cột số liệu 2 (ĐVT gốc)"] = (object?)r.PreviousPeriod ?? "",
+                    ["Cột số liệu 3 (theo PDF)"] = r.SourceColumns.Count > 2 ? (object?)r.SourceColumns[2] ?? "" : "",
+                    ["Cột số liệu 4 (theo PDF)"] = r.SourceColumns.Count > 3 ? (object?)r.SourceColumns[3] ?? "" : "",
+                    ["Kiểm định ô"] = r.RequiresReview ? "OCR — cần đối chiếu" : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn",
+                    ["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "",
+                    ["Dòng gốc PDF"] = r.SourceText
                 });
             }
         }
@@ -114,8 +114,13 @@ public static class DataExporter
                     ["Chỉ tiêu"] = r.ItemName,
                     ["Mã số"] = r.ItemCode,
                     ["Thuyết minh"] = r.Note,
-                    [$"Năm nay ({year})"] = FormatMoney(r.CurrentPeriod),
-                    [$"Năm trước ({year - 1})"] = FormatMoney(r.PreviousPeriod)
+                    ["Cột số liệu 1 (ĐVT gốc)"] = (object?)r.CurrentPeriod ?? "",
+                    ["Cột số liệu 2 (ĐVT gốc)"] = (object?)r.PreviousPeriod ?? "",
+                    ["Cột số liệu 3 (theo PDF)"] = r.SourceColumns.Count > 2 ? (object?)r.SourceColumns[2] ?? "" : "",
+                    ["Cột số liệu 4 (theo PDF)"] = r.SourceColumns.Count > 3 ? (object?)r.SourceColumns[3] ?? "" : "",
+                    ["Kiểm định ô"] = r.RequiresReview ? "OCR — cần đối chiếu" : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn",
+                    ["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "",
+                    ["Dòng gốc PDF"] = r.SourceText
                 });
             }
         }
@@ -145,21 +150,42 @@ public static class DataExporter
         if (audit != null)
         {
             string statusStr = audit.Status == IntegrityStatus.Balanced
-                ? "CÂN ĐỐI HOÀN HẢO (Tổng Tài sản == Tổng Nguồn vốn, Chênh lệch = 0 VNĐ)"
+                ? "Các phép đối chiếu thực hiện được không phát hiện chênh lệch; xem dữ liệu còn thiếu"
                 : $"CẢNH BÁO SAI LỆCH (Chênh lệch: {audit.BalanceDiscrepancy:N0} VNĐ)";
             AddAudit("Kiểm định Cân đối kế toán (Tài sản == Nguồn vốn)", statusStr);
         }
 
+        var context = financialContext ?? FinancialStatementSnapshot.Create(ticker, year, bs?.Quarter ?? inc?.Quarter ?? cf?.Quarter ?? 0, bs, inc, cf);
+        var calculated = FinancialRatioCalculator.ComputeSummary(context, priorContext);
+        var ratioRows = FinancialRatioCalculator.SummaryDefinitions.Select(d => new Dictionary<string, object>
+        {
+            ["Chỉ số"] = d.Label, ["ĐVT"] = d.Unit, ["Giá trị"] = (object?)(d.Unit == "%" ? calculated[d.Key] * 100m : calculated[d.Key]) ?? "",
+            ["Công thức / điều kiện"] = d.Formula,
+            ["Trạng thái"] = calculated[d.Key].HasValue ? "Đủ cơ sở tính" : "Chưa đủ đầu vào xác minh cùng kỳ/phạm vi/đơn vị hoặc mẫu số không dương; xem công thức"
+        }).ToArray();
+        var quality = VnFinanceExtractor.Core.Validation.ExtractionCompleteness.Assess(bs, inc, cf);
+        AddAudit("Độ đầy đủ mô hình", quality.Status);
+        foreach (string missing in quality.Missing) AddAudit("Dữ liệu còn thiếu / cần đối chiếu", missing);
+        AddAudit("Đơn vị gốc CĐKT / KQKD / LCTT", $"{bs?.Evidence.Unit} / {inc?.Evidence.Unit} / {cf?.Evidence.Unit}");
+        AddAudit("Phạm vi CĐKT / KQKD / LCTT", $"{bs?.Evidence.Scope} / {inc?.Evidence.Scope} / {cf?.Evidence.Scope}");
+        AddAudit("Cột dữ liệu", "Giữ thứ tự các cột số theo PDF; không tự gán quý/lũy kế hoặc đầu năm/năm trước khi chưa xác minh tiêu đề.");
         var sheets = new Dictionary<string, object>
         {
             ["Cân Đối Kế Toán"] = bsRows,
             ["Kết Quả Kinh Doanh"] = incRows,
             ["Lưu Chuyển Tiền Tệ"] = cfRows,
-            ["Ý Kiến Kiểm Toán"] = auditRows
+            ["Ý Kiến Kiểm Toán"] = auditRows,
+            ["Chỉ Số Tài Chính"] = ratioRows
         };
 
-        await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
-        AutoFitColumns(filePath);
+        string stagingFile = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
+        try
+        {
+            await MiniExcel.SaveAsAsync(stagingFile, sheets, overwriteFile: true);
+            AutoFitColumns(stagingFile); PreserveExcelPrecision(stagingFile);
+            File.Move(stagingFile, filePath, true);
+        }
+        finally { if (File.Exists(stagingFile)) File.Delete(stagingFile); }
     }
 
     /// <summary>
@@ -196,7 +222,7 @@ public static class DataExporter
                 {
                     var bRows = StandardBctcMapper.MapBalanceSheetRows(b);
                     var matched = bRows.FirstOrDefault(r => r.ItemCode == template.ItemCode);
-                    row[$"Năm {b.Year}"] = FormatMoney(matched?.CurrentPeriod ?? 0m);
+                    row[$"Năm {b.Year}"] = matched?.RequiresReview == true ? "—" : FormatMoney(matched?.CurrentPeriod);
                 }
                 bsRows.Add(row);
             }
@@ -219,7 +245,7 @@ public static class DataExporter
                 {
                     var iRows = StandardBctcMapper.MapIncomeStatementRows(inc);
                     var matched = iRows.FirstOrDefault(r => r.ItemCode == template.ItemCode);
-                    row[$"Năm {inc.Year}"] = FormatMoney(matched?.CurrentPeriod ?? 0m);
+                    row[$"Năm {inc.Year}"] = matched?.RequiresReview == true ? "—" : FormatMoney(matched?.CurrentPeriod);
                 }
                 incRows.Add(row);
             }
@@ -242,7 +268,7 @@ public static class DataExporter
                 {
                     var cRows = StandardBctcMapper.MapCashFlowRows(cf);
                     var matched = cRows.FirstOrDefault(r => r.ItemCode == template.ItemCode);
-                    row[$"Năm {cf.Year}"] = FormatMoney(matched?.CurrentPeriod ?? 0m);
+                    row[$"Năm {cf.Year}"] = matched?.RequiresReview == true ? "—" : FormatMoney(matched?.CurrentPeriod);
                 }
                 cfRows.Add(row);
             }
@@ -257,6 +283,7 @@ public static class DataExporter
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
         AutoFitColumns(filePath);
+        PreserveExcelPrecision(filePath);
     }
 
     /// <summary>
@@ -341,6 +368,7 @@ public static class DataExporter
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
         AutoFitColumns(filePath);
+        PreserveExcelPrecision(filePath);
     }
 
     private static List<Dictionary<string, object>> BuildSeriesRows<T>(
@@ -354,16 +382,20 @@ public static class DataExporter
 
         var latestPeriod = periods.Count > 0 ? periods[^1] : periodOf(reports[^1]);
         var latest = reports.FirstOrDefault(r => periodOf(r).Equals(latestPeriod)) ?? reports[^1];
-        var templates = mapRows(latest);
+        var templates = mapRows(latest).Concat(reports.SelectMany(mapRows)).GroupBy(x => (x.ReportType, x.ItemCode, x.ItemName)).Select(g => g.First()).ToList();
 
-        // Một số dòng BCTC không có Mã số (dòng tiêu đề/phân cách) => khớp theo vị trí dòng chuẩn hóa
-        // thay vì theo Mã số để không bị trùng khóa và luôn giữ đúng thứ tự chỉ tiêu giữa các kỳ.
+        // Match by statement/code/label, never by row position: issuers may insert/reorder line items between periods.
         var byPeriod = reports.Select(r => (Period: periodOf(r), Rows: mapRows(r))).ToList();
-        var latestRows = templates;
+        var units = new Dictionary<string, object> { ["Chỉ tiêu"] = "Đơn vị / phạm vi / cơ sở kỳ (theo từng cột)", ["Mã số"] = "", ["Thuyết minh"] = "" };
+        foreach (var report in reports)
+        {
+            var proof = typeof(T).GetProperty("Evidence")?.GetValue(report) as StatementEvidence;
+            units[periodOf(report).Label] = proof == null ? "Chưa xác minh" : $"{proof.Unit} | {proof.Scope} | {proof.PeriodBasis}";
+        }
+        rows.Add(units);
 
         foreach (var template in templates)
         {
-            int rowIndex = latestRows.FindIndex(t => t.RowIndex == template.RowIndex);
             var row = new Dictionary<string, object>
             {
                 ["Chỉ tiêu"] = template.ItemName,
@@ -374,17 +406,14 @@ public static class DataExporter
             foreach (var period in periods)
             {
                 var entry = byPeriod.FirstOrDefault(x => x.Period.Equals(period));
-                var item = entry.Rows != null && rowIndex >= 0 && rowIndex < entry.Rows.Count
-                    ? entry.Rows[rowIndex]
-                    : null;
+                var candidates = entry.Rows?.Where(x => x.ReportType == template.ReportType && x.ItemCode == template.ItemCode).ToArray() ?? [];
+                var matchingLabel = candidates.Where(x => PdfLabel(x.ItemName) == PdfLabel(template.ItemName)).ToArray();
+                var item = matchingLabel.Length == 1 ? matchingLabel[0] : candidates.Length == 1 && template.ItemCode.Length > 0 ? candidates[0] : null;
                 
                 decimal? rawVal = item?.CurrentPeriod;
-                if (rawVal.HasValue && rawVal.Value != 0m)
+                if (rawVal.HasValue && item?.RequiresReview != true)
                 {
-                    decimal mag = Math.Abs(rawVal.Value);
-                    double num = mag >= 1_000_000m
-                        ? (double)Math.Round(rawVal.Value / 1_000_000_000m, 2)
-                        : (double)rawVal.Value;
+                    decimal num = rawVal.Value;
                     row[period.Label] = num;
                 }
                 else
@@ -399,6 +428,9 @@ public static class DataExporter
         return rows;
     }
 
+    private static string PdfLabel(string value)
+        => new(VnFinanceExtractor.Infrastructure.Parsers.PdfFinancialParser.RemoveDiacritics(value).ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+
     private static List<Dictionary<string, object>> BuildRatioSeriesRows(ReportBatch batch)
     {
         var periods = batch.Periods;
@@ -410,68 +442,7 @@ public static class DataExporter
             var cf = batch.CashFlows.FirstOrDefault(c => c.Year == period.Year && c.Quarter == period.Quarter);
             if (bs == null && inc == null) continue;
 
-            var item = new MarketSummaryItem
-            {
-                Ticker = batch.Ticker,
-                Year = period.Year,
-                Quarter = period.Quarter,
-                                ReportScope = "Hợp nhất",
-                BalanceEvidence = new StatementEvidence { UnitMultiplier = 1m, Scope = "Hợp nhất" },
-                IncomeEvidence = new StatementEvidence { UnitMultiplier = 1m, Scope = "Hợp nhất" },
-                CashFlowEvidence = new StatementEvidence { UnitMultiplier = 1m, Scope = "Hợp nhất" },
-
-                ShortTermAssets = bs?.ShortTermAssets,
-                CashAndEquivalents = bs?.CashAndEquivalents,
-                ShortTermInvestments = bs?.ShortTermInvestments,
-                ShortTermReceivables = bs?.ShortTermReceivables,
-                Inventories = bs?.Inventories,
-                OtherShortTermAssets = bs?.OtherShortTermAssets,
-                LongTermAssets = bs?.LongTermAssets,
-                LongTermReceivables = bs?.LongTermReceivables,
-                FixedAssets = bs?.FixedAssets,
-                InvestmentProperty = bs?.InvestmentProperty,
-                LongTermInProgressAssets = bs?.LongTermInProgressAssets,
-                LongTermInvestments = bs?.LongTermInvestments,
-                OtherLongTermAssets = bs?.OtherLongTermAssets,
-                TotalAssets = bs?.TotalAssets,
-                ShortTermLiabilities = bs?.ShortTermLiabilities,
-                ShortTermDebt = bs?.ShortTermDebt,
-                LongTermLiabilities = bs?.LongTermLiabilities,
-                LongTermDebt = bs?.LongTermDebt,
-                Liabilities = bs?.Liabilities,
-                ShareCapital = bs?.ShareCapital,
-                SharePremium = bs?.SharePremium,
-                UndistributedEarnings = bs?.UndistributedEarnings,
-                Equity = bs?.Equity,
-                TotalResources = bs?.TotalResources,
-
-                GrossRevenue = inc?.GrossRevenue,
-                RevenueDeductions = inc?.RevenueDeductions,
-                NetRevenue = inc?.NetRevenue,
-                CostOfGoodsSold = inc?.CostOfGoodsSold,
-                GrossProfit = inc?.GrossProfit,
-                FinancialIncome = inc?.FinancialIncome,
-                FinancialExpenses = inc?.FinancialExpenses,
-                InterestExpense = inc?.InterestExpense,
-                SellingExpenses = inc?.SellingExpenses,
-                GeneralAdminExpenses = inc?.GeneralAdminExpenses,
-                OperatingProfit = inc?.OperatingProfit,
-                OtherIncome = inc?.OtherIncome,
-                OtherExpenses = inc?.OtherExpenses,
-                OtherProfit = inc?.OtherProfit,
-                ProfitBeforeTax = inc?.ProfitBeforeTax,
-                CurrentTaxExpense = inc?.CurrentTaxExpense,
-                DeferredTaxExpense = inc?.DeferredTaxExpense,
-                ProfitAfterTax = inc?.ProfitAfterTax,
-                BasicEarningsPerShare = inc?.BasicEarningsPerShare,
-
-                OperatingCashFlow = cf?.OperatingCashFlow,
-                InvestingCashFlow = cf?.InvestingCashFlow,
-                FinancingCashFlow = cf?.FinancingCashFlow,
-                NetCashFlow = cf?.NetCashFlow,
-                BeginningCash = cf?.BeginningCash,
-                EndingCash = cf?.EndingCash
-            };
+            var item = FinancialStatementSnapshot.Create(batch.Ticker, period.Year, period.Quarter, bs, inc, cf);
             lookup[(period.Year, period.Quarter)] = item;
         }
 
@@ -776,12 +747,40 @@ public static class DataExporter
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
         AutoFitColumns(filePath);
+        PreserveExcelPrecision(filePath);
     }
 
     /// <summary>
     /// Tự động căn chỉnh độ rộng cột (Auto-fit) và chiều cao dòng cho file Excel OpenXML.
     /// Đảm bảo tên chỉ tiêu, mã số, thuyết minh và các kỳ báo cáo không bao giờ bị cắt ngắn.
     /// </summary>
+    public static void PreserveExcelPrecision(string path)
+    {
+        // Excel supports only 15 significant digits. Preserve longer numbers as explicit text, not rounded financial values.
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Update);
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        foreach (var entry in archive.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/sheet") && e.FullName.EndsWith(".xml")).ToArray())
+        {
+            XDocument document;
+            using (var input = entry.Open()) document = XDocument.Load(input);
+            bool changed = false;
+            foreach (var cell in document.Descendants(ns + "c"))
+            {
+                if ((string?)cell.Attribute("t") is not (null or "n")) continue;
+                var value = cell.Element(ns + "v");
+                if (value == null || !decimal.TryParse(value.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) continue;
+                string digits = new(value.Value.Where(char.IsDigit).ToArray());
+                if (digits.TrimStart('0').Length <= 15) continue;
+                string text = value.Value;
+                value.Remove(); cell.SetAttributeValue("t", "inlineStr");
+                cell.Add(new XElement(ns + "is", new XElement(ns + "t", text))); changed = true;
+            }
+            if (!changed) continue;
+            string name = entry.FullName; entry.Delete();
+            using var output = archive.CreateEntry(name).Open(); document.Save(output);
+        }
+    }
+
     public static void AutoFitColumns(string filePath)
     {
         try

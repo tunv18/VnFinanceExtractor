@@ -35,6 +35,7 @@ internal static class MarketSummaryWorkbook
         ("ProfitBeforeTax", "LỢI NHUẬN TRƯỚC THUẾ", "KẾT QUẢ KINH DOANH"), ("CurrentTaxExpense", "Thuế TNDN hiện hành", "KẾT QUẢ KINH DOANH"),
         ("DeferredTaxExpense", "Thuế TNDN hoãn lại", "KẾT QUẢ KINH DOANH"), ("ProfitAfterTax", "LỢI NHUẬN SAU THUẾ", "KẾT QUẢ KINH DOANH"),
         ("BasicEarningsPerShare", "EPS (đơn vị theo PDF)", "KẾT QUẢ KINH DOANH"),
+        ("CapitalExpenditure", "Chi mua/xây dựng TSCĐ, TSDH (dấu theo PDF)", "LƯU CHUYỂN TIỀN TỆ"),
         ("OperatingCashFlow", "CFO - LCTT kinh doanh", "LƯU CHUYỂN TIỀN TỆ"), ("InvestingCashFlow", "CFI - LCTT đầu tư", "LƯU CHUYỂN TIỀN TỆ"),
         ("FinancingCashFlow", "CFF - LCTT tài chính", "LƯU CHUYỂN TIỀN TỆ"), ("NetCashFlow", "LCTT thuần trong kỳ", "LƯU CHUYỂN TIỀN TỆ"),
         ("BeginningCash", "Tiền đầu kỳ", "LƯU CHUYỂN TIỀN TỆ"), ("EndingCash", "Tiền cuối kỳ", "LƯU CHUYỂN TIỀN TỆ")
@@ -70,6 +71,7 @@ internal static class MarketSummaryWorkbook
             new("PDF nguồn KQKD", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => m.IncomeStatementSource),
             new("PDF nguồn LCTT", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => m.CashFlowSource),
             new("Cập nhật lúc (UTC)", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => m.UpdatedAt),
+            new("Nguồn từng ô bổ sung", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => $"{m.BalanceEvidence.SupplementarySources.Count + m.IncomeEvidence.SupplementarySources.Count + m.CashFlowEvidence.SupplementarySources.Count} ô bổ sung; xem sheet Nguon tung o"),
             new("Ghi chú chất lượng dữ liệu", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => m.DataNotes)
         });
         return columns.ToArray();
@@ -105,6 +107,7 @@ internal static class MarketSummaryWorkbook
         var guide = new DataTable();
         guide.Columns.Add("STT", typeof(int)); guide.Columns.Add("Chỉ số / Quy tắc"); guide.Columns.Add("Đơn vị"); guide.Columns.Add("Công thức / Diễn giải");
         int guideIndex = 0;
+        guide.Rows.Add(++guideIndex, "Độ chính xác Excel", "", "Số dài trên 15 chữ số được giữ dạng văn bản để Excel không làm tròn; bản JSON lưu decimal chính xác.");
         foreach (var d in FinancialRatioCalculator.SummaryDefinitions) guide.Rows.Add(++guideIndex, d.Label, d.Unit, d.Formula);
         foreach (var note in new[]
         {
@@ -119,13 +122,24 @@ internal static class MarketSummaryWorkbook
             "EPS, P/E, P/B, FCF thiếu dữ liệu chuyên biệt sẽ không được suy ra từ số liệu khác."
         }) guide.Rows.Add(++guideIndex, "Quy tắc dữ liệu", "", note);
         sheets["Cong thuc va huong dan"] = guide;
+        var sources = new DataTable();
+        sources.Columns.Add("STT", typeof(int)); sources.Columns.Add("Mã"); sources.Columns.Add("Năm", typeof(int));
+        sources.Columns.Add("Quý", typeof(int)); sources.Columns.Add("Bảng"); sources.Columns.Add("Chỉ tiêu"); sources.Columns.Add("Nguồn / thời gian / cơ sở số liệu");
+        int sourceIndex = 0;
+        foreach (var item in items)
+            foreach (var group in new[] { (Name: "BS", Proof: item.BalanceEvidence), (Name: "IS", Proof: item.IncomeEvidence), (Name: "CF", Proof: item.CashFlowEvidence) })
+                foreach (var reference in group.Proof.SupplementarySources)
+                    sources.Rows.Add(++sourceIndex, item.Ticker, item.Year, item.Quarter, group.Name, reference.Key, reference.Value);
+        sheets["Nguon tung o"] = sources;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
         try
         {
             await MiniExcel.SaveAsAsync(temp, sheets, overwriteFile: true);
             Style(temp, [definitions, definitions, definitions,
-                [new("STT", "CÔNG THỨC VÀ HƯỚNG DẪN", "integer"), new("Chỉ số / Quy tắc", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Đơn vị", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Công thức / Diễn giải", "CÔNG THỨC VÀ HƯỚNG DẪN", "text")]]);
+                [new("STT", "CÔNG THỨC VÀ HƯỚNG DẪN", "integer"), new("Chỉ số / Quy tắc", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Đơn vị", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Công thức / Diễn giải", "CÔNG THỨC VÀ HƯỚNG DẪN", "text")],
+                [new("STT", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Mã", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Năm", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Quý", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Bảng", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Chỉ tiêu", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Nguồn / thời gian / cơ sở số liệu", "NGUỒN TỪNG Ô BỔ SUNG", "text")]]);
+            DataExporter.PreserveExcelPrecision(temp);
             File.Move(temp, path, true);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

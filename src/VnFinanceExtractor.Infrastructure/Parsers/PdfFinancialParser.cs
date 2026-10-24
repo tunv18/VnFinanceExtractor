@@ -15,6 +15,7 @@ public class PdfExtractionResult
     public int DetectedYear { get; set; }
     public int DetectedQuarter { get; set; }
     public int TotalPages { get; set; }
+    public bool IsOcrDerived { get; set; }
     public bool IsScannedPdf { get; set; }
     public BalanceSheet? BalanceSheet { get; set; }
     public IncomeStatement? IncomeStatement { get; set; }
@@ -31,9 +32,10 @@ public class PdfExtractionResult
 /// </summary>
 public class PdfFinancialParser
 {
-    private static readonly Regex MoneyRegex = new(@"\(?(\d{1,3}(?:\.\d{3})+|\d+)\)?", RegexOptions.Compiled);
+    private static readonly Regex RowCode = new(@"(?<![\d.])(?<code>\d{2,3}(?:\.\d+)?)(?![\d.])", RegexOptions.Compiled);
+    private static readonly Regex NumericCell = new(@"^(?:\(?[−-]?\d+(?:[.,]\d+)*\)?|[-–—])$", RegexOptions.Compiled);
 
-    public PdfExtractionResult Parse(string pdfPath)
+    public PdfExtractionResult Parse(string pdfPath, CancellationToken cancellationToken = default)
     {
         var result = new PdfExtractionResult
         {
@@ -53,12 +55,16 @@ public class PdfFinancialParser
 
             var allPageTexts = new List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)>();
             int textWordCount = 0;
+            int meaningfulTextPages = 0, sampleImages = 0;
 
             for (int i = 1; i <= document.NumberOfPages; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var page = document.GetPage(i);
                 var words = page.GetWords().ToList();
                 textWordCount += words.Count;
+                if (words.Count >= 40) meaningfulTextPages++;
+                if (i <= 5 && words.Count < 40) sampleImages += page.GetImages().Count();
 
                 var lines = GroupWordsIntoLines(words);
                 string pageText = string.Join("\n", lines);
@@ -68,15 +74,9 @@ public class PdfFinancialParser
 
             DetectMetadataFromFileName(pdfPath, result);
 
-            if (textWordCount < 5 && result.TotalPages > 0)
+            if (result.TotalPages > 0 && (textWordCount < 5 || meaningfulTextPages == 0 && sampleImages > 0))
             {
                 result.IsScannedPdf = true;
-                int sampleImages = 0;
-                for (int i = 1; i <= Math.Min(document.NumberOfPages, 5); i++)
-                {
-                    sampleImages += document.GetPage(i).GetImages().Count();
-                }
-
                 result.ExtractionLogs.Add($"[PHÁT HIỆN] Tệp PDF '{Path.GetFileName(pdfPath)}' gồm {result.TotalPages} trang, dạng scan hình ảnh (Scanned Bitmap Image, {sampleImages} ảnh mẫu).");
                 result.ExtractionLogs.Add($"[THÔNG TIN TỆP] Mã cổ phiếu: {result.DetectedTicker} | Quý: {result.DetectedQuarter} | Năm: {result.DetectedYear}");
                 result.ExtractionLogs.Add("[KHÔNG SỐ HÓA] Tệp không có lớp văn bản điện tử (text layer) nên không thể đọc số liệu chính xác. Cần OCR để số hóa bản scan. Hệ thống KHÔNG tạo số liệu thay thế.");
@@ -97,11 +97,36 @@ public class PdfFinancialParser
             }
             result.ExtractionLogs.Add($"[HOÀN TẤT] Bóc tách thành công {result.TotalPages} trang. Trạng thái: {result.AuditReport?.Status}");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             result.ExtractionLogs.Add($"[EXCEPTION] Lỗi xử lý PDF: {ex.Message}");
         }
 
+        return result;
+    }
+
+    public PdfExtractionResult ParseOcrPages(string pdfPath, IReadOnlyList<OcrPdfPage> pages)
+    {
+        var result = new PdfExtractionResult { FilePath = pdfPath, TotalPages = pages.Count, IsOcrDerived = true };
+        DetectMetadataFromFileName(pdfPath, result);
+        var text = pages.Select(p => (p.PageNumber, Text: string.Join("\n", p.Lines),
+            NormalizedText: RemoveDiacritics(string.Join("\n", p.Lines)).ToUpperInvariant(), Lines: p.Lines.ToList())).ToList();
+        DetectMetadata(text, result);
+        result.BalanceSheet = ExtractBalanceSheet(text, result);
+        result.IncomeStatement = ExtractIncomeStatement(text, result);
+        result.CashFlowStatement = ExtractCashFlowStatement(text, result);
+        void Pending(StatementEvidence? evidence, List<BctcStandardRow>? rows)
+        {
+            if (evidence == null || rows == null) return;
+            evidence.UnverifiedFields.UnionWith(evidence.Fields);
+            foreach (var row in rows) { row.HasOcrSource = true; row.RequiresReview = true; row.SourceText = "OCR chưa xác minh: " + row.SourceText; }
+        }
+        Pending(result.BalanceSheet?.Evidence, result.BalanceSheet?.StandardRows);
+        Pending(result.IncomeStatement?.Evidence, result.IncomeStatement?.StandardRows);
+        Pending(result.CashFlowStatement?.Evidence, result.CashFlowStatement?.StandardRows);
+        result.AuditReport = AccountingValidator.Audit(result.BalanceSheet, result.IncomeStatement, result.CashFlowStatement);
+        result.ExtractionLogs.Add("OCR: đã lưu số nhận dạng để đối chiếu; chưa dùng số OCR chưa xác minh để tính chỉ số hoặc xác nhận xóa PDF.");
         return result;
     }
 
@@ -119,16 +144,24 @@ public class PdfFinancialParser
             }
         }
 
-        return stringBuilder.ToString().Normalize(NormalizationForm.FormC);
+        return stringBuilder.ToString().Normalize(NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D');
     }
 
     private static List<string> GroupWordsIntoLines(IEnumerable<Word> words)
     {
-        return words
-            .GroupBy(w => Math.Round(w.BoundingBox.Bottom / 4.0) * 4.0)
-            .OrderByDescending(g => g.Key)
-            .Select(g => string.Join(" ", g.OrderBy(w => w.BoundingBox.Left).Select(w => w.Text)))
-            .ToList();
+        // Preserve wide horizontal gaps so row codes, notes and monetary columns remain separable.
+        return words.GroupBy(w => Math.Round(w.BoundingBox.Bottom / 4.0) * 4.0).OrderByDescending(g => g.Key)
+            .Select(group =>
+            {
+                var ordered = group.OrderBy(w => w.BoundingBox.Left).ToArray();
+                var text = new StringBuilder();
+                for (int i = 0; i < ordered.Length; i++)
+                {
+                    if (i > 0) text.Append(ordered[i].BoundingBox.Left - ordered[i - 1].BoundingBox.Right > 14 ? "  " : " ");
+                    text.Append(ordered[i].Text);
+                }
+                return text.ToString();
+            }).ToList();
     }
 
     public static void DetectMetadataFromFileName(string filePath, PdfExtractionResult result)
@@ -180,7 +213,7 @@ public class PdfFinancialParser
             }
 
             var qMatch = Regex.Match(normText, @"QUY\s+([1-4])");
-            if (qMatch.Success && fileQuarter == 0 && int.TryParse(qMatch.Groups[1].Value, out int q))
+            if (qMatch.Success && fileQuarter == 0 && fileYear == 0 && int.TryParse(qMatch.Groups[1].Value, out int q))
             {
                 result.DetectedQuarter = q;
             }
@@ -197,349 +230,234 @@ public class PdfFinancialParser
 
     private static BalanceSheet? ExtractBalanceSheet(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)
     {
-        var bsPages = pages.Where(p =>
-            p.NormalizedText.Contains("BANG CAN DOI KE TOAN") ||
-            p.NormalizedText.Contains("TINH HINH TAI CHINH") ||
-            p.NormalizedText.Contains("BALANCE SHEET") ||
-            p.NormalizedText.Contains("STATEMENT OF FINANCIAL POSITION")).ToList();
-
-        if (bsPages.Count == 0)
+        var selected = SelectStatementPages(pages, ["BANG CAN DOI KE TOAN", "TINH HINH TAI CHINH", "BALANCE SHEET", "STATEMENT OF FINANCIAL POSITION"]);
+        if (selected.Count == 0) return null;
+        var model = new BalanceSheet { Ticker = result.DetectedTicker, Year = result.DetectedYear, Quarter = result.DetectedQuarter,
+            Evidence = ReadEvidence(selected) };
+        model.Evidence.PeriodBasis = "Cuối kỳ";
+        bool specialized = selected.Any(p => Regex.IsMatch(RemoveDiacritics(string.Join(" ", p.Lines.Take(3))).ToUpperInvariant(), @"NGAN HANG|CHUNG KHOAN|BAO HIEM"));
+        if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
+        var fields = new Dictionary<string, string>
         {
-            result.ExtractionLogs.Add("[INFO] Không tìm thấy tiêu đề Bảng Cân Đối Kế Toán / Báo Cáo Tình Hình Tài Chính trong tài liệu.");
-            return null;
-        }
-
-        var bs = new BalanceSheet
-        {
-            Evidence = ReadEvidence(bsPages),
-            Ticker = result.DetectedTicker,
-            Year = result.DetectedYear,
-            Quarter = result.DetectedQuarter
+            ["100"] = nameof(BalanceSheet.ShortTermAssets),
+            ["110"] = nameof(BalanceSheet.CashAndEquivalents),
+            ["120"] = nameof(BalanceSheet.ShortTermInvestments),
+            ["130"] = nameof(BalanceSheet.ShortTermReceivables),
+            ["140"] = nameof(BalanceSheet.Inventories),
+            ["150"] = nameof(BalanceSheet.OtherShortTermAssets),
+            ["200"] = nameof(BalanceSheet.LongTermAssets),
+            ["210"] = nameof(BalanceSheet.LongTermReceivables),
+            ["220"] = nameof(BalanceSheet.FixedAssets),
+            ["230"] = nameof(BalanceSheet.InvestmentProperty),
+            ["240"] = nameof(BalanceSheet.LongTermInProgressAssets),
+            ["250"] = nameof(BalanceSheet.LongTermInvestments),
+            ["260"] = nameof(BalanceSheet.OtherLongTermAssets),
+            ["270"] = nameof(BalanceSheet.TotalAssets),
+            ["300"] = nameof(BalanceSheet.Liabilities),
+            ["310"] = nameof(BalanceSheet.ShortTermLiabilities),
+            ["319"] = nameof(BalanceSheet.ShortTermDebt),
+            ["330"] = nameof(BalanceSheet.LongTermLiabilities),
+            ["338"] = nameof(BalanceSheet.LongTermDebt),
+            ["400"] = nameof(BalanceSheet.Equity),
+            ["411"] = nameof(BalanceSheet.ShareCapital),
+            ["412"] = nameof(BalanceSheet.SharePremium),
+            ["421"] = nameof(BalanceSheet.UndistributedEarnings),
+            ["440"] = nameof(BalanceSheet.TotalResources)
         };
-
-        foreach (var page in bsPages)
-        {
-            foreach (var line in page.Lines)
+        foreach (var page in selected)
+            foreach (string line in page.Lines)
             {
-                ParseBalanceSheetLine(line, bs);
+                var row = ReadTableRow(line, page.PageNumber, "BS");
+                if (row == null) continue;
+                row.RowIndex = model.StandardRows.Count + 1;
+                model.StandardRows.Add(row);
+                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field)) continue;
+                typeof(BalanceSheet).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
+                model.Evidence.Fields.Add(field);
             }
-        }
-
-        // Tự động đối soát và điền tổng cộng nếu dòng tiêu đề bị mờ hoặc bị lỗi ngắt dòng
-        if (bs.TotalAssets == 0 && (bs.ShortTermAssets > 0 || bs.LongTermAssets > 0))
-        {
-            bs.TotalAssets = bs.ShortTermAssets + bs.LongTermAssets;
-            bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalAssets));
-        }
-
-        if (bs.Liabilities == 0 && (bs.ShortTermLiabilities > 0 || bs.LongTermLiabilities > 0))
-        {
-            bs.Liabilities = bs.ShortTermLiabilities + bs.LongTermLiabilities;
-            bs.Evidence.Fields.Add(nameof(BalanceSheet.Liabilities));
-        }
-
-        if (bs.TotalResources == 0 && (bs.Liabilities > 0 || bs.Equity > 0))
-        {
-            bs.TotalResources = bs.Liabilities + bs.Equity;
-            bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalResources));
-        }
-
-        return bs;
-    }
-
-    private static void ParseBalanceSheetLine(string line, BalanceSheet bs)
-    {
-        decimal? value = ExtractFirstMoney(line);
-        if (!value.HasValue) return;
-
-        string norm = RemoveDiacritics(line).ToUpperInvariant();
-
-        if (norm.Contains(" 100 ") || (norm.Contains("TAI SAN NGAN HAN") && !norm.Contains("KHAC")))
-        {
-            if (bs.ShortTermAssets == 0) { bs.ShortTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermAssets)); }
-        }
-        else if (norm.Contains(" 110 ") || norm.Contains("TIEN VA TUONG DUONG TIEN") || norm.Contains("TIEN VA CAC KHOAN TUONG DUONG TIEN"))
-        {
-            if (bs.CashAndEquivalents == 0) { bs.CashAndEquivalents = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.CashAndEquivalents)); }
-        }
-        else if (norm.Contains(" 120 ") || norm.Contains("DAU TU TAI CHINH NGAN HAN"))
-        {
-            if (bs.ShortTermInvestments == 0) { bs.ShortTermInvestments = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermInvestments)); }
-        }
-        else if (norm.Contains(" 130 ") || norm.Contains("CAC KHOAN PHAI THU NGAN HAN"))
-        {
-            if (bs.ShortTermReceivables == 0) { bs.ShortTermReceivables = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermReceivables)); }
-        }
-        else if (norm.Contains(" 140 ") || norm.Contains("HANG TON KHO"))
-        {
-            if (bs.Inventories == 0) { bs.Inventories = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.Inventories)); }
-        }
-        else if (norm.Contains(" 150 ") || norm.Contains(" 160 ") || norm.Contains("TAI SAN NGAN HAN KHAC") || norm.Contains("TAI SAN SINH HOC NGAN HAN"))
-        {
-            if (bs.OtherShortTermAssets == 0) { bs.OtherShortTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.OtherShortTermAssets)); }
-        }
-        else if (norm.Contains(" 200 ") || (norm.Contains("TAI SAN DAI HAN") && !norm.Contains("KHAC")))
-        {
-            if (bs.LongTermAssets == 0) { bs.LongTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermAssets)); }
-        }
-        else if (norm.Contains(" 210 ") || norm.Contains("PHAI THU DAI HAN"))
-        {
-            if (bs.LongTermReceivables == 0) { bs.LongTermReceivables = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermReceivables)); }
-        }
-        else if (norm.Contains(" 220 ") || norm.Contains("TAI SAN CO DINH"))
-        {
-            if (bs.FixedAssets == 0) { bs.FixedAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.FixedAssets)); }
-        }
-        else if (norm.Contains(" 240 ") || norm.Contains("CHI PHI XAY DUNG CO BAN DO DANG") || norm.Contains("TAI SAN DO DANG DAI HAN"))
-        {
-            if (bs.LongTermInProgressAssets == 0) { bs.LongTermInProgressAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermInProgressAssets)); }
-        }
-        else if (norm.Contains(" 250 ") || norm.Contains("DAU TU TAI CHINH DAI HAN"))
-        {
-            if (bs.LongTermInvestments == 0) { bs.LongTermInvestments = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermInvestments)); }
-        }
-        else if (norm.Contains(" 260 ") || norm.Contains(" 270 ") && norm.Contains("TAI SAN DAI HAN KHAC"))
-        {
-            if (bs.OtherLongTermAssets == 0) { bs.OtherLongTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.OtherLongTermAssets)); }
-        }
-        else if (norm.Contains(" 280 ") || norm.Contains(" 270 ") || norm.Contains("TONG CONG TAI SAN"))
-        {
-            if (bs.TotalAssets == 0) { bs.TotalAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalAssets)); }
-        }
-        else if (norm.Contains(" 300 ") || norm.Contains("NO PHAI TRA"))
-        {
-            if (bs.Liabilities == 0) { bs.Liabilities = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.Liabilities)); }
-        }
-        else if (norm.Contains(" 310 ") || norm.Contains("NO NGAN HAN"))
-        {
-            if (bs.ShortTermLiabilities == 0) { bs.ShortTermLiabilities = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermLiabilities)); }
-        }
-        else if (norm.Contains(" 320 ") || norm.Contains(" 321 ") || norm.Contains("VAY VA NO THUE TAI CHINH NGAN HAN"))
-        {
-            if (bs.ShortTermDebt == 0) { bs.ShortTermDebt = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermDebt)); }
-        }
-        else if (norm.Contains(" 330 ") || norm.Contains("NO DAI HAN"))
-        {
-            if (bs.LongTermLiabilities == 0) { bs.LongTermLiabilities = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermLiabilities)); }
-        }
-        else if (norm.Contains(" 338 ") || norm.Contains(" 339 ") || norm.Contains("VAY VA NO THUE TAI CHINH DAI HAN"))
-        {
-            if (bs.LongTermDebt == 0) { bs.LongTermDebt = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermDebt)); }
-        }
-        else if (norm.Contains(" 400 ") || norm.Contains("VON CHU SO HUU"))
-        {
-            if (bs.Equity == 0) { bs.Equity = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.Equity)); }
-        }
-        else if (norm.Contains(" 411 ") || norm.Contains("VON GOP CUA CHU SO HUU"))
-        {
-            if (bs.ShareCapital == 0) { bs.ShareCapital = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShareCapital)); }
-        }
-        else if (norm.Contains(" 412 ") || norm.Contains("THANG DU VON CO PHAN") || norm.Contains("THANG DU VON"))
-        {
-            if (bs.SharePremium == 0) { bs.SharePremium = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.SharePremium)); }
-        }
-        else if (norm.Contains(" 420 ") || norm.Contains(" 421 ") || norm.Contains("LOI NHUAN SAU THUE CHUA PHAN PHOI") || norm.Contains("LNST CHUA PHAN PHOI"))
-        {
-            if (bs.UndistributedEarnings == 0) { bs.UndistributedEarnings = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.UndistributedEarnings)); }
-        }
-        else if (norm.Contains(" 440 ") || norm.Contains("TONG CONG NGUON VON"))
-        {
-            if (bs.TotalResources == 0) { bs.TotalResources = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalResources)); }
-        }
+        result.ExtractionLogs.Add($"[BS] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
+        return model;
     }
 
     private static IncomeStatement? ExtractIncomeStatement(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)
     {
-        var isPages = pages.Where(p =>
-            p.NormalizedText.Contains("KET QUA HOAT DONG KINH DOANH") ||
-            p.NormalizedText.Contains("INCOME STATEMENT") ||
-            p.NormalizedText.Contains("COMPREHENSIVE INCOME")).ToList();
-
-        if (isPages.Count == 0) return null;
-
-        var inc = new IncomeStatement
+        var selected = SelectStatementPages(pages, ["KET QUA HOAT DONG KINH DOANH", "INCOME STATEMENT", "COMPREHENSIVE INCOME"]);
+        if (selected.Count == 0) return null;
+        var model = new IncomeStatement { Ticker = result.DetectedTicker, Year = result.DetectedYear, Quarter = result.DetectedQuarter,
+            Evidence = ReadEvidence(selected) };
+        model.Evidence.PeriodBasis = result.DetectedQuarter == 0 ? "Năm" : "Chưa xác minh";
+        bool specialized = selected.Any(p => Regex.IsMatch(RemoveDiacritics(string.Join(" ", p.Lines.Take(3))).ToUpperInvariant(), @"NGAN HANG|CHUNG KHOAN|BAO HIEM"));
+        if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
+        var fields = new Dictionary<string, string>
         {
-            Evidence = ReadEvidence(isPages),
-            Ticker = result.DetectedTicker,
-            Year = result.DetectedYear,
-            Quarter = result.DetectedQuarter
+            ["01"] = nameof(IncomeStatement.GrossRevenue),
+            ["02"] = nameof(IncomeStatement.RevenueDeductions),
+            ["10"] = nameof(IncomeStatement.NetRevenue),
+            ["11"] = nameof(IncomeStatement.CostOfGoodsSold),
+            ["20"] = nameof(IncomeStatement.GrossProfit),
+            ["21"] = nameof(IncomeStatement.FinancialIncome),
+            ["22"] = nameof(IncomeStatement.FinancialExpenses),
+            ["23"] = nameof(IncomeStatement.InterestExpense),
+            ["25"] = nameof(IncomeStatement.SellingExpenses),
+            ["26"] = nameof(IncomeStatement.GeneralAdminExpenses),
+            ["30"] = nameof(IncomeStatement.OperatingProfit),
+            ["31"] = nameof(IncomeStatement.OtherIncome),
+            ["32"] = nameof(IncomeStatement.OtherExpenses),
+            ["40"] = nameof(IncomeStatement.OtherProfit),
+            ["50"] = nameof(IncomeStatement.ProfitBeforeTax),
+            ["51"] = nameof(IncomeStatement.CurrentTaxExpense),
+            ["52"] = nameof(IncomeStatement.DeferredTaxExpense),
+            ["60"] = nameof(IncomeStatement.ProfitAfterTax),
+            ["70"] = nameof(IncomeStatement.BasicEarningsPerShare)
         };
-
-        foreach (var page in isPages)
-        {
-            foreach (var line in page.Lines)
+        foreach (var page in selected)
+            foreach (string line in page.Lines)
             {
-                decimal? value = ExtractFirstMoney(line);
-                if (!value.HasValue) continue;
-
-                string norm = RemoveDiacritics(line).ToUpperInvariant();
-
-                if (norm.Contains(" 01 ") || norm.Contains("DOANH THU BAN HANG VA CUNG CAP DICH VU") || norm.Contains("DOANH THU BAN HANG"))
-                    { inc.GrossRevenue = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.GrossRevenue)); }
-                else if (norm.Contains(" 02 ") || norm.Contains("CAC KHOAN GIAM TRU DOANH THU") || norm.Contains("GIAM TRU DOANH THU"))
-                    { inc.RevenueDeductions = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.RevenueDeductions)); }
-                else if (norm.Contains(" 10 ") || norm.Contains("DOANH THU THUAN"))
-                    { inc.NetRevenue = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.NetRevenue)); }
-                else if (norm.Contains(" 11 ") || norm.Contains("GIA VON HANG BAN"))
-                    { inc.CostOfGoodsSold = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.CostOfGoodsSold)); }
-                else if (norm.Contains(" 20 ") || norm.Contains("LOI NHUAN GOP"))
-                    { inc.GrossProfit = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.GrossProfit)); }
-                else if (norm.Contains(" 22 ") && norm.Contains("DOANH THU") || norm.Contains(" 21 ") || norm.Contains("DOANH THU HOAT DONG TAI CHINH"))
-                    { inc.FinancialIncome = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.FinancialIncome)); }
-                else if (norm.Contains(" 23 ") && norm.Contains("CHI PHI TAI CHINH") || (norm.Contains(" 22 ") && norm.Contains("CHI PHI TAI CHINH")) || (norm.Contains("CHI PHI TAI CHINH") && !norm.Contains("DOANH THU")))
-                    { inc.FinancialExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.FinancialExpenses)); }
-                else if (norm.Contains(" 24 ") || (norm.Contains(" 23 ") && (norm.Contains("LAI VAY") || norm.Contains("DI VAY"))) || norm.Contains("CHI PHI LAI VAY") || norm.Contains("CHI PHI DI VAY"))
-                    { inc.InterestExpense = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.InterestExpense)); }
-                else if (norm.Contains(" 25 ") || norm.Contains("CHI PHI BAN HANG"))
-                    { inc.SellingExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.SellingExpenses)); }
-                else if (norm.Contains(" 26 ") || norm.Contains("CHI PHI QUAN LY DOANH NGHIEP"))
-                    { inc.GeneralAdminExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.GeneralAdminExpenses)); }
-                else if (norm.Contains(" 30 ") || norm.Contains("LOI NHUAN THUAN TU HOAT DONG KINH DOANH"))
-                    { inc.OperatingProfit = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OperatingProfit)); }
-                else if (norm.Contains(" 31 ") || norm.Contains("THU NHAP KHAC"))
-                    { inc.OtherIncome = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OtherIncome)); }
-                else if (norm.Contains(" 32 ") || norm.Contains("CHI PHI KHAC"))
-                    { inc.OtherExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OtherExpenses)); }
-                else if (norm.Contains(" 40 ") || norm.Contains("LOI NHUAN KHAC"))
-                    { inc.OtherProfit = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OtherProfit)); }
-                else if (norm.Contains(" 50 ") || norm.Contains("TONG LOI NHUAN KE TOAN TRUOC THUE"))
-                    { inc.ProfitBeforeTax = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.ProfitBeforeTax)); }
-                else if (norm.Contains(" 51 ") || norm.Contains("CHI PHI THUE TNDN HIEN HANH") || norm.Contains("THUE TNDN HIEN HANH"))
-                    { inc.CurrentTaxExpense = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.CurrentTaxExpense)); }
-                else if (norm.Contains(" 52 ") || norm.Contains("CHI PHI THUE TNDN HOAN LAI") || norm.Contains("THUE TNDN HOAN LAI"))
-                    { inc.DeferredTaxExpense = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.DeferredTaxExpense)); }
-                else if (norm.Contains(" 60 ") || norm.Contains("LOI NHUAN SAU THUE"))
-                    { inc.ProfitAfterTax = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.ProfitAfterTax)); }
-                else if (norm.Contains(" 70 ") || norm.Contains("LAI CO BAN TREN CO PHIEU") || norm.Contains("EPS"))
-                    { inc.BasicEarningsPerShare = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.BasicEarningsPerShare)); }
+                var row = ReadTableRow(line, page.PageNumber, "IS");
+                if (row == null) continue;
+                row.RowIndex = model.StandardRows.Count + 1;
+                model.StandardRows.Add(row);
+                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field)) continue;
+                typeof(IncomeStatement).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
+                model.Evidence.Fields.Add(field);
             }
-        }
-
-        // Tự động đối soát kết quả kinh doanh nếu dòng tổng bị thiếu
-        if (inc.NetRevenue == 0 && inc.GrossRevenue > 0)
-        {
-            inc.NetRevenue = inc.GrossRevenue - inc.RevenueDeductions;
-            inc.Evidence.Fields.Add(nameof(IncomeStatement.NetRevenue));
-        }
-
-        if (inc.GrossProfit == 0 && inc.NetRevenue > 0 && inc.CostOfGoodsSold > 0)
-        {
-            inc.GrossProfit = inc.NetRevenue - inc.CostOfGoodsSold;
-            inc.Evidence.Fields.Add(nameof(IncomeStatement.GrossProfit));
-        }
-
-        if (inc.ProfitBeforeTax == 0 && inc.ProfitAfterTax > 0 && inc.CurrentTaxExpense > 0)
-        {
-            inc.ProfitBeforeTax = inc.ProfitAfterTax + inc.CurrentTaxExpense + inc.DeferredTaxExpense;
-            inc.Evidence.Fields.Add(nameof(IncomeStatement.ProfitBeforeTax));
-        }
-
-        return inc;
+        result.ExtractionLogs.Add($"[IS] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
+        return model;
     }
 
     private static CashFlowStatement? ExtractCashFlowStatement(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)
     {
-        var cfPages = pages.Where(p =>
-            p.NormalizedText.Contains("LUU CHUYEN TIEN TE") ||
-            p.NormalizedText.Contains("CASH FLOW") ||
-            p.NormalizedText.Contains("STATEMENT OF CASH FLOWS")).ToList();
-
-        if (cfPages.Count == 0) return null;
-
-        var cf = new CashFlowStatement
+        var selected = SelectStatementPages(pages, ["LUU CHUYEN TIEN TE", "CASH FLOW", "STATEMENT OF CASH FLOWS"]);
+        if (selected.Count == 0) return null;
+        var model = new CashFlowStatement { Ticker = result.DetectedTicker, Year = result.DetectedYear, Quarter = result.DetectedQuarter,
+            Evidence = ReadEvidence(selected) };
+        model.Evidence.PeriodBasis = result.DetectedQuarter == 0 ? "Năm" : "Chưa xác minh";
+        bool specialized = selected.Any(p => Regex.IsMatch(RemoveDiacritics(string.Join(" ", p.Lines.Take(3))).ToUpperInvariant(), @"NGAN HANG|CHUNG KHOAN|BAO HIEM"));
+        if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
+        var fields = new Dictionary<string, string>
         {
-            Evidence = ReadEvidence(cfPages),
-            Ticker = result.DetectedTicker,
-            Year = result.DetectedYear,
-            Quarter = result.DetectedQuarter
+            ["21"] = nameof(CashFlowStatement.CapitalExpenditure),
+            ["20"] = nameof(CashFlowStatement.OperatingCashFlow),
+            ["30"] = nameof(CashFlowStatement.InvestingCashFlow),
+            ["40"] = nameof(CashFlowStatement.FinancingCashFlow),
+            ["50"] = nameof(CashFlowStatement.NetCashFlow),
+            ["60"] = nameof(CashFlowStatement.BeginningCash),
+            ["70"] = nameof(CashFlowStatement.EndingCash)
         };
-
-        foreach (var page in cfPages)
-        {
-            foreach (var line in page.Lines)
+        foreach (var page in selected)
+            foreach (string line in page.Lines)
             {
-                decimal? value = ExtractFirstMoney(line);
-                if (!value.HasValue) continue;
-
-                string norm = RemoveDiacritics(line).ToUpperInvariant();
-
-                if (norm.Contains(" 20 ") || norm.Contains("LUU CHUYEN TIEN THUAN TU HOAT DONG KINH DOANH"))
-                    { cf.OperatingCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.OperatingCashFlow)); }
-                else if (norm.Contains(" 30 ") || norm.Contains("LUU CHUYEN TIEN THUAN TU HOAT DONG DAU TU"))
-                    { cf.InvestingCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.InvestingCashFlow)); }
-                else if (norm.Contains(" 40 ") || norm.Contains("LUU CHUYEN TIEN THUAN TU HOAT DONG TAI CHINH"))
-                    { cf.FinancingCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.FinancingCashFlow)); }
-                else if (norm.Contains(" 50 ") || norm.Contains("LUU CHUYEN TIEN THUAN TRONG KY"))
-                    { cf.NetCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.NetCashFlow)); }
-                else if (norm.Contains(" 60 ") || norm.Contains("TIEN VA TUONG DUONG TIEN DAU KY"))
-                    { cf.BeginningCash = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.BeginningCash)); }
-                else if (norm.Contains(" 70 ") || norm.Contains("TIEN VA TUONG DUONG TIEN CUOI KY"))
-                    { cf.EndingCash = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.EndingCash)); }
+                var row = ReadTableRow(line, page.PageNumber, "CF");
+                if (row == null) continue;
+                row.RowIndex = model.StandardRows.Count + 1;
+                model.StandardRows.Add(row);
+                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field)) continue;
+                if (field == nameof(CashFlowStatement.CapitalExpenditure))
+                {
+                    string label = RemoveDiacritics(row.ItemName).ToUpperInvariant();
+                    if (!label.Contains("CHI") || !label.Contains("MUA") && !label.Contains("XAY DUNG")) continue;
+                }
+                typeof(CashFlowStatement).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
+                model.Evidence.Fields.Add(field);
             }
-        }
+        result.ExtractionLogs.Add($"[CF] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
+        return model;
+    }
 
-        return cf;
+    private static List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> SelectStatementPages(
+        List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, string[] titles)
+    {
+        var selected = new List<(int, string, string, List<string>)>();
+        bool continuing = false;
+        foreach (var page in pages)
+        {
+            string header = RemoveDiacritics(string.Join(" ", page.Lines.Take(12))).ToUpperInvariant();
+            bool ownTitle = titles.Any(header.Contains);
+            bool notes = header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL");
+            bool otherTitle = new[] { "BANG CAN DOI KE TOAN", "KET QUA HOAT DONG KINH DOANH", "LUU CHUYEN TIEN TE",
+                "STATEMENT OF FINANCIAL POSITION", "INCOME STATEMENT", "CASH FLOW" }.Any(header.Contains) && !ownTitle;
+            if (notes || otherTitle) continuing = false;
+            if (!notes && ownTitle && !header.Contains("MUC LUC") && !header.Contains("TABLE OF CONTENTS")) continuing = true;
+            if (continuing && page.Lines.Any(l => ReadTableRow(l, page.PageNumber, "") != null)) selected.Add(page);
+            else if (!ownTitle) continuing = false;
+        }
+        return selected;
+    }
+
+    private static BctcStandardRow? ReadTableRow(string line, int page, string report)
+    {
+        string cleaned = line.Trim().Trim('|', ':', '!', '\'', '“', '”').Trim();
+        const string number = @"(?:\(?[−-]?\d+(?:[.,]\d+)*\)?|[-–—])";
+        foreach (Match code in RowCode.Matches(cleaned))
+        {
+            string before = cleaned[..code.Index].Trim();
+            string tail = cleaned[(code.Index + code.Length)..].Trim();
+            var data = Regex.Match(tail, @"(?<cells>" + number + @"(?:\s+" + number + @"){1,4})\s*$");
+            if (!data.Success) continue;
+            string middle = tail[..data.Index].Trim();
+            string note = "";
+            string label;
+            if (before.Count(char.IsLetter) >= 3)
+            {
+                label = before;
+                if (middle.Length > 0 && !Regex.IsMatch(middle, @"^(?:[IVX]+[.\dA-Za-z()]*|\d{1,2}[a-z]?(?:\([a-z]\))?)$", RegexOptions.IgnoreCase)) continue;
+                note = middle;
+            }
+            else
+            {
+                label = middle;
+                var reference = Regex.Match(label, @"\s+(?<note>\d{1,2}[a-z]?(?:\([a-z]\))?|[IVX]+[.\dA-Za-z()]*)$", RegexOptions.IgnoreCase);
+                if (reference.Success) { note = reference.Groups["note"].Value; label = label[..reference.Index].Trim(); }
+            }
+            if (label.Length < 3 || !label.Any(char.IsLetter)) continue;
+            string[] cells = Regex.Split(data.Groups["cells"].Value, @"\s+");
+            if (cells.Length is 3 or 5 && Regex.IsMatch(cells[0], @"^\d{1,2}$"))
+            { note = cells[0]; cells = cells.Skip(1).ToArray(); }
+            if (cells.Length is not (2 or 4) || cells.Any(c => !NumericCell.IsMatch(c))) continue;
+            var values = cells.Select(ParseAmount).ToList();
+            return new BctcStandardRow { ItemCode = code.Groups["code"].Value, ItemName = label, Note = note,
+                CurrentPeriod = values[0], PreviousPeriod = values[1], SourceColumns = values,
+                SourcePage = page, SourceText = line, ReportType = report };
+        }
+        return null;
+    }
+
+    private static decimal? ParseAmount(string token)
+    {
+        if (token is "-" or "–" or "—") return null; // A dash is preserved as an unverified value, never made into a financial zero.
+        bool negative = token.StartsWith('(') || token.StartsWith('-') || token.StartsWith('−');
+        token = token.Trim('(', ')', '-', '−');
+        // A single decimal separator with a non-three-digit fraction is a decimal; grouped separators are thousands.
+        int dot = token.LastIndexOf('.'), comma = token.LastIndexOf(',');
+        int last = Math.Max(dot, comma);
+        if (last >= 0 && token.Length - last - 1 != 3)
+        {
+            string whole = token[..last].Replace(".", "").Replace(",", "");
+            token = whole + "." + token[(last + 1)..];
+        }
+        else token = token.Replace(".", "").Replace(",", "");
+        return decimal.TryParse(token, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal value)
+            ? negative ? -value : value : null;
     }
 
     private static StatementEvidence ReadEvidence(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
     {
         string header = string.Join("\n", pages.Select(p => p.NormalizedText));
         var evidence = new StatementEvidence();
-        var units = Regex.Matches(header, @"DON VI(?: TINH)?\s*[:：]?\s*(NGHIN DONG|NGAN DONG|TRIEU DONG|TY DONG|DONG|VND|VNĐ)")
-            .Select(m => m.Groups[1].Value).Distinct().ToArray();
-        if (units.Length == 1)
+        string unitHeader = string.Join("\n", pages.SelectMany(p => p.Lines.Take(12))).ToUpperInvariant();
+        unitHeader = RemoveDiacritics(unitHeader);
+        var units = Regex.Matches(unitHeader, @"(?:(?:NGHIN|NGAN|TRIEU|TY)\s*(?:DONG|VND)|\b(?:DONG|VND)\b)")
+            .Select(m => m.Value.Trim()).Distinct().ToArray();
+        if (units.Length > 0)
         {
-            evidence.Unit = units[0];
-            evidence.UnitMultiplier = units[0] switch { "NGHIN DONG" or "NGAN DONG" => 1000m, "TRIEU DONG" => 1000000m, "TY DONG" => 1000000000m, _ => 1m };
+            decimal Factor(string unit) => unit.StartsWith("NGHIN") || unit.StartsWith("NGAN") ? 1000m : unit.StartsWith("TRIEU") ? 1000000m : unit.StartsWith("TY") ? 1000000000m : 1m;
+            var factors = units.Select(Factor).Distinct().ToArray();
+            if (factors.Length == 1) { evidence.Unit = units[0]; evidence.UnitMultiplier = factors[0]; }
         }
         bool consolidated = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+HOP NHAT");
         bool separate = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+RIENG(?: LE)?");
         if (consolidated != separate) evidence.Scope = consolidated ? "Hợp nhất" : "Riêng lẻ";
         return evidence;
-    }
-
-    private static string NormalizeNumbersInLine(string line)
-    {
-        if (string.IsNullOrWhiteSpace(line)) return line;
-        // 1. Hàn gắn khoảng trắng giữa các chữ số và dấu chấm/phẩy (VD: "2.467 .338" -> "2.467.338")
-        line = Regex.Replace(line, @"(?<=\d)\s*[.]\s*(?=\d)", ".");
-        line = Regex.Replace(line, @"(?<=\d)\s*[,]\s*(?=\d)", ",");
-        // 2. Hàn gắn các cụm 3 số cách nhau bởi khoảng trắng (VD: "2 467 338" -> "2.467.338")
-        line = Regex.Replace(line, @"(?<=\d{1,3})\s+(?=\d{3}\b)", ".");
-        return line;
-    }
-
-    private static decimal? ExtractFirstMoney(string line)
-    {
-        string normLine = NormalizeNumbersInLine(line);
-        var matches = MoneyRegex.Matches(normLine);
-        if (matches.Count == 0) return null;
-
-        var candidates = new List<decimal>();
-        foreach (Match match in matches)
-        {
-            string raw = match.Value;
-            bool isNegative = raw.StartsWith('(') && raw.EndsWith(')');
-            string clean = raw.Replace("(", "").Replace(")", "").Replace(".", "").Replace(",", "").Trim();
-
-            if (decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal val))
-            {
-                decimal signedVal = isNegative ? -val : val;
-                candidates.Add(signedVal);
-            }
-        }
-
-        if (candidates.Count == 0) return null;
-
-        // Ưu tiên số tiền thực tế (> 999 hoặc số âm) để bỏ qua các mã chỉ tiêu 100, 110, thuyết minh 5...
-        var moneyCandidates = candidates.Where(c => Math.Abs(c) > 999m || c < 0).ToList();
-        if (moneyCandidates.Count > 0)
-        {
-            return moneyCandidates[0];
-        }
-
-        if (candidates.Any(c => c == 0m)) return 0m;
-        return candidates[0];
     }
 
     private static AuditorOpinion? ExtractAuditorOpinion(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)

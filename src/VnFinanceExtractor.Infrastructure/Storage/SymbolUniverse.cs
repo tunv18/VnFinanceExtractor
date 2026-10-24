@@ -90,6 +90,21 @@ public sealed class SymbolUniverse
         return new string(value.Where(char.IsLetterOrDigit).ToArray());
     }
 
+    private sealed record Metadata(Dictionary<string, string> Names, Dictionary<string, string> Exchanges, Dictionary<string, IndustryType> Industries);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Metadata> MetadataCache = new();
+    private static (Dictionary<string, string> names, Dictionary<string, string> exchanges, Dictionary<string, IndustryType> industries) LoadMeta(StorageConfig config)
+    {
+        var file = new FileInfo(config.SymbolMetaPath);
+        string key = file.FullName + ":" + (file.Exists ? $"{file.Length}:{file.LastWriteTimeUtc.Ticks}" : "missing");
+        if (!MetadataCache.TryGetValue(key, out var stored))
+        {
+            var data = ReadMeta(config); stored = new(data.names, data.exchanges, data.industries);
+            if (MetadataCache.Count > 8) MetadataCache.Clear();
+            MetadataCache[key] = stored;
+        }
+        return (stored.Names, stored.Exchanges, stored.Industries);
+    }
+
     public static List<Company> ToCompanies(IEnumerable<string> tickers, StorageConfig? storageConfig = null)
     {
         var (names, exchanges, industries) = LoadMeta(storageConfig ?? StorageConfig.Default);
@@ -111,7 +126,7 @@ public sealed class SymbolUniverse
     /// Đọc symbols_meta.txt (định dạng: MÃ=Tên công ty|ngành|...). Chỉ dùng để hiển thị tên doanh nghiệp.
     /// </summary>
     private static (Dictionary<string, string> names, Dictionary<string, string> exchanges, Dictionary<string, IndustryType> industries)
-        LoadMeta(StorageConfig config)
+        ReadMeta(StorageConfig config)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var exchanges = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

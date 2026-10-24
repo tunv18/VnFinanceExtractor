@@ -256,14 +256,14 @@ public class ReportBatchDownloader
                     var inc = await _client.GetIncomeStatementAsync(company.Ticker, period.Year, quarter, ct);
                     var cf = await _client.GetCashFlowAsync(company.Ticker, period.Year, quarter, ct);
 
-                    await _database.SaveBalanceSheetAsync(bs);
-                    if (inc != null) await _database.SaveIncomeStatementAsync(inc);
-                    if (cf != null) await _database.SaveCashFlowAsync(cf);
-
-                    if (inc != null)
+                    // The compatibility client reads this same database. Re-saving without a source would erase PDF provenance.
+                    if (_client is not VnStockApiClient)
                     {
-                        await _database.SaveFinancialRatiosAsync(FinancialRatioCalculator.Compute(bs, inc));
+                        await _database.SaveBalanceSheetAsync(bs);
+                        if (inc != null) await _database.SaveIncomeStatementAsync(inc);
+                        if (cf != null) await _database.SaveCashFlowAsync(cf);
                     }
+                    // Nullable ratios are calculated from verified evidence when reading/exporting, never persisted as default zeroes.
 
                     var audit = AccountingValidator.Audit(bs, inc, cf);
                     await _database.SaveAuditReportAsync(audit);

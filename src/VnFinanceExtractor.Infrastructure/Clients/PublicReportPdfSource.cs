@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -32,6 +33,8 @@ public interface IReportPdfSource
 public sealed class PublicReportPdfSource : IReportPdfSource
 {
     private readonly HttpClient _http;
+    private readonly ConcurrentDictionary<string, (DateTime Expires, IReadOnlyList<ReportPdf> Reports)> _discoveryCache = new();
+    private readonly SemaphoreSlim _discoveryGate = new(6, 6);
 
     // API chính: danh sách BCTC có LinkFile trực tiếp
     private const string CafefBctcApi = "https://cafef.vn/du-lieu/ajax/ajaxcongbothongtin.ashx";
@@ -43,6 +46,23 @@ public sealed class PublicReportPdfSource : IReportPdfSource
     public PublicReportPdfSource(HttpClient http) => _http = http;
 
     public async Task<IReadOnlyList<ReportPdf>> FindAsync(string ticker, IReadOnlyCollection<ReportPeriod> periods, CancellationToken ct)
+    {
+        ticker = ticker.Trim().ToUpperInvariant();
+        string key = ticker + ":" + string.Join(',', periods.OrderBy(p => p.SortKey).Select(p => p.Code));
+        if (_discoveryCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Reports;
+        await _discoveryGate.WaitAsync(ct);
+        try
+        {
+            if (_discoveryCache.TryGetValue(key, out cached) && cached.Expires > DateTime.UtcNow) return cached.Reports;
+            var found = await FindCoreAsync(ticker, periods, ct);
+            if (_discoveryCache.Count > 256) _discoveryCache.Clear();
+            _discoveryCache[key] = (DateTime.UtcNow.AddMinutes(found.Count > 0 ? 5 : 1), found);
+            return found;
+        }
+        finally { _discoveryGate.Release(); }
+    }
+
+    private async Task<IReadOnlyList<ReportPdf>> FindCoreAsync(string ticker, IReadOnlyCollection<ReportPeriod> periods, CancellationToken ct)
     {
         if (periods.Count == 0) return [];
         if (!Regex.IsMatch(ticker, "^[A-Z0-9]{2,10}$")) throw new ArgumentException("Mã cổ phiếu không hợp lệ.", nameof(ticker));
@@ -61,6 +81,8 @@ public sealed class PublicReportPdfSource : IReportPdfSource
         {
             failures.Add($"CafeF BCTC API: {ex.GetType().Name} — {ex.Message}");
         }
+
+        if (failures.Count > 0 && reports.Count == 0) throw new HttpRequestException(string.Join("; ", failures));
 
         // Mỗi kỳ chỉ lấy 1 bản tốt nhất theo độ ưu tiên (nếu không tìm thấy thì trả về danh sách rỗng, không ném lỗi giả)
         return reports
@@ -178,7 +200,7 @@ public sealed class PublicReportPdfSource : IReportPdfSource
                 .Max();
 
             if (pageMaxYear > 0 && pageMaxYear < minYear) break;
-            if (page >= 10) break;
+
         }
 
         // Chọn 1 bản tối ưu nhất cho mỗi kỳ
@@ -205,7 +227,7 @@ public sealed class PublicReportPdfSource : IReportPdfSource
         }
         else if ((idx = v.IndexOf("cafef1.mediacdn.vn/", StringComparison.OrdinalIgnoreCase)) >= 0)
         {
-            fullUrl = CafefCdn + v[(idx + "cafef1.mediacdn.vn/".Length)..];
+            fullUrl = "https://" + v[idx..];
         }
         else if (v.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || v.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
@@ -270,6 +292,32 @@ public sealed class PublicReportPdfSource : IReportPdfSource
     }
 
     public async Task DownloadAsync(ReportPdf report, string destination, CancellationToken ct)
+    {
+        var candidate = report;
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromMinutes(2));
+                await DownloadOnceAsync(candidate, destination, deadline.Token);
+                return;
+            }
+            catch (HttpRequestException ex) when (attempt < 1 && !ct.IsCancellationRequested
+                && (ex.StatusCode == null || ex.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))
+            {
+                // Public CafeF CDNs can differ in availability. Preserve the supplied URL, then try its CDN mirror on a transient server failure.
+                if (ex.StatusCode != HttpStatusCode.TooManyRequests && candidate.Url.Host is "cafefnew.mediacdn.vn" or "cafef1.mediacdn.vn")
+                {
+                    var mirror = new UriBuilder(candidate.Url) { Host = candidate.Url.Host == "cafefnew.mediacdn.vn" ? "cafef1.mediacdn.vn" : "cafefnew.mediacdn.vn" };
+                    candidate = candidate with { Url = mirror.Uri };
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+        }
+    }
+
+    private async Task DownloadOnceAsync(ReportPdf report, string destination, CancellationToken ct)
     {
         if (!IsPdf(report.Url)) throw new InvalidDataException("Nguồn tải phải là liên kết PDF HTTPS.");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);

@@ -37,6 +37,7 @@ public enum IndustryType
 /// </summary>
 public enum IntegrityStatus
 {
+    InsufficientData = 3,  // Chưa đủ bằng chứng để kiểm định
     Balanced = 0,          // Cân đối hoàn hảo (Tổng Tài sản == Tổng Nguồn vốn)
     ImbalanceWarning = 1,  // Lệch nhẹ do làm tròn số (<= 1.000 VNĐ)
     CriticalDiscrepancy = 2 // Sai lệch lớn, bất thường số liệu cần rà soát

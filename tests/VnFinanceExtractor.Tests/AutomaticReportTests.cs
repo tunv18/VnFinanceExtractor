@@ -74,7 +74,7 @@ public class AutomaticReportTests
         Assert.Throws<ArgumentException>(() => config.GetTickerDownloadsDirectory("../FPT", true));
     }
 
-    [Fact]
+    [LiveSourceFact]
     public async Task FindAsync_MultiPage_Should_Include_2021_Annual()
     {
         using var http = new HttpClient();

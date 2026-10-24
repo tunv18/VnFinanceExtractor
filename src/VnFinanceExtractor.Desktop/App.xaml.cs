@@ -7,9 +7,16 @@ namespace VnFinanceExtractor.Desktop;
 public partial class App : Application
 {
     private int _reportingFailure;
+    internal static bool IsSmokeTest { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        IsSmokeTest = e.Args.Contains("--smoke-test", StringComparer.Ordinal);
+        if (IsSmokeTest)
+        {
+            string folder = Environment.GetEnvironmentVariable("VNFINANCE_SMOKE_DIR") ?? Path.Combine(Path.GetTempPath(), "VnFinanceSmoke-" + Guid.NewGuid().ToString("N"));
+            VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default = new(folder) { DesktopExportDirectory = "" };
+        }
         DispatcherUnhandledException += OnDispatcherFailure;
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             ReportFailure(args.ExceptionObject as Exception ?? new Exception("Unhandled startup failure."));
@@ -52,6 +59,7 @@ public partial class App : Application
             }
             catch (Exception) { /* Preserve the original failure if diagnostic storage is unavailable. */ }
         }
+        if (IsSmokeTest) { Console.Error.WriteLine(exception.ToString()); return; }
         try
         {
             MessageBox.Show("VnFinance không thể tiếp tục do lỗi.\n\n" + exception.GetBaseException().Message

@@ -51,6 +51,9 @@ public class StorageConfig
     public string DatabasePath { get; set; } = string.Empty;
     public string ExportsDirectory { get; set; } = string.Empty;
     public string LogsDirectory { get; set; } = string.Empty;
+    public string DesktopExportDirectory { get; set; } = OperatingSystem.IsWindows()
+        && !string.IsNullOrWhiteSpace(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "VnFinance") : "";
 
     /// <summary>Danh sách mã chuẩn của phần mềm (mặc định: symbols_whatlists.txt ở thư mục chương trình).</summary>
     public string? CustomWatchlistPath { get; set; }
@@ -330,6 +333,7 @@ public class StorageConfig
         string? dlDir = storageElement.TryGetProperty("DownloadsDirectory", out var d) ? d.GetString() : null;
         string? extDir = storageElement.TryGetProperty("ExtractedDirectory", out var e) ? e.GetString() : null;
         string? dbPath = storageElement.TryGetProperty("DatabasePath", out var db) ? db.GetString() : null;
+        string? desktopDir = storageElement.TryGetProperty("DesktopExportDirectory", out var desk) ? desk.GetString() : null;
         string? expDir = storageElement.TryGetProperty("ExportsDirectory", out var exp) ? exp.GetString() : null;
 
         string resolvedBase = Path.GetFullPath(!string.IsNullOrWhiteSpace(baseDir)
@@ -340,6 +344,7 @@ public class StorageConfig
         {
             IsCustomBaseDirectory = !string.IsNullOrWhiteSpace(baseDir)
         };
+        if (desktopDir != null) config.DesktopExportDirectory = string.IsNullOrWhiteSpace(desktopDir) ? "" : Path.GetFullPath(desktopDir);
 
         if (!string.IsNullOrWhiteSpace(dlDir))
             config.DownloadsDirectory = Path.GetFullPath(Path.IsPathRooted(dlDir) ? dlDir : Path.Combine(projectRoot, dlDir));

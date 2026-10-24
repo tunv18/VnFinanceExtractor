@@ -85,14 +85,15 @@ public class FinancialAccountingTests
             var saved = await new VnStockApiClient(db).GetBalanceSheetAsync(result.Ticker, result.Period.Year, result.Period.Quarter);
             Assert.NotNull(saved);
             Assert.Equal(result.BalanceSheet.TotalAssets, saved.TotalAssets);
-            string export = Assert.Single(Directory.GetFiles(config.GetTickerExportsDirectory(result.Ticker, !result.Period.IsAnnual), "*.xlsx"));
+            string export = Path.Combine(config.GetTickerExportsDirectory(result.Ticker, !result.Period.IsAnnual), $"{result.Ticker}_BCTC_{result.Period.FileSuffix}.xlsx");
+            Assert.True(File.Exists(export));
             Assert.NotEmpty(MiniExcelLibs.MiniExcel.GetSheetNames(export));
             var masterRows = await db.GetMarketSummaryItemsAsync();
             var masterRow = Assert.Single(masterRows);
             Assert.Equal(result.BalanceSheet.TotalAssets, masterRow.TotalAssets);
             string masterPath = Path.Combine(config.ExtractedDirectory, "BCTC_TongHop_ToanDanhMuc.xlsx");
             Assert.True(await converter.RefreshMasterWorkbookAsync());
-            Assert.Equal(4, MiniExcelLibs.MiniExcel.GetSheetNames(masterPath).Count);
+            Assert.Equal(5, MiniExcelLibs.MiniExcel.GetSheetNames(masterPath).Count);
             Assert.True((await converter.DigitalizeFileAsync(path)).IsCached);
         }
         finally

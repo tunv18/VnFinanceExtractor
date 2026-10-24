@@ -1,6 +1,6 @@
 # VnFinance Terminal (Local Desktop Application)
 
-> **Phần mềm chạy 100% trên máy tính (Windows Desktop/WPF) — Tải, số hóa và phân tích BCTC chuẩn Thông tư 200/2014/TT-BTC.**
+> **Phần mềm chạy 100% trên máy tính (Windows Desktop/WPF) — Tải, số hóa và phân tích BCTC có nguồn và trạng thái kiểm định.**
 > Chỉ tải các mã có trong `symbols_whatlists.txt`, dữ liệu lưu theo từng mã trong thư mục `data/`.
 
 ---
@@ -13,7 +13,7 @@
 | **⬇ TẢI BCTC 5 NĂM** | Báo cáo năm (đã kiểm toán) của 5 năm gần nhất | Phân tích dài hạn, định giá, DuPont 5 năm |
 | **⬇ TẢI TOÀN BỘ LỊCH SỬ** | Quét từ năm 2009 tới nay: 4 quý + cả năm cho mỗi năm | Làm dữ liệu nền cho `vn stock data`, backtest |
 
-Hai nút cập nhật chỉ tải trong phạm vi 8 quý / 5 năm. **Tải full lịch sử…** là thao tác riêng, chỉ chạy khi người dùng bấm và xác nhận; từ năm 2009 đến nay. Ô tìm mã hỗ trợ gõ mã và Enter để xem dữ liệu, không tự tải lịch sử.
+Cập nhật danh mục và tải theo mã chỉ tải trong phạm vi 8 quý / 5 năm. **Tải full đã ẩn và vô hiệu hóa trên giao diện**, kể cả lựa chọn trong tải theo mã. CLI `full` vẫn là lệnh nâng cao phải gọi tường minh. Ô tìm mã hỗ trợ gõ mã và Enter để xem dữ liệu, không tự tải lịch sử.
 
 Các thao tác tải:
 * Chỉ xử lý các mã trong **`symbols_whatlists.txt`** (mỗi dòng một mã). File trống ⇒ **không tải gì cả** (hiện hướng dẫn thay vì tự dùng danh sách khác).
@@ -42,7 +42,7 @@ Phần mềm ưu tiên quét trong các cửa sổ công bố dưới đây. Đ�
 * Khi ứng dụng đang mở, thư mục tải về được kiểm tra mỗi 30 giây, độc lập với mùa công bố. CLI `watch` cũng chạy liên tục cho tới Ctrl+C.
 * PDF mới tải về `data/download/bctc_nam/<MÃ>` và `data/download/bctc_quy/<MÃ>` được bóc tách, chuẩn hóa vị trí chỉ tiêu, kiểm định cân đối, tính chỉ số và ghi vào SQLite (`data/extracted/vnfinance_data.db`).
 * Mã và kỳ được xác định từ tên tệp (`<MÃ>_Q<n>_<Năm>.pdf`), ưu tiên hơn metadata trong file — tránh nhận nhầm kỳ.
-* PDF **bản scan không có text layer**: báo rõ “cần OCR”, **không** sinh số liệu thay thế.
+* PDF **bản scan**: Desktop dùng OCR tích hợp Windows, giới hạn hai tác vụ OCR đồng thời. Số nhận dạng được gắn cờ chưa xác minh; không tự dùng vào chỉ số/tổng hợp hoặc cho phép xóa PDF trước khi đối chiếu. Nếu máy thiếu ngôn ngữ OCR thì báo lỗi cụ thể; CLI mặc định vẫn báo cần OCR.
 * Tải vào tệp `.part`, kiểm tra dấu PDF và phần kết thúc rồi mới đổi tên. Chỉ ghi checkpoint sau số hóa/xuất Excel thành công; PDF mới/thay đổi được kiểm tra SHA-256, phân biệt cả đường dẫn khi trùng tên.
 * Tab **Số hóa PDF** cho phép chạy lại thủ công cho một tệp hoặc toàn bộ thư mục.
 
@@ -89,7 +89,7 @@ dotnet run --project src/VnFinanceExtractor.Cli -- digitalize # số hóa PDF đ
 
 ## Nguồn PDF và giới hạn xác minh
 
-Hai nút cập nhật, `8q`, `5y`, `full`, `season` và `watch` dùng luồng PDF công khai. Đã xóa bộ sinh số liệu và PDF mẫu; không tự điền số liệu, tên hãng kiểm toán hoặc ý kiến chấp nhận toàn phần khi thiếu bằng chứng. CafeF được tìm qua danh sách tin doanh nghiệp có phân trang và PDF đính kèm trong bài công bố; trang tài liệu công khai Vietstock là nguồn bổ sung cho các liên kết PDF hiển thị trực tiếp. Trang yêu cầu đăng nhập/JavaScript hoặc API riêng chưa được hỗ trợ tự động. Chỉ nhận kỳ được ghi rõ trong tiêu đề tài liệu; bỏ tin ký hợp đồng kiểm toán, không suy kỳ từ ngày đăng tin. Mỗi mã có giới hạn 100 trang CafeF; chạm giới hạn được báo là lịch sử chưa được xác minh đầy đủ.
+Hai nút cập nhật, `8q`, `5y`, `full`, `season` và `watch` dùng luồng PDF công khai. Đã xóa bộ sinh số liệu và PDF mẫu; không tự điền số liệu, tên hãng kiểm toán hoặc ý kiến chấp nhận toàn phần khi thiếu bằng chứng. CafeF được tìm qua danh sách tin doanh nghiệp có phân trang và PDF đính kèm trong bài công bố; trang tài liệu công khai Vietstock là nguồn bổ sung cho các liên kết PDF hiển thị trực tiếp. Trang yêu cầu đăng nhập/JavaScript hoặc API riêng chưa được hỗ trợ tự động. Chỉ nhận kỳ được ghi rõ trong tiêu đề tài liệu; bỏ tin ký hợp đồng kiểm toán, không suy kỳ từ ngày đăng tin. Tìm BCTC qua API CBTT CafeF, mỗi trang tối đa 100 bản ghi, tối đa 50 trang; dừng khi đủ kỳ hoặc hết phạm vi năm. Chưa tìm thấy đủ kỳ không được hiểu là đã đủ lịch sử.
 
 Các phương thức trong `VnStockApiClient` chỉ đọc dữ liệu có dấu nguồn PDF trong SQLite; thiếu dữ liệu thì trả null/danh sách rỗng. Kiểm thử nghiệp vụ PDF dùng tài liệu công bố thật qua biến `VNFINANCE_TEST_PDF`; nếu chưa có file thì báo skipped, không sinh PDF hoặc số liệu thay thế. Kiểm thử lịch và cấu trúc thư mục chạy độc lập. Truy cập nguồn thật còn phụ thuộc khả dụng và cấu trúc trang; khi lỗi, ứng dụng ghi rõ mã bị ảnh hưởng. Không coi một lượt không tìm được liên kết là bằng chứng không tồn tại báo cáo.
 
@@ -107,22 +107,23 @@ Giữ nguyên nội dung PDF gốc. Các tệp tải dở hoặc bản scan khô
 
 Nút **Xuất tổng hợp** ghi `data/extracted/BCTC_TongHop_ToanDanhMuc.xlsx`. Luồng tải/số hóa tự động làm mới file một lần sau mỗi lượt có PDF mới; nếu Excel đang khóa file, lượt quét sau thử lại. CLI `market <năm>` xuất bản theo năm và dùng năm trước làm ngữ cảnh tính chỉ số bình quân/tăng trưởng.
 
-Workbook gồm 4 sheet:
+Workbook gồm 5 sheet:
 
 - `Tong hop Quy`: một dòng kỳ quý mới nhất có dữ liệu cho mỗi mã.
 - `Tong hop Nam`: một dòng năm mới nhất có dữ liệu cho mỗi mã.
 - `Lich su BCTC`: toàn bộ mã/năm/quý, không trộn báo cáo quý và báo cáo năm.
 - `Cong thuc va huong dan`: định nghĩa, công thức và điều kiện dùng chỉ số.
+- `Nguon tung o`: nguồn, thời điểm và cơ sở số liệu cho từng ô được bổ sung; không gộp nguồn dài vào một ô Excel.
 
-Ba bảng dữ liệu có **101 cột**, gồm STT, thông tin doanh nghiệp/kỳ, đơn vị từng BCTC, các chỉ tiêu CĐKT/KQKD/LCTT, 30 cột chỉ số và phần kiểm định/nguồn. Số liệu là ô số Excel, có định dạng tiền/tỷ lệ, bộ lọc, nhóm tiêu đề và cố định 5 cột đầu cùng 2 hàng tiêu đề. Số tiền giữ đơn vị gốc được ghi riêng cho từng báo cáo; các chỉ số liên báo cáo chỉ tính khi đơn vị và phạm vi đã được xác minh.
+Ba bảng dữ liệu có **103 cột**, gồm STT, thông tin doanh nghiệp/kỳ, đơn vị từng BCTC, các chỉ tiêu CĐKT/KQKD/LCTT, 30 cột chỉ số và phần kiểm định/nguồn. Số liệu là ô số Excel, có định dạng tiền/tỷ lệ, bộ lọc, nhóm tiêu đề và cố định 5 cột đầu cùng 2 hàng tiêu đề. Số tiền giữ đơn vị gốc được ghi riêng cho từng báo cáo; các chỉ số liên báo cáo chỉ tính khi đơn vị và phạm vi đã được xác minh.
 
-27 chỉ số có thể tính từ đầu vào phù hợp: thanh toán hiện hành/nhanh/tiền mặt, nợ phải trả và nợ vay trên TS/VCSH, biên lợi nhuận, LNST trên số dư cuối kỳ, ROA/ROE và DuPont năm trên số dư bình quân, khả năng trả lãi vay, chất lượng dòng tiền và tăng trưởng doanh thu/LNST năm. Không thường niên hóa một quý; chỉ số bình quân và tăng trưởng cần năm trước cùng phạm vi. P/E, P/B và FCF giữ trống cho đến khi có giá/số cổ phiếu/CapEx phù hợp, không dùng toàn bộ CFI làm CapEx.
+28 chỉ số có thể tính từ đầu vào phù hợp: thanh toán hiện hành/nhanh/tiền mặt, nợ phải trả và nợ vay trên TS/VCSH, biên lợi nhuận, LNST trên số dư cuối kỳ, ROA/ROE và DuPont năm trên số dư bình quân, khả năng trả lãi vay, chất lượng dòng tiền và tăng trưởng doanh thu/LNST năm. Không thường niên hóa một quý; chỉ số bình quân và tăng trưởng cần năm trước cùng phạm vi. P/E và P/B giữ trống khi thiếu dữ liệu định giá phù hợp. FCF năm dùng CFO trừ trị tuyệt đối chi mua/xây dựng TSCĐ, TSDH thực tế (mã 21) đã xác minh; không dùng toàn bộ CFI làm CapEx.
 
 Mỗi chỉ tiêu mới lưu bằng chứng đã bóc tách vào SQLite. Không đọc được trường nào thì để trống trường đó, không thay bằng số 0. Dữ liệu cũ cần số hóa lại PDF một lần để bổ sung bằng chứng này; checkpoint đã được đánh phiên bản để hỗ trợ việc đọc lại. Các kiểm thử trên số liệu thật vẫn yêu cầu `VNFINANCE_TEST_PDF`, không tạo số liệu/PDF thay thế.
 
 ## Giao diện không gian nghiên cứu
 
-Bản Desktop bám bố cục ảnh tham chiếu: điều hướng xám đậm, vùng dữ liệu sáng, tab ngang theo chức năng và nút thao tác xanh lá. Tổng quan có ba dải chỉ tiêu cam/xanh dương/xanh lá; các trang bảng dữ liệu ẩn dải này để dành diện tích cho bảng. Thanh công cụ giữ hai thao tác cập nhật 8 quý / 5 năm; tải full nằm trong **Tùy chọn** và cần xác nhận. Ô tìm mã hỗ trợ **Ctrl+K**. Tổng quan hiển thị doanh thu, LNST, tỷ suất trên VCSH và tổng tài sản từ các trường đã xác minh; đơn vị được rút gọn theo triệu/tỷ VNĐ khi biết hệ số quy đổi. Bảng báo cáo có cột chỉ tiêu cố định, số căn phải và dòng tổng phân cấp. Các màn hình chưa có dữ liệu hiển thị hướng dẫn thay vì số liệu mẫu.
+Bản Desktop bám bố cục ảnh tham chiếu: điều hướng xám đậm, vùng dữ liệu sáng, tab ngang theo chức năng và nút thao tác xanh lá. Tổng quan có ba dải chỉ tiêu cam/xanh dương/xanh lá; các trang bảng dữ liệu ẩn dải này để dành diện tích cho bảng. Thanh công cụ cập nhật phạm vi 8 quý / 5 năm và tải theo mã; tải full đã ẩn và vô hiệu hóa. Ô tìm mã hỗ trợ **Ctrl+K**. Tổng quan hiển thị doanh thu, LNST, tỷ suất trên VCSH và tổng tài sản từ các trường đã xác minh; đơn vị được rút gọn theo triệu/tỷ VNĐ khi biết hệ số quy đổi. Bảng báo cáo có cột chỉ tiêu cố định, số căn phải và dòng tổng phân cấp. Các màn hình chưa có dữ liệu hiển thị hướng dẫn thay vì số liệu mẫu.
 
 Bảng chỉ số dùng cùng `ComputeSummary` với file Excel tổng hợp. Nguồn/phạm vi/đơn vị chưa đủ thì giữ trống; không hiển thị Altman Z như một kết luận mặc định. Đã biên dịch chéo WPF trên Linux; cần Windows để kiểm tra hiển thị thực tế và tương tác bàn phím/chuột.
 
@@ -173,3 +174,42 @@ dotnet publish src/VnFinanceExtractor.Desktop/VnFinanceExtractor.Desktop.csproj 
 File cấu hình và danh sách mã được tự chép khi build/publish. Giữ toàn bộ DLL/native runtime cùng thư mục EXE.
 
 Các kiểm thử workbook trên SQLite thật chỉ chạy khi đặt `VNFINANCE_TEST_DATA_DIR` tới thư mục dữ liệu kiểm thử riêng có `extracted/vnfinance_data.db`. Khi chưa cung cấp, ghi rõ bỏ qua thay vì lấy database mặc định rỗng và báo kết quả sai; không dùng dữ liệu mẫu.
+
+
+## Bản tối ưu cho kho PDF lớn và nhập tay
+
+- Tải (tối đa 6 mã song song) và số hóa chạy độc lập qua hàng đợi tối đa 8 tệp; giữ file dạng stream, không nạp cả kho vào RAM. PDF và bản số hóa đầy đủ được lập chỉ mục trước khi tìm/tải kỳ thiếu. Một file tải lỗi không chặn các kỳ còn lại.
+- Số hóa tối đa 1–4 tệp tùy CPU; OCR Windows tối đa 2 tệp. Lưu checkpoint sau mỗi 50 tệp và lúc kết thúc/dừng; cùng một file/kỳ có khóa để tránh xử lý trùng và ghi đè chéo. Checkpoint gắn danh tính SQLite: thay database phải đọc lại dữ liệu, không bỏ qua chỉ vì manifest cũ.
+- Đọc PDF một lần cho thao tác số hóa đơn lẻ. Quét danh sách, đọc tổng hợp, xuất workbook chạy nền; giới hạn độ dài nhật ký. Nút **Dừng** hủy giữa các trang PDF/OCR và giữ tiến độ đã hoàn tất.
+- Đã bỏ số điền cứng, số năm trước ước lượng và chi tiết dòng tiền suy bằng hệ số. Bảng liên kỳ ghép bằng mã/tên chỉ tiêu, không ghép theo vị trí dòng. BCTC giữ các cột số theo PDF; chưa xác minh tiêu đề thì không tự gọi cột đó là quý/lũy kế/đầu năm.
+- Số tiền được giữ đúng đơn vị gốc; chỉ KPI ghi tỷ VNĐ mới quy đổi theo hệ số đã xác minh. SQLite lưu bản decimal chính xác trong bằng chứng JSON; workbook giữ số trên 15 chữ số dạng văn bản để Excel không làm tròn. Số 0 thật khác ô thiếu dữ liệu.
+- Mỗi kỳ có bản Excel, JSON trích xuất và trạng thái độ đầy đủ. Mô hình hiện hỗ trợ 50 trường số và 30 chỉ số; không phải toàn bộ thuyết minh trong mọi loại BCTC. Ngân hàng/chứng khoán/bảo hiểm được giữ dòng nguồn, không áp mã số doanh nghiệp chung để tự lấp số chuyên ngành.
+
+### Nhập tay và Desktop
+
+Trong **Tiện ích → Bổ sung BCTC bằng tay…**, chọn mã/kỳ, phạm vi và cơ sở quý đơn lẻ/lũy kế; nhập những ô trống hoặc sửa ô từng nhập tay. Chọn đơn vị ở từng dòng, kiểm tra cột xem trước, ghi nguồn đối chiếu và xác nhận rồi nhấn **Lưu & đồng bộ file**. Không sửa số PDF đã xác minh qua bảng này. Các giá trị nhập, nguồn, thời gian và lịch sử thay đổi được lưu riêng trong SQLite; quét PDF lại không xóa chúng. Nếu PDF mới xung đột thì giữ số PDF và ghi cảnh báo thay vì âm thầm ghi đè.
+
+Sau lưu, phần mềm xuất lại bản theo kỳ, tính lại chỉ số từ đầu vào hợp lệ và cập nhật `data/extracted/BCTC_TongHop_ToanDanhMuc.xlsx`. Một bản đồng bộ nằm ở **Desktop/VnFinance/BCTC_TongHop_ToanDanhMuc.xlsx**. Nếu Excel đang khóa file, dữ liệu nhập vẫn nằm trong SQLite; lượt quét sau thử đồng bộ tiếp. Có thể đặt `Storage.DesktopExportDirectory` trong `storage_settings.json` để đổi thư mục; chuỗi rỗng tắt bản sao Desktop. Đây là đồng bộ từ phần mềm ra Excel, không phải tự nhập lại những sửa đổi trực tiếp trong Excel.
+
+### Xóa PDF sau số hóa
+
+Không tự xóa PDF. Chỉ kỳ được xác nhận đủ 50 trường kỳ hiện tại của mô hình, đơn vị/phạm vi phù hợp, không còn ô OCR chờ xác minh và không chênh lệch tổng tài sản/nguồn vốn mới được ghi nhận đủ điều kiện lưu trữ. Hồ sơ này cùng Excel/JSON tồn tại độc lập với PDF. Sau khi người dùng xóa PDF, cập nhật không tải lại kỳ đủ điều kiện đó. Bản nhập tay đầy đủ cũng có hồ sơ tương ứng. Kỳ còn thiếu/OCR chưa xác minh không được coi là hoàn tất. Cần giữ SQLite, các bản Excel/JSON và bản sao lưu; chỉ có file Excel rời từ phiên bản cũ không tự chứng minh toàn bộ số liệu đã kiểm định.
+
+### SSI / VNDIRECT / VCI / KBSV
+
+**Tiện ích → Đối chiếu SSI / VCI / VNDIRECT…** lấy phản hồi thật và ghi workbook tham chiếu cùng JSON gốc trong `data/extracted/sources/<MÃ>/`. Phản hồi được lưu tạm 6 giờ để tránh gọi lặp. Đã đọc được SSI finance-indicator; dữ liệu này chưa có đủ thông tin đơn vị, phạm vi, cơ sở kỳ để tự bù an toàn vào BCTC. VNDIRECT/VCI có thể bị 403/503 trong môi trường hiện tại; KBS/KBSV chưa có endpoint BCTC/ánh xạ được xác minh nên chưa kích hoạt tự lấy. Không tuyên bố đã tích hợp bù tự động cả bốn nguồn. Có thể dùng thông tin đã đối chiếu để nhập tay; lớp ghép dữ liệu chỉ nhận cùng mã/kỳ/đơn vị/phạm vi, giữ nguồn từng ô và không ghi đè số gốc khi có xung đột.
+
+### Kiểm thử và giới hạn kiểm chứng
+
+Các kiểm thử thiếu dữ liệu/ánh xạ/chống số giả chạy độc lập. `VNFINANCE_TEST_SCANNED_PDF` nhận PDF scan thật. `VNFINANCE_TEST_OCR_CAPTURE` nhận JSON OCR thật có `SourcePdf`, `Sha256`, `Pages` để kiểm tra luồng OCR → xác minh từng ô → SQLite → Excel/Desktop → giữ số sau khi xóa bản sao PDF. Không tạo PDF hoặc số liệu tài chính mẫu. `VNFINANCE_TEST_LIVE_SOURCES=1` bật kiểm thử website thật, tách khỏi kiểm thử ổn định để lỗi mạng không bị hiểu thành kiểm định số liệu thành công.
+
+Đã kiểm tra luồng dữ liệu với PDF FPT 2024 thật và bản OCR từ các trang nguồn, đối chiếu SHA-256. OCR Windows và giao diện WPF mới chỉ biên dịch chéo trên Linux; cần Windows để kiểm tra chạy thực tế. Chưa đo hiệu năng trên kho 20 GB ở máy người dùng, không cam kết hệ số tăng tốc hoặc độ chính xác tuyệt đối trên toàn bộ kho chưa được cung cấp.
+
+Độ đầy đủ 50 trường kỳ hiện tại không xác nhận toàn bộ thuyết minh hoặc các cột so sánh OCR. Nếu cần giữ khả năng đối chiếu nguyên bản các phần đó, cần lưu PDF/bản sao gốc; các cột OCR còn lại vẫn ghi rõ chưa xác minh.
+
+
+Khởi động không tự quét lại toàn bộ kho PDF cũ 20 GB. Với PDF đã tải trước đó, vào **Số hóa PDF → Quét thư mục PDF đã tải** một lần. Sau đó bộ giám sát nhận file PDF mới/đổi tên/thay đổi, đợi tệp ổn định rồi xử lý; sự kiện quá nhiều mới đối soát toàn thư mục. Lượt cập nhật theo lịch chỉ số hóa file tải mới; lượt tải thủ công chỉ đối soát PDF thuộc mã và 8 quý/5 năm đang yêu cầu. Điều này tránh dồn OCR lịch sử vào lúc vừa mở phần mềm.
+
+Workflow **Windows build and startup check** chạy thủ công (`workflow_dispatch`), biên dịch bản kèm runtime, kiểm thử dữ liệu và khởi tạo EXE/WPF trên Windows Server 2022 bằng `--smoke-test`. Chế độ này dùng thư mục kiểm thử riêng, bỏ tự quét/tải mạng và không sinh số liệu tài chính; marker chỉ ghi ứng dụng đã khởi tạo. Kiểm tra này không thay thế kiểm thử OCR/ngôn ngữ và tương tác trực tiếp trên Windows 11.
+
+JSON trích xuất lưu SHA-256 của PDF gốc (tính một lần khi số hóa, không băm lại cả kho ở mỗi lượt giám sát). Hồ sơ lưu trữ gắn phiên bản của dữ liệu/PDF/nhập tay hiện tại; thay nguồn hoặc sửa số liệu làm mất hiệu lực xác nhận cũ cho đến khi xuất/kiểm định lại. Đường dẫn bản xuất được lưu tương đối với database để hỗ trợ di chuyển nguyên thư mục dữ liệu.

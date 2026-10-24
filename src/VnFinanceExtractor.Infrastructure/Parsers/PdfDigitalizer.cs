@@ -1,5 +1,7 @@
-using System.Security.Cryptography;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using VnFinanceExtractor.Core.Analytics;
+using VnFinanceExtractor.Core.Validation;
 using VnFinanceExtractor.Infrastructure.Exporters;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Storage;
@@ -13,14 +15,23 @@ public class PdfDigitalizeResult
     public string Ticker { get; set; } = string.Empty;
     public ReportPeriod Period { get; set; }
     public bool IsDigitalized { get; set; }
+    public int TotalPages { get; set; }
+    public bool IsOcrDerived { get; set; }
+    public bool IsComplete { get; set; }
+    public ExtractionCompleteness? Completeness { get; set; }
     public bool IsScanned { get; set; }
     public string Message { get; set; } = string.Empty;
 
     public bool IsCached { get; set; }
+    public int CompleteCount { get; set; }
+    public int PartialCount { get; set; }
     public int DigitalizedCount { get; set; }
     public int ScannedCount { get; set; }
     public int CachedCount { get; set; }
     public int FailedCount { get; set; }
+    public long ElapsedMilliseconds { get; set; }
+    public int WorkerCount { get; set; }
+    public List<string> Warnings { get; } = [];
     public BalanceSheet? BalanceSheet { get; set; }
     public IncomeStatement? IncomeStatement { get; set; }
     public CashFlowStatement? CashFlowStatement { get; set; }
@@ -38,9 +49,17 @@ public class PdfDigitalizeResult
 /// </summary>
 public class PdfDigitalizer
 {
-    private readonly SemaphoreSlim _gate = new(Math.Max(4, Environment.ProcessorCount));
+    private readonly int _workers = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+    private readonly SemaphoreSlim _gate = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
+    private readonly SemaphoreSlim _sweepGate = new(1, 1);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileGates = new(StringComparer.OrdinalIgnoreCase);
+    private const string CacheVersion = "evidence-v4:";
+    private readonly IPdfOcrEngine? _ocr;
+    public IProgress<string>? OcrProgress { get; set; }
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _periodGates = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _masterGate = new(1, 1);
     private readonly PdfFinancialParser _parser;
+    private readonly Lazy<Task<string>> _databaseIdentity;
     private readonly SqliteDatabase _database;
     private readonly StorageConfig _storageConfig;
     private System.Collections.Concurrent.ConcurrentDictionary<string, string>? _manifestCache;
@@ -57,97 +76,118 @@ public class PdfDigitalizer
         }
     }
 
-    public PdfDigitalizer(PdfFinancialParser? parser = null, SqliteDatabase? database = null, StorageConfig? storageConfig = null)
+    public PdfDigitalizer(PdfFinancialParser? parser = null, SqliteDatabase? database = null, StorageConfig? storageConfig = null, IPdfOcrEngine? ocrEngine = null)
     {
+        _ocr = ocrEngine;
         _storageConfig = storageConfig ?? StorageConfig.Default;
         _parser = parser ?? new PdfFinancialParser();
         _database = database ?? new SqliteDatabase(_storageConfig.DatabasePath);
+        _databaseIdentity = new(() => _database.GetDatabaseIdentityAsync());
+    }
+
+    public async Task<IDisposable> LockPeriodAsync(string ticker, ReportPeriod period, CancellationToken ct = default)
+    {
+        var gate = _periodGates.GetOrAdd(ticker.ToUpperInvariant() + ":" + period.Code, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct); return new PeriodLease(gate);
+    }
+    private sealed class PeriodLease(SemaphoreSlim gate) : IDisposable
+    {
+        private int _disposed;
+        public void Dispose() { if (Interlocked.Exchange(ref _disposed, 1) == 0) gate.Release(); }
     }
 
     private string ManifestPath => Path.Combine(_storageConfig.ExtractedDirectory, "pdf_digitalize_manifest.json");
 
     /// <summary>Quét toàn bộ thư mục tải về và số hóa các PDF chưa được xử lý.</summary>
-    public async Task<PdfDigitalizeResult> ProcessAllDownloadsAsync(CancellationToken cancellationToken = default)
+    public async Task<PdfDigitalizeResult> ProcessAllDownloadsAsync(CancellationToken cancellationToken = default,
+        bool refreshMaster = true, IProgress<(int Processed, string Status)>? progress = null, IEnumerable<string>? files = null)
     {
-        var aggregate = new PdfDigitalizeResult();
-        int digitalized = 0, scanned = 0, cached = 0, failed = 0;
-        var manifest = LoadManifest();
-
-        foreach (var pdf in _storageConfig.EnumeratePdfFiles())
-        {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                string metadata = "evidence-v1:" + FileMetadata(pdf) + ":";
-                if (manifest.TryGetValue(Path.GetFullPath(pdf), out var previous) && previous.StartsWith(metadata, StringComparison.Ordinal))
-                {
-                    cached++;
-                    continue;
-                }
-                PdfDigitalizeResult result;
-                try { result = await DigitalizeFileAsync(pdf, cancellationToken); }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    failed++;
-                    continue; // A browser may still be writing the file. Retry on the next sweep.
-                }
-                if (result.IsCached) { cached++; continue; }
-                if (result.IsDigitalized)
-                {
-                    digitalized++;
-                }
-                else if (result.IsScanned)
-                {
-                    scanned++;
-                }
-                else
-                {
-                    failed++;
-                }
-        }
-
-        bool refreshed = true;
-        if (digitalized > 0 || File.Exists(Path.Combine(_storageConfig.ExtractedDirectory, "master_refresh_pending.txt")))
-            refreshed = await RefreshMasterWorkbookAsync(cancellationToken);
-        aggregate.Message = $"Số hóa PDF: {digitalized} tệp mới | {cached} tệp đã xử lý trước đó | {scanned} tệp scan cần OCR | {failed} tệp không đọc được.";
-        if (!refreshed) aggregate.Message += " File tổng hợp đang khóa/không ghi được, sẽ thử lại ở lượt quét sau.";
-        aggregate.IsDigitalized = digitalized > 0;
-        aggregate.DigitalizedCount = digitalized;
-        aggregate.CachedCount = cached;
-        aggregate.ScannedCount = scanned;
-        aggregate.FailedCount = failed;
-        return aggregate;
-    }
-
-    /// <summary>Số hóa một tệp PDF cụ thể (dùng cho Tab bóc tách và khi tải PDF về).</summary>
-    public async Task<PdfDigitalizeResult> DigitalizeFileAsync(string pdfPath, CancellationToken cancellationToken = default)
-    {
-        await _gate.WaitAsync(cancellationToken);
+        await _sweepGate.WaitAsync(cancellationToken);
+        var watch = Stopwatch.StartNew();
+        int digitalized = 0, complete = 0, partial = 0, scanned = 0, cached = 0, failed = 0, processed = 0;
+        var warnings = new ConcurrentQueue<string>();
         try
         {
-            string key = Path.GetFullPath(pdfPath);
-            var manifest = GetManifest();
-            string meta = FileMetadata(pdfPath);
-
-            // Fast cache check: bỏ qua ngay nếu metadata (dung lượng + LastWriteTime) đã khớp
-            if (manifest.TryGetValue(key, out var known) && (known.StartsWith("v2:" + meta, StringComparison.Ordinal) || known.StartsWith("evidence-v1:" + meta, StringComparison.Ordinal)))
-                return new PdfDigitalizeResult { FilePath = pdfPath, IsCached = true, Message = "PDF đã được xử lý, bỏ qua." };
-
-            var result = await DigitalizeCoreAsync(pdfPath, cancellationToken);
-            if (result.IsDigitalized || result.IsScanned)
+            await Parallel.ForEachAsync(files ?? _storageConfig.EnumeratePdfFiles(), new ParallelOptions
+            { MaxDegreeOfParallelism = _workers, CancellationToken = cancellationToken }, async (pdf, token) =>
             {
-                manifest[key] = "v2:" + meta;
-                SaveManifest();
-            }
-            return result;
+                try
+                {
+                    var result = await DigitalizeFileInternalAsync(pdf, token, saveManifest: false);
+                    if (result.IsCached) Interlocked.Increment(ref cached);
+                    else if (result.IsDigitalized)
+                    { Interlocked.Increment(ref digitalized); if (result.IsComplete) Interlocked.Increment(ref complete); else Interlocked.Increment(ref partial); }
+                    else if (result.IsScanned) Interlocked.Increment(ref scanned);
+                    else Interlocked.Increment(ref failed);
+                    if (!result.IsCached && !result.IsDigitalized && warnings.Count < 50) warnings.Enqueue(result.Message);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    Interlocked.Increment(ref failed);
+                    if (warnings.Count < 50) warnings.Enqueue($"{Path.GetFileName(pdf)}: {ex.Message}");
+                }
+                finally
+                {
+                    int done = Interlocked.Increment(ref processed);
+                    // Save once per checkpoint, not once per file (avoids quadratic manifest writes).
+                    if (done % 50 == 0) SaveManifest();
+                    progress?.Report((done, $"Đã kiểm tra {done:N0} PDF: {digitalized:N0} số hóa, {cached:N0} đã có, {failed:N0} lỗi."));
+                }
+            });
+            bool refreshed = true;
+            if (refreshMaster && (digitalized > 0 || File.Exists(Path.Combine(_storageConfig.ExtractedDirectory, "master_refresh_pending.txt"))))
+                refreshed = await RefreshMasterWorkbookAsync(cancellationToken);
+            var aggregate = new PdfDigitalizeResult
+            {
+                IsDigitalized = digitalized > 0, DigitalizedCount = digitalized, CompleteCount = complete, PartialCount = partial, CachedCount = cached,
+                ScannedCount = scanned, FailedCount = failed, WorkerCount = _workers,
+                ElapsedMilliseconds = watch.ElapsedMilliseconds,
+                Message = $"Số hóa PDF: {digitalized} tệp mới ({complete} đủ trường mô hình, {partial} cần bổ sung/đối chiếu) | {cached} đã xử lý | {scanned} scan cần OCR | {failed} không đọc được. {_workers} luồng; {watch.Elapsed.TotalSeconds:N1} giây."
+            };
+            aggregate.Warnings.AddRange(warnings);
+            if (!refreshed) aggregate.Message += " File tổng hợp chưa ghi được; sẽ thử lại.";
+            return aggregate;
         }
-        finally { _gate.Release(); }
+        finally { SaveManifest(); _sweepGate.Release(); }
+    }
+
+    public Task<PdfDigitalizeResult> DigitalizeFileAsync(string pdfPath, CancellationToken cancellationToken = default)
+        => DigitalizeFileInternalAsync(pdfPath, cancellationToken, saveManifest: true);
+
+    private async Task<PdfDigitalizeResult> DigitalizeFileInternalAsync(string pdfPath, CancellationToken cancellationToken, bool saveManifest)
+    {
+        string key = Path.GetFullPath(pdfPath);
+        var fileGate = _fileGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        await fileGate.WaitAsync(cancellationToken);
+        try
+        {
+            var manifest = GetManifest();
+            string meta = CacheVersion + (_ocr == null ? "text:" : "ocr:") + await _databaseIdentity.Value + ":" + FileMetadata(pdfPath);
+            if (File.Exists(_storageConfig.DatabasePath) && manifest.TryGetValue(key, out var known) && known == meta)
+                return new PdfDigitalizeResult { FilePath = pdfPath, IsCached = true, Message = "PDF không đổi, bỏ qua số hóa lại." };
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                var result = await DigitalizeCoreAsync(pdfPath, cancellationToken);
+                // OCR failures are also checkpointed until the file or parser version changes.
+                if (result.IsDigitalized || result.IsScanned && _ocr == null)
+                {
+                    manifest[key] = meta;
+                    if (saveManifest) SaveManifest();
+                }
+                return result;
+            }
+            finally { _gate.Release(); }
+        }
+        finally { fileGate.Release(); }
     }
 
     private async Task<PdfDigitalizeResult> DigitalizeCoreAsync(string pdfPath, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await using (var stream = new FileStream(pdfPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true))
+        string sourceSha256;
+        await using var stream = new FileStream(pdfPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
         {
             if (stream.Length < 8) throw new InvalidDataException("PDF chưa tải xong.");
             stream.Seek(Math.Max(0, stream.Length - 1024), SeekOrigin.Begin);
@@ -155,14 +195,21 @@ public class PdfDigitalizer
             await stream.ReadExactlyAsync(tail, cancellationToken);
             if (!System.Text.Encoding.ASCII.GetString(tail).Contains("%%EOF", StringComparison.Ordinal))
                 throw new InvalidDataException("PDF chưa tải xong hoặc thiếu phần kết thúc; sẽ thử lại.");
+            stream.Seek(0, SeekOrigin.Begin);
+            sourceSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
         }
-        var parsed = await Task.Run(() => _parser.Parse(pdfPath), cancellationToken);
+        var parsed = await Task.Run(() => _parser.Parse(pdfPath, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (parsed.IsScannedPdf && _ocr != null)
+        {
+            var pages = await _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken).ConfigureAwait(false);
+            parsed = _parser.ParseOcrPages(pdfPath, pages);
+        }
         var result = new PdfDigitalizeResult
         {
             FilePath = pdfPath,
             Ticker = parsed.DetectedTicker,
             Period = new ReportPeriod(parsed.DetectedYear, parsed.DetectedQuarter),
-            IsScanned = parsed.IsScannedPdf,
+            IsScanned = parsed.IsScannedPdf, TotalPages = parsed.TotalPages, IsOcrDerived = parsed.IsOcrDerived,
             BalanceSheet = parsed.BalanceSheet,
             IncomeStatement = parsed.IncomeStatement,
             CashFlowStatement = parsed.CashFlowStatement,
@@ -191,58 +238,126 @@ public class PdfDigitalizer
         }
 
         string sourceFile = Path.GetFullPath(pdfPath);
-        if (parsed.BalanceSheet != null) await _database.SaveBalanceSheetAsync(parsed.BalanceSheet, sourceFile);
-        if (parsed.IncomeStatement != null) await _database.SaveIncomeStatementAsync(parsed.IncomeStatement, sourceFile);
-        if (parsed.CashFlowStatement != null) await _database.SaveCashFlowAsync(parsed.CashFlowStatement, sourceFile);
-
-        if (parsed.BalanceSheet != null && parsed.IncomeStatement != null)
+        var periodGate = _periodGates.GetOrAdd(result.Ticker + ":" + result.Period.Code, _ => new SemaphoreSlim(1, 1));
+        await periodGate.WaitAsync(cancellationToken);
+        try
         {
-            var ratios = FinancialRatioCalculator.Compute(parsed.BalanceSheet, parsed.IncomeStatement);
-            await _database.SaveFinancialRatiosAsync(ratios);
+            var existing = await _database.GetPreferredPdfAsync(result.Ticker, result.Period);
+            string incomingScope = parsed.BalanceSheet?.Evidence.Scope ?? parsed.IncomeStatement?.Evidence.Scope ?? "Chưa xác minh";
+            int rank = SourceRank(incomingScope, sourceFile), previousRank = SourceRank(existing.Scope, existing.Source);
+            int incomingVerified = parsed.BalanceSheet?.Evidence.Fields.Except(parsed.BalanceSheet.Evidence.UnverifiedFields).Count() ?? 0;
+            bool preferred = existing.Source.Length == 0 || rank > previousRank || rank == previousRank
+                && (incomingVerified > existing.FieldCount
+                    || incomingVerified == existing.FieldCount && string.Compare(sourceFile, existing.Source, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (existing.FieldCount > 0 && incomingVerified == 0) preferred = false;
+            if (preferred)
+            {
+                if (parsed.BalanceSheet != null) await _database.SaveBalanceSheetAsync(parsed.BalanceSheet, sourceFile);
+                if (parsed.IncomeStatement != null) await _database.SaveIncomeStatementAsync(parsed.IncomeStatement, sourceFile);
+                if (parsed.CashFlowStatement != null) await _database.SaveCashFlowAsync(parsed.CashFlowStatement, sourceFile);
+
+                if (parsed.AuditReport != null) await _database.SaveAuditReportAsync(parsed.AuditReport);
+                if (parsed.AuditorOpinion != null) await _database.SaveAuditorOpinionAsync(parsed.AuditorOpinion, sourceFile);
+
+                await _database.UpsertPeriodStateAsync(
+                    result.Ticker,
+                    result.Period.Year,
+                    result.Period.Quarter,
+                    "PDF",
+                    result.Period.ShortLabel,
+                    isNew: true);
+
+            }
+            var exportDir = _storageConfig.GetTickerExportsDirectory(result.Ticker, !result.Period.IsAnnual);
+            Directory.CreateDirectory(exportDir);
+            string excelPath = Path.Combine(exportDir, Path.GetFileNameWithoutExtension(pdfPath) + ".xlsx");
+            var financialContext = FinancialStatementSnapshot.Create(result.Ticker, result.Period.Year, result.Period.Quarter,
+                parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement, sourceFile);
+            var priorContext = (await _database.GetMarketSummaryItemsAsync(year: result.Period.Year - 1, ticker: result.Ticker))
+                .FirstOrDefault(m => m.Quarter == result.Period.Quarter);
+            await DataExporter.ExportTickerWorkbookAsync(result.Ticker, result.Period.Year,
+                parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement, null,
+                parsed.AuditorOpinion, parsed.AuditReport, excelPath, financialContext, priorContext);
+
+            if (preferred)
+            {
+                string canonical = Path.Combine(exportDir, $"{result.Ticker}_BCTC_{result.Period.FileSuffix}.xlsx");
+                if (!canonical.Equals(excelPath, StringComparison.OrdinalIgnoreCase))
+                { string staging = canonical + ".tmp"; File.Copy(excelPath, staging, true); File.Move(staging, canonical, true); }
+            }
+            result.Completeness = ExtractionCompleteness.Assess(parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement);
+            result.IsComplete = result.Completeness.IsComplete;
+            // Keep a lossless source snapshot independently of the PDF so deletion never erases the evidence.
+            string snapshot = Path.Combine(exportDir, Path.GetFileNameWithoutExtension(pdfPath) + ".trichxuat.json");
+            string temporary = snapshot + ".tmp";
+            await File.WriteAllTextAsync(temporary, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                ParserVersion = CacheVersion, SourcePdf = sourceFile, SourceSha256 = sourceSha256, ExtractedAtUtc = DateTime.UtcNow,
+                Completeness = result.Completeness, Data = parsed
+            }, FinancialJsonOptions.Snapshot), cancellationToken);
+            File.Move(temporary, snapshot, true);
+            await _database.SaveDigitalizationArchiveAsync(sourceFile, result.Ticker, result.Period, result.IsComplete, excelPath, snapshot, CacheVersion);
+            result.IsDigitalized = true;
+            result.Message = $"Đã số hóa {result.Ticker} {result.Period.Label} từ {sourceFile}. {result.Completeness.Status}.";
+            if (!preferred) result.Message += " Đã giữ nguồn ưu tiên trong dữ liệu tổng hợp; bản này lưu riêng để đối chiếu.";
+            return result;
         }
-
-        if (parsed.AuditReport != null) await _database.SaveAuditReportAsync(parsed.AuditReport);
-        if (parsed.AuditorOpinion != null) await _database.SaveAuditorOpinionAsync(parsed.AuditorOpinion, sourceFile);
-
-        await _database.UpsertPeriodStateAsync(
-            result.Ticker,
-            result.Period.Year,
-            result.Period.Quarter,
-            "PDF",
-            result.Period.ShortLabel,
-            isNew: true);
-
-        var exportDir = _storageConfig.GetTickerExportsDirectory(result.Ticker, !result.Period.IsAnnual);
-        Directory.CreateDirectory(exportDir);
-        string excelPath = Path.Combine(exportDir, $"{result.Ticker}_BCTC_{result.Period.FileSuffix}.xlsx");
-        await DataExporter.ExportTickerWorkbookAsync(result.Ticker, result.Period.Year,
-            parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement, null,
-            parsed.AuditorOpinion, parsed.AuditReport, excelPath);
-
-        result.IsDigitalized = true;
-        result.Message = $"Đã số hóa {result.Ticker} {result.Period.Label} từ {sourceFile}.";
-        return result;
+        finally { periodGate.Release(); }
     }
 
-    public async Task<bool> RefreshMasterWorkbookAsync(CancellationToken ct = default)
+    private static int SourceRank(string scope, string path)
+    {
+        int rank = scope == "Hợp nhất" ? 100 : scope == "Riêng lẻ" ? 50 : 0;
+        string name = Path.GetFileName(path).ToUpperInvariant();
+        if (name.Contains("KIEMTOAN")) rank += 20;
+        else if (name.Contains("SOATXET")) rank += 10;
+        return rank;
+    }
+
+    public async Task<bool> RefreshMasterWorkbookAsync(CancellationToken ct = default, bool retryPendingOnly = false)
     {
         await _masterGate.WaitAsync(ct);
         string pending = Path.Combine(_storageConfig.ExtractedDirectory, "master_refresh_pending.txt");
+        string sourceFile = Path.Combine(_storageConfig.ExtractedDirectory, "BCTC_TongHop_ToanDanhMuc.xlsx");
+        string stage = "master";
         try
         {
             ct.ThrowIfCancellationRequested();
-            var rows = await _database.GetMarketSummaryItemsAsync();
-            await DataExporter.ExportMarketSummaryWorkbookAsync(rows, Path.Combine(_storageConfig.ExtractedDirectory, "BCTC_TongHop_ToanDanhMuc.xlsx"));
+            bool desktopOnly = retryPendingOnly && File.Exists(pending) && File.Exists(sourceFile)
+                && File.ReadAllText(pending).StartsWith("desktop|", StringComparison.Ordinal);
+            if (!desktopOnly)
+            {
+                EnsureWritable(sourceFile);
+                var rows = await Task.Run(() => _database.GetMarketSummaryItemsAsync(), ct).ConfigureAwait(false);
+                await Task.Run(() => DataExporter.ExportMarketSummaryWorkbookAsync(rows, sourceFile), ct).ConfigureAwait(false);
+            }
+            stage = "desktop";
+            if (!string.IsNullOrWhiteSpace(_storageConfig.DesktopExportDirectory))
+            {
+                Directory.CreateDirectory(_storageConfig.DesktopExportDirectory);
+                string desktopFile = Path.Combine(_storageConfig.DesktopExportDirectory, Path.GetFileName(sourceFile));
+                if (!Path.GetFullPath(desktopFile).Equals(Path.GetFullPath(sourceFile), StringComparison.OrdinalIgnoreCase))
+                {
+                    EnsureWritable(desktopFile);
+                    string staging = desktopFile + ".tmp";
+                    File.Copy(sourceFile, staging, true); File.Move(staging, desktopFile, true);
+                }
+            }
             if (File.Exists(pending)) File.Delete(pending);
             return true;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Directory.CreateDirectory(_storageConfig.ExtractedDirectory);
-            File.WriteAllText(pending, DateTime.UtcNow.ToString("o"));
+            try { Directory.CreateDirectory(_storageConfig.ExtractedDirectory); File.WriteAllText(pending, stage + "|" + DateTime.UtcNow.ToString("O")); }
+            catch (Exception saveError) when (saveError is IOException or UnauthorizedAccessException) { }
             return false;
         }
         finally { _masterGate.Release(); }
+    }
+
+    private static void EnsureWritable(string path)
+    {
+        if (File.Exists(path)) { using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
     }
 
     private static string FileMetadata(string path)

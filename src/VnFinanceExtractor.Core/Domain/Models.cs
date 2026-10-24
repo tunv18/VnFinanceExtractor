@@ -6,6 +6,11 @@ namespace VnFinanceExtractor.Core.Domain;
 public sealed class StatementEvidence
 {
     public HashSet<string> Fields { get; set; } = [];
+    public HashSet<string> UnverifiedFields { get; set; } = [];
+    public Dictionary<string, decimal> Values { get; set; } = [];
+    public Dictionary<string, string> SupplementarySources { get; set; } = [];
+    public string PeriodBasis { get; set; } = "Chưa xác minh";
+    public List<BctcStandardRow> Rows { get; set; } = [];
     public string Unit { get; set; } = "Chưa xác minh";
     public decimal? UnitMultiplier { get; set; }
     public string Scope { get; set; } = "Chưa xác minh";
@@ -43,6 +48,11 @@ public record FinancialItem
 /// </summary>
 public class BctcStandardRow
 {
+    public bool HasOcrSource { get; set; }
+    public bool RequiresReview { get; set; }
+    public int SourcePage { get; set; }
+    public string SourceText { get; set; } = "";
+    public List<decimal?> SourceColumns { get; set; } = [];
     public int RowIndex { get; set; }                          // Thứ tự dòng chuẩn hóa cố định
     public string ItemName { get; set; } = string.Empty;      // Chỉ tiêu
     public string ItemCode { get; set; } = string.Empty;      // Mã số (100, 110, 111, 111.1...)
@@ -89,7 +99,7 @@ public class BalanceSheet
     // C. NỢ PHẢI TRẢ (Mã 300)
     public decimal Liabilities { get; set; } // Mã 300
     public decimal ShortTermLiabilities { get; set; } // Mã 310: Nợ ngắn hạn
-    public decimal ShortTermDebt { get; set; } // Mã 320: Vay và nợ thuê tài chính ngắn hạn
+    public decimal ShortTermDebt { get; set; } // Mã 319: Vay và nợ thuê tài chính ngắn hạn
     public decimal LongTermLiabilities { get; set; } // Mã 330: Nợ dài hạn
     public decimal LongTermDebt { get; set; } // Mã 338: Vay và nợ thuê tài chính dài hạn
 
@@ -155,6 +165,7 @@ public class CashFlowStatement
     public int Year { get; set; }
     public int Quarter { get; set; }
 
+    public decimal CapitalExpenditure { get; set; } // Mã 21: chi mua sắm/xây dựng TSCĐ và TSDH, giữ dấu theo PDF
     public decimal OperatingCashFlow { get; set; } // Mã 20: Lưu chuyển tiền thuần từ HĐKD
     public decimal InvestingCashFlow { get; set; } // Mã 30: Lưu chuyển tiền thuần từ HĐ đầu tư
     public decimal FinancingCashFlow { get; set; } // Mã 40: Lưu chuyển tiền thuần từ HĐ tài chính
@@ -354,6 +365,7 @@ public class MarketSummaryItem
     public decimal? CurrentTaxExpense { get; set; }
     public decimal? ProfitAfterTax { get; set; }
     public decimal? BasicEarningsPerShare { get; set; }
+    public decimal? CapitalExpenditure { get; set; }
     public decimal? OperatingCashFlow { get; set; }
     public decimal? InvestingCashFlow { get; set; }
     public decimal? FinancingCashFlow { get; set; }
@@ -451,14 +463,16 @@ public class DigitalizedTickerSummary
     public int PeriodCount { get; set; }
     public int QuarterCount { get; set; }
     public int AnnualCount { get; set; }
+    public int VerifiedPeriodCount { get; set; }
+    public string QualityDisplay => $"{VerifiedPeriodCount} kỳ đủ điều kiện; {Math.Max(0, PeriodCount - VerifiedPeriodCount)} kỳ cần đối chiếu";
     public string PeriodCountDisplay => $"{PeriodCount} kỳ ({QuarterCount}Q, {AnnualCount}Y)";
     public string LatestPeriod { get; set; } = string.Empty;
-    public decimal LatestRevenue { get; set; }
-    public decimal LatestProfit { get; set; }
-    public decimal LatestAssets { get; set; }
-    public string RevenueDisplay => LatestRevenue != 0 ? $"{LatestRevenue / 1_000_000_000m:N2}" : "-";
-    public string ProfitDisplay => LatestProfit != 0 ? $"{LatestProfit / 1_000_000_000m:N2}" : "-";
-    public string AssetsDisplay => LatestAssets != 0 ? $"{LatestAssets / 1_000_000_000m:N2}" : "-";
+    public decimal? LatestRevenue { get; set; }
+    public decimal? LatestProfit { get; set; }
+    public decimal? LatestAssets { get; set; }
+    public string RevenueDisplay => LatestRevenue.HasValue ? $"{LatestRevenue.Value / 1_000_000_000m:N2}" : "—";
+    public string ProfitDisplay => LatestProfit.HasValue ? $"{LatestProfit.Value / 1_000_000_000m:N2}" : "—";
+    public string AssetsDisplay => LatestAssets.HasValue ? $"{LatestAssets.Value / 1_000_000_000m:N2}" : "—";
     public int PdfCount { get; set; }
     public string PdfDisplay => PdfCount > 0 ? $"{PdfCount} PDF" : "0 PDF";
     public bool HasExcel { get; set; }

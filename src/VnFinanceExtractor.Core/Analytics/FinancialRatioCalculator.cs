@@ -40,7 +40,7 @@ public static class FinancialRatioCalculator
         new("ProfitYoY", "Tăng trưởng LNST năm", "%", "LNST năm / LNST năm trước - 1; mẫu so sánh dương, cùng phạm vi"),
         new("PE", "P/E", "lần", "Chưa tính: cần giá và EPS phù hợp kỳ/TTM đã xác minh"),
         new("PB", "P/B", "lần", "Chưa tính: cần giá và số cổ phiếu lưu hành đã xác minh"),
-        new("FCF", "Dòng tiền tự do FCF", "VNĐ", "Chưa tính: CFO - CapEx thực tế; không dùng toàn bộ dòng tiền đầu tư thay CapEx")
+        new("FCF", "Dòng tiền tự do FCF", "VNĐ", "CFO năm - trị tuyệt đối chi mua/xây dựng TSCĐ, TSDH (mã 21) đã xác minh; không thay bằng toàn bộ CFI")
     };
 
     public static bool UsesSpecialFinancialStatements(MarketSummaryItem item)
@@ -81,6 +81,9 @@ public static class FinancialRatioCalculator
             r["ROEEnd"] = Divide(income(m.ProfitAfterTax), bs(m.Equity));
             r["AssetTurnoverEnd"] = Divide(income(m.NetRevenue), bs(m.TotalAssets));
         }
+        if (m.Quarter == 0 && m.CashFlowEvidence.UnitMultiplier is > 0
+            && m.CashFlowEvidence.Scope is "Hợp nhất" or "Riêng lẻ" && m.OperatingCashFlow.HasValue && m.CapitalExpenditure.HasValue)
+            r["FCF"] = cash(m.OperatingCashFlow - Math.Abs(m.CapitalExpenditure.Value));
         if (m.Quarter == 0 && Compatible(m.CashFlowEvidence, m.IncomeEvidence))
         {
             r["CfoToRevenue"] = Divide(cash(m.OperatingCashFlow), income(m.NetRevenue));
@@ -108,7 +111,7 @@ public static class FinancialRatioCalculator
         }
         if (UsesSpecialFinancialStatements(m))
         {
-            foreach (string key in new[] { "CurrentRatio", "QuickRatio", "CashRatio", "GrossMargin", "OperatingMargin", "PreTaxMargin", "NetMargin", "AssetTurnoverEnd", "AssetTurnoverAverage", "DuPontROE", "InterestCoverage", "CfoToRevenue" })
+            foreach (string key in new[] { "CurrentRatio", "QuickRatio", "CashRatio", "GrossMargin", "OperatingMargin", "PreTaxMargin", "NetMargin", "AssetTurnoverEnd", "AssetTurnoverAverage", "DuPontROE", "InterestCoverage", "CfoToRevenue", "FCF" })
                 r[key] = null;
         }
         return r;

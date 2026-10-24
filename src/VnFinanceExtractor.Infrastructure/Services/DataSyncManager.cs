@@ -23,7 +23,7 @@ public class SyncProgress
 /// Quản lý đồng bộ và nạp dữ liệu BCTC:
 /// - Hỗ trợ chạy đa luồng đồng thời (Parallel.ForEachAsync) đạt tốc độ tối đa
 /// - Cơ chế kiểm tra nối tiếp (Incremental Checkpoint) bỏ qua kỳ đã có
-/// - Tự động tải/tạo PDF vào thư mục data/downloads/ và lưu số liệu vào data/extracted/
+/// - Đọc dữ liệu công bố đã lưu; không tạo PDF hay số liệu mẫu
 /// </summary>
 public class DataSyncManager
 {
@@ -64,7 +64,7 @@ public class DataSyncManager
             ct.ThrowIfCancellationRequested();
             int threadId = Environment.CurrentManagedThreadId;
 
-            for (int y = 2019; y <= 2023; y++)
+            foreach (int y in ReportBatchDownloader.BuildPlan(DownloadPreset.Latest5Years, FilingCalendar.VietnamNow).Periods.Select(p => p.Year))
             {
                 bool exists = await _database.IsPeriodAlreadyProcessedAsync(company.Ticker, y, 0);
                 if (exists)
@@ -81,12 +81,12 @@ public class DataSyncManager
                 if (bs != null && inc != null)
                 {
                     Interlocked.Increment(ref newlyAdded);
-                    await _database.SaveBalanceSheetAsync(bs);
-                    await _database.SaveIncomeStatementAsync(inc);
-                    if (cf != null) await _database.SaveCashFlowAsync(cf);
-
-                    var ratios = FinancialRatioCalculator.Compute(bs, inc);
-                    await _database.SaveFinancialRatiosAsync(ratios);
+                    if (_client is not VnStockApiClient)
+                    {
+                        await _database.SaveBalanceSheetAsync(bs);
+                        await _database.SaveIncomeStatementAsync(inc);
+                        if (cf != null) await _database.SaveCashFlowAsync(cf);
+                    }
 
                     var audit = AccountingValidator.Audit(bs, inc, cf);
                     await _database.SaveAuditReportAsync(audit);
@@ -150,15 +150,15 @@ public class DataSyncManager
             var inc = await _client.GetIncomeStatementAsync(ticker, year, cancellationToken: ct);
             var cf = await _client.GetCashFlowAsync(ticker, year, cancellationToken: ct);
 
-            if (bs != null) await _database.SaveBalanceSheetAsync(bs);
-            if (inc != null) await _database.SaveIncomeStatementAsync(inc);
-            if (cf != null) await _database.SaveCashFlowAsync(cf);
+            if (_client is not VnStockApiClient)
+            {
+                if (bs != null) await _database.SaveBalanceSheetAsync(bs);
+                if (inc != null) await _database.SaveIncomeStatementAsync(inc);
+                if (cf != null) await _database.SaveCashFlowAsync(cf);
+            }
 
             if (bs != null && inc != null)
             {
-                var ratios = FinancialRatioCalculator.Compute(bs, inc);
-                await _database.SaveFinancialRatiosAsync(ratios);
-
                 var audit = AccountingValidator.Audit(bs, inc, cf);
                 await _database.SaveAuditReportAsync(audit);
             }
