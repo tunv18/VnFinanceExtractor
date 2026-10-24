@@ -2,6 +2,15 @@ using System.Text.Json.Serialization;
 
 namespace VnFinanceExtractor.Core.Domain;
 
+/// <summary>Fields actually extracted from a PDF; absent fields are not financial zeroes.</summary>
+public sealed class StatementEvidence
+{
+    public HashSet<string> Fields { get; set; } = [];
+    public string Unit { get; set; } = "Chưa xác minh";
+    public decimal? UnitMultiplier { get; set; }
+    public string Scope { get; set; } = "Chưa xác minh";
+}
+
 /// <summary>
 /// Thông tin công ty niêm yết
 /// </summary>
@@ -50,6 +59,7 @@ public class BctcStandardRow
 /// </summary>
 public class BalanceSheet
 {
+    public StatementEvidence Evidence { get; set; } = new();
     public string Ticker { get; set; } = string.Empty;
     public int Year { get; set; }
     public int Quarter { get; set; } // 0 = Cả năm, 1..4 = Quý
@@ -102,6 +112,7 @@ public class BalanceSheet
 /// </summary>
 public class IncomeStatement
 {
+    public StatementEvidence Evidence { get; set; } = new();
     public string Ticker { get; set; } = string.Empty;
     public int Year { get; set; }
     public int Quarter { get; set; }
@@ -139,6 +150,7 @@ public class IncomeStatement
 /// </summary>
 public class CashFlowStatement
 {
+    public StatementEvidence Evidence { get; set; } = new();
     public string Ticker { get; set; } = string.Empty;
     public int Year { get; set; }
     public int Quarter { get; set; }
@@ -213,8 +225,8 @@ public class AuditorOpinion
     public int Year { get; set; }
     public int Quarter { get; set; }
     public string AuditFirm { get; set; } = string.Empty;              // Tên công ty kiểm toán (vd: PwC, KPMG, EY, Deloitte...)
-    public AuditorOpinionType OpinionType { get; set; } = AuditorOpinionType.Unmodified;
-    public string OpinionTitle { get; set; } = "Chấp nhận toàn phần";    // Tiêu đề ý kiến (vd: "Chấp nhận toàn phần", "Ý kiến ngoại trừ")
+    public AuditorOpinionType OpinionType { get; set; } = AuditorOpinionType.Unknown;
+    public string OpinionTitle { get; set; } = "Chưa xác định ý kiến kiểm toán";    // Tiêu đề ý kiến (vd: "Chấp nhận toàn phần", "Ý kiến ngoại trừ")
     public string OpinionExcerpt { get; set; } = string.Empty;          // Trích đoạn nội dung ý kiến kiểm toán viên
     public bool HasEmphasisOfMatter { get; set; }                     // Có đoạn "Vấn đề cần nhấn mạnh" không
     public string EmphasisOfMatterText { get; set; } = string.Empty;   // Nội dung vấn đề cần nhấn mạnh (nếu có)
@@ -303,41 +315,75 @@ public class MarketSummaryItem
 {
     public string Ticker { get; set; } = string.Empty;
     public string CompanyName { get; set; } = string.Empty;
-    public string Exchange { get; set; } = "HOSE";
+    public string Exchange { get; set; } = "Chưa xác minh";
     public string Industry { get; set; } = string.Empty;
     public int Year { get; set; }
-    public string Standard { get; set; } = "Thông tư 99/2025/TT-BTC & TT 200/2014/TT-BTC";
-    public string AuditFirm { get; set; } = "PwC Việt Nam";
-    public string AuditorOpinion { get; set; } = "Chấp nhận toàn phần";
-    public string BalanceStatus { get; set; } = "CÂN ĐỐI (ĐẠT)";
-    public decimal BalanceDiscrepancy { get; set; }
-    public decimal ShortTermAssets { get; set; }
-    public decimal CashAndEquivalents { get; set; }
-    public decimal Inventories { get; set; }
-    public decimal LongTermAssets { get; set; }
-    public decimal FixedAssets { get; set; }
-    public decimal TotalAssets { get; set; }
-    public decimal Liabilities { get; set; }
-    public decimal ShortTermLiabilities { get; set; }
-    public decimal ShortTermDebt { get; set; }
-    public decimal LongTermDebt { get; set; }
-    public decimal Equity { get; set; }
-    public decimal ShareCapital { get; set; }
-    public decimal UndistributedEarnings { get; set; }
-    public decimal TotalResources { get; set; }
-    public decimal NetRevenue { get; set; }
-    public decimal CostOfGoodsSold { get; set; }
-    public decimal GrossProfit { get; set; }
-    public decimal OperatingProfit { get; set; }
-    public decimal ProfitBeforeTax { get; set; }
-    public decimal CurrentTaxExpense { get; set; }
-    public decimal ProfitAfterTax { get; set; }
-    public decimal BasicEarningsPerShare { get; set; }
-    public decimal OperatingCashFlow { get; set; }
-    public decimal InvestingCashFlow { get; set; }
-    public decimal FinancingCashFlow { get; set; }
-    public decimal NetCashFlow { get; set; }
-    public decimal EndingCash { get; set; }
+    public string Standard { get; set; } = "Chưa xác minh chuẩn mực từ PDF";
+    public string AuditFirm { get; set; } = "Chưa xác định";
+    public string AuditorOpinion { get; set; } = "Chưa xác định ý kiến kiểm toán";
+    public string BalanceStatus { get; set; } = "Chưa đủ dữ liệu kiểm định";
+    public decimal? BalanceDiscrepancy { get; set; }
+    public decimal? ShortTermAssets { get; set; }
+    public decimal? CashAndEquivalents { get; set; }
+    public decimal? Inventories { get; set; }
+    public decimal? LongTermAssets { get; set; }
+    public decimal? FixedAssets { get; set; }
+    public decimal? TotalAssets { get; set; }
+    public decimal? Liabilities { get; set; }
+    public decimal? ShortTermLiabilities { get; set; }
+    public decimal? ShortTermDebt { get; set; }
+    public decimal? LongTermDebt { get; set; }
+    public decimal? Equity { get; set; }
+    public decimal? ShareCapital { get; set; }
+    public decimal? UndistributedEarnings { get; set; }
+    public decimal? TotalResources { get; set; }
+    public decimal? NetRevenue { get; set; }
+    public decimal? CostOfGoodsSold { get; set; }
+    public decimal? GrossProfit { get; set; }
+    public decimal? OperatingProfit { get; set; }
+    public decimal? ProfitBeforeTax { get; set; }
+    public decimal? CurrentTaxExpense { get; set; }
+    public decimal? ProfitAfterTax { get; set; }
+    public decimal? BasicEarningsPerShare { get; set; }
+    public decimal? OperatingCashFlow { get; set; }
+    public decimal? InvestingCashFlow { get; set; }
+    public decimal? FinancingCashFlow { get; set; }
+    public decimal? NetCashFlow { get; set; }
+    public decimal? EndingCash { get; set; }
+    public int Quarter { get; set; }
+    public string PeriodLabel => new ReportPeriod(Year, Quarter).Label;
+    public string BalanceSheetSource { get; set; } = "";
+    public string IncomeStatementSource { get; set; } = "";
+    public string CashFlowSource { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string ReportScope { get; set; } = "Chưa xác minh";
+    public StatementEvidence BalanceEvidence { get; set; } = new();
+    public StatementEvidence IncomeEvidence { get; set; } = new();
+    public StatementEvidence CashFlowEvidence { get; set; } = new();
+    public string DataNotes { get; set; } = "";
+    public decimal? ShortTermInvestments { get; set; }
+    public decimal? ShortTermReceivables { get; set; }
+    public decimal? OtherShortTermAssets { get; set; }
+    public decimal? LongTermReceivables { get; set; }
+    public decimal? InvestmentProperty { get; set; }
+    public decimal? LongTermInProgressAssets { get; set; }
+    public decimal? LongTermInvestments { get; set; }
+    public decimal? OtherLongTermAssets { get; set; }
+    public decimal? LongTermLiabilities { get; set; }
+    public decimal? SharePremium { get; set; }
+    public decimal? GrossRevenue { get; set; }
+    public decimal? RevenueDeductions { get; set; }
+    public decimal? FinancialIncome { get; set; }
+    public decimal? FinancialExpenses { get; set; }
+    public decimal? InterestExpense { get; set; }
+    public decimal? SellingExpenses { get; set; }
+    public decimal? GeneralAdminExpenses { get; set; }
+    public decimal? OtherIncome { get; set; }
+    public decimal? OtherExpenses { get; set; }
+    public decimal? OtherProfit { get; set; }
+    public decimal? DeferredTaxExpense { get; set; }
+    public decimal? BeginningCash { get; set; }
+
 }
 
 /// <summary>

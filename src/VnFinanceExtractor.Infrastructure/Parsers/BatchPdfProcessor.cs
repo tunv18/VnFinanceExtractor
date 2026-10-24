@@ -137,15 +137,15 @@ public class BatchPdfProcessor
                     Interlocked.Increment(ref warningCount);
 
                 // Lưu dữ liệu vào SQLite
-                await _database.SaveBalanceSheetAsync(result.BalanceSheet);
-                if (result.IncomeStatement != null) await _database.SaveIncomeStatementAsync(result.IncomeStatement);
-                if (result.CashFlowStatement != null) await _database.SaveCashFlowAsync(result.CashFlowStatement);
+                await _database.SaveBalanceSheetAsync(result.BalanceSheet, Path.GetFullPath(filePath));
+                if (result.IncomeStatement != null) await _database.SaveIncomeStatementAsync(result.IncomeStatement, Path.GetFullPath(filePath));
+                if (result.CashFlowStatement != null) await _database.SaveCashFlowAsync(result.CashFlowStatement, Path.GetFullPath(filePath));
                 if (result.AuditReport != null) await _database.SaveAuditReportAsync(result.AuditReport);
 
                 // Lưu ý kiến kiểm toán viên độc lập nếu có
                 if (result.AuditorOpinion != null)
                 {
-                    await _database.SaveAuditorOpinionAsync(result.AuditorOpinion);
+                    await _database.SaveAuditorOpinionAsync(result.AuditorOpinion, Path.GetFullPath(filePath));
                 }
 
                 // Xuất file Excel duy nhất vào thư mục bctc_quy hoặc bctc_nam tương ứng

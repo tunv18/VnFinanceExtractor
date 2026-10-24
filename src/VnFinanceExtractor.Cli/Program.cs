@@ -17,11 +17,14 @@ storage.EnsureDirectoriesCreated();
 
 var db = new SqliteDatabase(storage.DatabasePath);
 await db.InitializeSchemaAsync();
-var client = new VnStockApiClient();
+var client = new VnStockApiClient(db);
 var pdfParser = new PdfFinancialParser();
 var batchProcessor = new BatchPdfProcessor(pdfParser, db, storage);
 var syncManager = new DataSyncManager(client, db, storage);
 var downloader = new ReportBatchDownloader(client, db, storage);
+using var reportHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+reportHttp.DefaultRequestHeaders.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
+var automatic = new AutomaticReportService(storage, db, new PdfDigitalizer(pdfParser, db, storage), new PublicReportPdfSource(reportHttp));
 
 AnsiConsole.Write(
     new FigletText("VnFinance")
@@ -50,7 +53,7 @@ while (true)
                 "1. Tải BCTC Quý — 8 quý gần nhất (KHUYÊN DÙNG, chỉ mã trong symbols_whatlists.txt)",
                 "2. Tải BCTC Năm — 5 năm gần nhất",
                 "3. Tải TOÀN BỘ lịch sử BCTC (Quý + Năm)",
-                "4. Tự động tải theo mùa BCTC (ngoài mùa sẽ bỏ qua)",
+                "4. Tự động tải theo mùa / chỉ quét mã nộp chậm ngoài mùa",
                 "5. Số hóa toàn bộ PDF đã tải về thư mục data/downloads",
                 "6. Bóc tách dữ liệu từ file PDF Báo cáo tài chính đơn lẻ",
                 "7. Rà soát mã nộp chậm / nộp bù BCTC",
@@ -126,7 +129,7 @@ void PrintSeasonPanel()
     {
         FilingCalendar.ReportingSeason.SeasonCollecting => "[bold green]ĐANG TRONG MÙA — TỰ ĐỘNG TẢI[/]",
         FilingCalendar.ReportingSeason.SeasonOverdue => "[bold yellow]QUA HẠN — CHỜ NỘP CHẬM / NỘP BÙ[/]",
-        _ => "[grey]NGOÀI MÙA — TỰ ĐỘNG BỎ QUA[/]"
+        _ => "[grey]NGOÀI MÙA — CHỈ QUÉT NỘP CHẬM[/]"
     };
 
     AnsiConsole.MarkupLine($"[bold cyan]Mùa báo cáo tài chính:[/] {state}");
@@ -137,64 +140,20 @@ void PrintSeasonPanel()
 
 async Task RunDownloadPresetCliAsync(DownloadPreset preset)
 {
-    var universe = SymbolUniverse.Load(storage);
-    if (universe.IsEmpty)
-    {
-        AnsiConsole.MarkupLine($"[bold red]symbols_whatlists.txt đang trống:[/] [yellow]{storage.WatchlistPath}[/]");
-        AnsiConsole.MarkupLine("[grey]Phần mềm chỉ tải báo cáo cho các mã có trong tệp này. Hãy thêm mỗi dòng một mã (ví dụ: FPT) rồi chạy lại.[/]");
-        return;
-    }
-
-    AnsiConsole.MarkupLine($"[cyan]{ReportBatchDownloader.PresetTitle(preset)}[/] cho [bold]{universe.Tickers.Count:N0}[/] mã trong [yellow]{Path.GetFileName(universe.WatchlistFilePath)}[/]");
-
-    var summary = await RunDownloadWithProgressAsync(preset, universe.Tickers.ToList(), "MANUAL");
-    AnsiConsole.MarkupLine($"\n[bold green]✔ Hoàn tất sau {summary.ElapsedText}:[/] {summary.NewlySavedPeriods:N0} kỳ mới · {summary.SkippedExistingPeriods:N0} kỳ đã có · {summary.ExportedWorkbooks:N0} tệp Excel · {summary.FailedTickers:N0} mã lỗi");
-    if (summary.NewlySavedPeriods == 0 && summary.SkippedExistingPeriods == 0 && summary.Errors.Count > 0)
-    {
-        await AnsiConsole.Status().StartAsync("[yellow]Không có kỳ nào được ghi (trùng dữ liệu) — đang dựng lại tệp Excel tổng hợp...[/]",
-            async _ => await downloader.RebuildExportsAsync(universe.Tickers.ToList()));
-        AnsiConsole.MarkupLine("[grey]Đã dựng lại tệp Excel chuỗi kỳ cho các mã đã có dữ liệu.[/]");
-    }
-    foreach (var note in summary.Errors.Take(5)) AnsiConsole.MarkupLine($"[red]{note.EscapeMarkup()}[/]");
+    var result = await automatic.RunAsync(FilingCalendar.VietnamNow, preset);
+    PrintAutomaticResult(result);
 }
 
-async Task<BatchDownloadSummary> RunDownloadWithProgressAsync(DownloadPreset preset, List<string> tickers, string mode)
+void PrintAutomaticResult(AutomaticReportResult result)
 {
-    BatchDownloadSummary summary = new();
-    await AnsiConsole.Progress()
-        .Columns(new ProgressColumn[]
-        {
-            new TaskDescriptionColumn(),
-            new ProgressBarColumn(),
-            new PercentageColumn(),
-            new SpinnerColumn()
-        })
-        .StartAsync(async ctx =>
-        {
-            var task = ctx.AddTask($"[green]{ReportBatchDownloader.PresetTitle(preset)}[/]", maxValue: Math.Max(1, tickers.Count));
-            var progress = new Progress<BatchProgress>(p =>
-            {
-                task.MaxValue = Math.Max(1, p.TotalTickers);
-                task.Value = p.CompletedTickers;
-                task.Description = p.StatusMessage.EscapeMarkup();
-            });
-
-            summary = await downloader.DownloadAsync(preset, tickers, DateTime.Now, mode: mode, progress: progress);
-        });
-
-    return summary;
+    AnsiConsole.MarkupLine($"[cyan]Đã kiểm tra {result.CheckedTickers} mã · tải {result.DownloadedFiles} PDF · số hóa {result.ConvertedFiles + result.LocalFiles.DigitalizedCount} tệp · lỗi nguồn {result.FailedTickers} mã[/]");
+    foreach (var message in result.Messages) AnsiConsole.MarkupLine(message.EscapeMarkup());
+    if (result.FailedTickers > 0) Environment.ExitCode = 1;
 }
 
 async Task RunSeasonalCliAsync()
 {
-    var (summary, message) = await downloader.RunSeasonalAutoSyncAsync(DateTime.Now);
-    if (summary == null)
-    {
-        AnsiConsole.MarkupLine($"[yellow]⏭  {message.EscapeMarkup()}[/]");
-        return;
-    }
-
-    AnsiConsole.MarkupLine($"[bold green]✔ {message.EscapeMarkup()}[/]");
+    PrintAutomaticResult(await automatic.RunAsync(FilingCalendar.VietnamNow));
 }
 
 async Task DigitalizeDownloadsCliAsync()
@@ -243,6 +202,21 @@ async Task AuditLateFilingsCliAsync()
 async Task HandleCommandLineArgsAsync(string[] arguments)
 {
     string command = arguments[0].ToLowerInvariant();
+    if (command == "watch")
+    {
+        using var shutdown = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
+        while (!shutdown.IsCancellationRequested)
+        {
+            try
+            {
+                PrintAutomaticResult(await automatic.RunAsync(FilingCalendar.VietnamNow, ct: shutdown.Token));
+                await Task.Delay(TimeSpan.FromSeconds(30), shutdown.Token);
+            }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { break; }
+        }
+        return;
+    }
     if (command is "8q" or "quarter" or "quy" or "5y" or "year" or "nam" or "full" or "all" or "season" or "auto")
     {
         var preset = command switch
@@ -259,8 +233,7 @@ async Task HandleCommandLineArgsAsync(string[] arguments)
             return;
         }
 
-        var summary = await RunDownloadWithProgressAsync(preset, SymbolUniverse.Load(storage).Tickers.ToList(), "CLI");
-        AnsiConsole.MarkupLine($"[bold green]✔ {summary.NewlySavedPeriods:N0} kỳ mới · {summary.SkippedExistingPeriods:N0} kỳ đã có · {summary.FailedTickers:N0} mã lỗi[/]");
+        await RunDownloadPresetCliAsync(preset);
         return;
     }
 
@@ -365,7 +338,7 @@ async Task RunFullPipelineAsync(string ticker, int year)
     // BƯỚC 1: TẢI VỀ
     AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 1: TÌM KIẾM HOẶC TẢI TÀI LIỆU BCTC (DOWNLOADS)[/]");
     var matching = Directory.Exists(storage.DownloadsDirectory)
-        ? Directory.GetFiles(storage.DownloadsDirectory, $"*{ticker}*.pdf", SearchOption.AllDirectories).FirstOrDefault()
+        ? storage.EnumeratePdfFiles().FirstOrDefault(path => Path.GetFileName(path).Contains(ticker, StringComparison.OrdinalIgnoreCase) && Path.GetFileName(path).Contains(year.ToString(), StringComparison.Ordinal))
         : null;
 
     string pdfPath = matching ?? Path.Combine(storage.DownloadsAnnualDirectory, $"{ticker}_BCTC_{year}.pdf");
@@ -381,7 +354,11 @@ async Task RunFullPipelineAsync(string ticker, int year)
     var bsApi = await client.GetBalanceSheetAsync(ticker, year);
     var incApi = await client.GetIncomeStatementAsync(ticker, year);
     var cfApi = await client.GetCashFlowAsync(ticker, year);
-    AnsiConsole.MarkupLine($"[green]✔ Đã kết nối luồng dữ liệu chuẩn hóa của mã {ticker} thành công.[/]");
+    if (matching == null && bsApi == null && incApi == null && cfApi == null)
+    {
+        AnsiConsole.MarkupLine("[yellow]Chưa có PDF/số liệu thật cho mã và kỳ này; không tạo dữ liệu thay thế.[/]");
+        return;
+    }
 
     // BƯỚC 2: BÓC TÁCH NỘI DUNG PDF THEO CHUẨN MỰC
     AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 2: BÓC TÁCH & SỐ HÓA BẢNG BCTC (Y NGUYÊN BẢN GỐC & CHUẨN HÓA VỊ TRÍ)[/]");
@@ -478,49 +455,7 @@ async Task RunFullPipelineAsync(string ticker, int year)
     string marketExcelFileName = isQuarter ? $"BCTC_TongHop_ToanThiTruong_Q{result!.DetectedQuarter}_{year}.xlsx" : "BCTC_TongHop_ToanThiTruong.xlsx";
     string marketExcelPath = Path.Combine(targetExtractedDir, marketExcelFileName);
     var marketItems = await db.GetMarketSummaryItemsAsync(year);
-    if (marketItems.Count == 0 && bs != null)
-    {
-        marketItems.Add(new MarketSummaryItem
-        {
-            Ticker = ticker,
-            CompanyName = $"Công ty Cổ phần {ticker}",
-            Exchange = "HOSE",
-            Industry = "Doanh nghiệp niêm yết",
-            Year = year,
-            Standard = "Thông tư 99/2025/TT-BTC & TT 200/2014/TT-BTC",
-            AuditFirm = result?.AuditorOpinion?.AuditFirm ?? "PwC Việt Nam",
-            AuditorOpinion = result?.AuditorOpinion?.OpinionTitle ?? "Chấp nhận toàn phần",
-            BalanceStatus = audit.Status == IntegrityStatus.Balanced ? "CÂN ĐỐI (ĐẠT)" : "LỆCH",
-            BalanceDiscrepancy = audit.BalanceDiscrepancy,
-            ShortTermAssets = bs.ShortTermAssets,
-            CashAndEquivalents = bs.CashAndEquivalents,
-            Inventories = bs.Inventories,
-            LongTermAssets = bs.LongTermAssets,
-            FixedAssets = bs.FixedAssets,
-            TotalAssets = bs.TotalAssets,
-            Liabilities = bs.Liabilities,
-            ShortTermDebt = bs.ShortTermDebt,
-            LongTermDebt = bs.LongTermDebt,
-            Equity = bs.Equity,
-            ShareCapital = bs.ShareCapital,
-            UndistributedEarnings = bs.UndistributedEarnings,
-            TotalResources = bs.TotalResources,
-            NetRevenue = inc?.NetRevenue ?? 0m,
-            CostOfGoodsSold = inc?.CostOfGoodsSold ?? 0m,
-            GrossProfit = inc?.GrossProfit ?? 0m,
-            OperatingProfit = inc?.OperatingProfit ?? 0m,
-            ProfitBeforeTax = inc?.ProfitBeforeTax ?? 0m,
-            CurrentTaxExpense = inc?.CurrentTaxExpense ?? 0m,
-            ProfitAfterTax = inc?.ProfitAfterTax ?? 0m,
-            BasicEarningsPerShare = inc?.BasicEarningsPerShare ?? 0m,
-            OperatingCashFlow = cf?.OperatingCashFlow ?? 0m,
-            InvestingCashFlow = cf?.InvestingCashFlow ?? 0m,
-            FinancingCashFlow = cf?.FinancingCashFlow ?? 0m,
-            NetCashFlow = cf?.NetCashFlow ?? 0m,
-            EndingCash = cf?.EndingCash ?? 0m
-        });
-    }
-    await DataExporter.ExportMarketSummaryWorkbookAsync(marketItems, marketExcelPath);
+    await DataExporter.ExportMarketSummaryWorkbookAsync(marketItems, marketExcelPath, await db.GetMarketSummaryItemsAsync(year - 1));
 
     sw.Stop();
 
@@ -633,31 +568,16 @@ async Task ProcessPdfExtractionAsync()
 
 async Task DownloadAndStoreAsync(string ticker, int year)
 {
-    string pdfPath = Path.Combine(storage.DownloadsDirectory, $"{ticker}_BCTC_{year}.pdf");
-    if (!File.Exists(pdfPath))
+    var files = storage.EnumeratePdfFiles().Where(path => Path.GetFileName(path).Contains(ticker, StringComparison.OrdinalIgnoreCase)
+        && Path.GetFileName(path).Contains(year.ToString(), StringComparison.Ordinal)).ToList();
+    if (files.Count == 0)
     {
-        var matching = Directory.GetFiles(storage.DownloadsDirectory, $"*{ticker}*.pdf").FirstOrDefault();
-        if (matching != null) pdfPath = matching;
+        AnsiConsole.MarkupLine($"[yellow]Chưa có PDF thật của {ticker} ({year}). Hãy dùng cập nhật 8 quý/5 năm hoặc nhập PDF thật.[/]");
+        return;
     }
-
-    var bs = await client.GetBalanceSheetAsync(ticker, year);
-    var inc = await client.GetIncomeStatementAsync(ticker, year);
-    var cf = await client.GetCashFlowAsync(ticker, year);
-
-    if (bs != null) await db.SaveBalanceSheetAsync(bs);
-    if (inc != null) await db.SaveIncomeStatementAsync(inc);
-    if (cf != null) await db.SaveCashFlowAsync(cf);
-
-    if (bs != null && inc != null)
-    {
-        var ratios = FinancialRatioCalculator.Compute(bs, inc);
-        await db.SaveFinancialRatiosAsync(ratios);
-
-        var audit = AccountingValidator.Audit(bs, inc, cf);
-        await db.SaveAuditReportAsync(audit);
-    }
-
-    AnsiConsole.MarkupLine($"[bold green]✔ Đã nạp thành công mã {ticker} ({year}) vào SQLite và lưu PDF vào:[/] [yellow]{pdfPath}[/]");
+    var converter = new PdfDigitalizer(pdfParser, db, storage);
+    foreach (string path in files)
+        AnsiConsole.MarkupLine((await converter.DigitalizeFileAsync(path)).Message.EscapeMarkup());
 }
 
 void DisplayAuditReport(AuditReport audit)
@@ -696,35 +616,13 @@ async Task ExportMarketSummaryCliAsync(int year)
     var items = await db.GetMarketSummaryItemsAsync(year);
     if (items.Count == 0)
     {
-        // Khởi tạo danh sách mẫu các mã cổ phiếu lớn HOSE để tổng hợp thị trường
-        string[] seedTickers = ["FPT", "VNM", "HPG", "MWG", "VCB"];
-        foreach (var t in seedTickers)
-        {
-            var b = SeedDataHelper.GetSampleBalanceSheet(t, year, 0);
-            var i = SeedDataHelper.GetSampleIncomeStatement(t, year, 0);
-            var c = SeedDataHelper.GetSampleCashFlow(t, year, 0);
-            await db.SaveBalanceSheetAsync(b);
-            await db.SaveIncomeStatementAsync(i);
-            await db.SaveCashFlowAsync(c);
-            await db.SaveAuditorOpinionAsync(new AuditorOpinion
-            {
-                Ticker = t,
-                Year = year,
-                Quarter = 0,
-                AuditFirm = "PwC Việt Nam",
-                OpinionType = AuditorOpinionType.Unmodified,
-                OpinionTitle = "Chấp nhận toàn phần",
-                OpinionExcerpt = "Báo cáo tài chính phản ánh trung thực và hợp lý...",
-                AuditDate = $"30/03/{year + 1}"
-            });
-        }
-        items = await db.GetMarketSummaryItemsAsync(year);
+        AnsiConsole.MarkupLine("[yellow]Chưa có BCTC thật. File xuất chỉ có cấu trúc và hướng dẫn, không tạo số liệu.[/]");
     }
 
-    string marketPath = Path.Combine(storage.ExtractedAnnualDirectory, "BCTC_TongHop_ToanThiTruong.xlsx");
-    await DataExporter.ExportMarketSummaryWorkbookAsync(items, marketPath);
+    string marketPath = Path.Combine(storage.ExtractedDirectory, $"BCTC_TongHop_ToanDanhMuc_{year}.xlsx");
+    await DataExporter.ExportMarketSummaryWorkbookAsync(items, marketPath, await db.GetMarketSummaryItemsAsync(year - 1));
 
-    AnsiConsole.MarkupLine($"[bold green]✔ Đã xuất File Tổng Hợp Toàn Thị Trường thành công ({items.Count} doanh nghiệp, mỗi mã 1 dòng):[/]");
+    AnsiConsole.MarkupLine($"[bold green]✔ Đã xuất File Tổng Hợp Toàn Thị Trường thành công ({items.Select(m => m.Ticker).Distinct().Count()} mã, {items.Count} kỳ):[/]");
     AnsiConsole.MarkupLine($"[yellow]{marketPath}[/]");
 
     var table = new Table().Border(TableBorder.Rounded);

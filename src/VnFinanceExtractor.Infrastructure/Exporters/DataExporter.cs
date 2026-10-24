@@ -250,53 +250,8 @@ public static class DataExporter
     /// <summary>
     /// Xuất File Tổng Hợp Thị Trường: Mỗi mã 1 dòng (Master Market Summary)
     /// </summary>
-    public static async Task ExportMarketSummaryWorkbookAsync(IEnumerable<MarketSummaryItem> items, string excelPath)
-    {
-        var dir = Path.GetDirectoryName(excelPath);
-        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
-        var tableRows = items.Select(m => new Dictionary<string, object>
-        {
-            ["Mã CP"] = m.Ticker,
-            ["Tên Doanh Nghiệp"] = m.CompanyName,
-            ["Sàn"] = m.Exchange,
-            ["Năm"] = m.Year,
-            ["Chuẩn Mực"] = m.Standard,
-            ["Công Ty Kiểm Toán"] = m.AuditFirm,
-            ["Ý Kiến Kiểm Toán"] = m.AuditorOpinion,
-            ["Cân Đối Kế Toán"] = m.BalanceStatus,
-            ["TÀI SẢN NGẮN HẠN (VNĐ)"] = m.ShortTermAssets.ToString("N0", ViVn),
-            ["Tiền & Tương Đương Tiền (VNĐ)"] = m.CashAndEquivalents.ToString("N0", ViVn),
-            ["Hàng Tồn Kho (VNĐ)"] = m.Inventories.ToString("N0", ViVn),
-            ["TÀI SẢN DÀI HẠN (VNĐ)"] = m.LongTermAssets.ToString("N0", ViVn),
-            ["Tài Sản Cố Định (VNĐ)"] = m.FixedAssets.ToString("N0", ViVn),
-            ["TỔNG CỘNG TÀI SẢN (VNĐ)"] = m.TotalAssets.ToString("N0", ViVn),
-            ["Nợ Ngắn Hạn (VNĐ)"] = m.ShortTermLiabilities.ToString("N0", ViVn),
-            ["Vay & Nợ Thuê TC (VNĐ)"] = m.ShortTermDebt.ToString("N0", ViVn),
-            ["TỔNG NỢ PHẢI TRẢ (VNĐ)"] = m.Liabilities.ToString("N0", ViVn),
-            ["Vốn Góp CSH (VNĐ)"] = m.ShareCapital.ToString("N0", ViVn),
-            ["LNST Chưa Phân Phối (VNĐ)"] = m.UndistributedEarnings.ToString("N0", ViVn),
-            ["VỐN CHỦ SỞ HỮU (VNĐ)"] = m.Equity.ToString("N0", ViVn),
-            ["TỔNG CỘNG NGUỒN VỐN (VNĐ)"] = m.TotalResources.ToString("N0", ViVn),
-            ["DOANH THU THUẦN (VNĐ)"] = m.NetRevenue.ToString("N0", ViVn),
-            ["LỢI NHUẬN GỘP (VNĐ)"] = m.GrossProfit.ToString("N0", ViVn),
-            ["LỢI NHUẬN THUẦN HĐKD (VNĐ)"] = m.OperatingProfit.ToString("N0", ViVn),
-            ["TỔNG LN TRƯỚC THUẾ (VNĐ)"] = m.ProfitBeforeTax.ToString("N0", ViVn),
-            ["LỢI NHUẬN SAU THUẾ (VNĐ)"] = m.ProfitAfterTax.ToString("N0", ViVn),
-            ["LƯU CHUYỂN TIỀN THUẦN HĐKD (VNĐ)"] = m.OperatingCashFlow.ToString("N0", ViVn),
-            ["TIỀN CUỐI KỲ (VNĐ)"] = m.EndingCash.ToString("N0", ViVn)
-        }).ToList();
-
-        var sheets = new Dictionary<string, object>
-        {
-            ["Tổng Hợp Thị Trường BCTC"] = tableRows
-        };
-
-        await MiniExcel.SaveAsAsync(excelPath, sheets, overwriteFile: true);
-    }
+    public static Task ExportMarketSummaryWorkbookAsync(IEnumerable<MarketSummaryItem> items, string excelPath, IEnumerable<MarketSummaryItem>? comparisonContext = null)
+        => MarketSummaryWorkbook.WriteAsync(items, excelPath, comparisonContext);
 
     // ================= XUẤT CHUỖI KỲ BÁO CÁO (8 QUÝ / 5 NĂM / TOÀN BỘ LỊCH SỬ) =================
 

@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using VnFinanceExtractor.Core.Domain;
+using VnFinanceExtractor.Core.Analytics;
 using VnFinanceExtractor.Infrastructure.Exporters;
 
 namespace VnFinanceExtractor.Infrastructure.Storage;
@@ -283,7 +285,11 @@ public class SqliteDatabase
             ("income_statements", "source_file", "TEXT"),
             ("income_statements", "updated_at", "TEXT"),
             ("cash_flows", "source_file", "TEXT"),
-            ("cash_flows", "updated_at", "TEXT")
+            ("cash_flows", "updated_at", "TEXT"),
+            ("balance_sheets", "evidence_json", "TEXT"),
+            ("income_statements", "evidence_json", "TEXT"),
+            ("cash_flows", "evidence_json", "TEXT"),
+            ("auditor_opinions", "source_file", "TEXT")
         };
 
         await _writeLock.WaitAsync();
@@ -400,10 +406,10 @@ public class SqliteDatabase
                 INSERT OR REPLACE INTO balance_sheets 
                 (ticker, year, quarter, short_term_assets, cash_and_equivalents, inventories, long_term_assets, fixed_assets, total_assets, liabilities, short_term_debt, long_term_debt, equity, total_resources,
                  other_short_term_assets, short_term_investments, short_term_receivables, long_term_receivables, investment_property, long_term_in_progress_assets, long_term_investments, other_long_term_assets,
-                 short_term_liabilities, long_term_liabilities, share_capital, share_premium, undistributed_earnings, source_file, updated_at)
+                 short_term_liabilities, long_term_liabilities, share_capital, share_premium, undistributed_earnings, source_file, updated_at, evidence_json)
                 VALUES ($ticker, $year, $quarter, $short_term_assets, $cash_and_equivalents, $inventories, $long_term_assets, $fixed_assets, $total_assets, $liabilities, $short_term_debt, $long_term_debt, $equity, $total_resources,
                  $other_short_term_assets, $short_term_investments, $short_term_receivables, $long_term_receivables, $investment_property, $long_term_in_progress_assets, $long_term_investments, $other_long_term_assets,
-                 $short_term_liabilities, $long_term_liabilities, $share_capital, $share_premium, $undistributed_earnings, $source_file, $updated_at);
+                 $short_term_liabilities, $long_term_liabilities, $share_capital, $share_premium, $undistributed_earnings, $source_file, $updated_at, $evidence_json);
             ";
 
             using var cmd = new SqliteCommand(sql, connection);
@@ -436,6 +442,7 @@ public class SqliteDatabase
             cmd.Parameters.AddWithValue("$undistributed_earnings", (double)bs.UndistributedEarnings);
             cmd.Parameters.AddWithValue("$source_file", (object?)sourceFile ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$updated_at", DateTime.UtcNow.ToString("o"));
+            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(bs.Evidence));
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -456,10 +463,10 @@ public class SqliteDatabase
                 INSERT OR REPLACE INTO income_statements 
                 (ticker, year, quarter, gross_revenue, net_revenue, cogs, gross_profit, operating_profit, pbt, pat, eps,
                  revenue_deductions, financial_income, financial_expenses, interest_expense, selling_expenses, general_admin_expenses,
-                 other_income, other_expenses, other_profit, current_tax_expense, deferred_tax_expense, source_file, updated_at)
+                 other_income, other_expenses, other_profit, current_tax_expense, deferred_tax_expense, source_file, updated_at, evidence_json)
                 VALUES ($ticker, $year, $quarter, $gross_revenue, $net_revenue, $cogs, $gross_profit, $operating_profit, $pbt, $pat, $eps,
                  $revenue_deductions, $financial_income, $financial_expenses, $interest_expense, $selling_expenses, $general_admin_expenses,
-                 $other_income, $other_expenses, $other_profit, $current_tax_expense, $deferred_tax_expense, $source_file, $updated_at);
+                 $other_income, $other_expenses, $other_profit, $current_tax_expense, $deferred_tax_expense, $source_file, $updated_at, $evidence_json);
             ";
 
             using var cmd = new SqliteCommand(sql, connection);
@@ -487,6 +494,7 @@ public class SqliteDatabase
             cmd.Parameters.AddWithValue("$deferred_tax_expense", (double)inc.DeferredTaxExpense);
             cmd.Parameters.AddWithValue("$source_file", (object?)sourceFile ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$updated_at", DateTime.UtcNow.ToString("o"));
+            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(inc.Evidence));
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -505,8 +513,8 @@ public class SqliteDatabase
 
             string sql = @"
                 INSERT OR REPLACE INTO cash_flows 
-                (ticker, year, quarter, operating_cf, investing_cf, financing_cf, net_cf, beginning_cash, ending_cash, source_file, updated_at)
-                VALUES ($ticker, $year, $quarter, $operating_cf, $investing_cf, $financing_cf, $net_cf, $beginning_cash, $ending_cash, $source_file, $updated_at);
+                (ticker, year, quarter, operating_cf, investing_cf, financing_cf, net_cf, beginning_cash, ending_cash, source_file, updated_at, evidence_json)
+                VALUES ($ticker, $year, $quarter, $operating_cf, $investing_cf, $financing_cf, $net_cf, $beginning_cash, $ending_cash, $source_file, $updated_at, $evidence_json);
             ";
 
             using var cmd = new SqliteCommand(sql, connection);
@@ -521,6 +529,7 @@ public class SqliteDatabase
             cmd.Parameters.AddWithValue("$ending_cash", (double)cf.EndingCash);
             cmd.Parameters.AddWithValue("$source_file", (object?)sourceFile ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$updated_at", DateTime.UtcNow.ToString("o"));
+            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(cf.Evidence));
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -594,7 +603,7 @@ public class SqliteDatabase
         }
     }
 
-    public async Task SaveAuditorOpinionAsync(AuditorOpinion op)
+    public async Task SaveAuditorOpinionAsync(AuditorOpinion op, string? sourceFile = null)
     {
         await _writeLock.WaitAsync();
         try
@@ -603,11 +612,12 @@ public class SqliteDatabase
 
             string sql = @"
                 INSERT OR REPLACE INTO auditor_opinions 
-                (ticker, year, quarter, audit_firm, opinion_type, opinion_title, opinion_excerpt, has_emphasis, emphasis_text, auditor_names, audit_date, created_at)
-                VALUES ($ticker, $year, $quarter, $audit_firm, $opinion_type, $opinion_title, $opinion_excerpt, $has_emphasis, $emphasis_text, $auditor_names, $audit_date, $created_at);
+                (ticker, year, quarter, audit_firm, opinion_type, opinion_title, opinion_excerpt, has_emphasis, emphasis_text, auditor_names, audit_date, created_at, source_file)
+                VALUES ($ticker, $year, $quarter, $audit_firm, $opinion_type, $opinion_title, $opinion_excerpt, $has_emphasis, $emphasis_text, $auditor_names, $audit_date, $created_at, $source_file);
             ";
 
             using var cmd = new SqliteCommand(sql, connection);
+            cmd.Parameters.AddWithValue("$source_file", (object?)sourceFile ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$ticker", op.Ticker);
             cmd.Parameters.AddWithValue("$year", op.Year);
             cmd.Parameters.AddWithValue("$quarter", op.Quarter);
@@ -668,14 +678,15 @@ public class SqliteDatabase
 
     // --- TRUY VẤN CHUỖI THỜI GIAN (đọc lại toàn bộ số liệu đã lưu từ SQLite) ---
 
-    public async Task<ReportBatch> GetReportBatchAsync(string ticker, ReportPeriodFilter? filter = null)
+    public async Task<ReportBatch> GetReportBatchAsync(string ticker, ReportPeriodFilter? filter = null, bool pdfOnly = false)
     {
         filter ??= ReportPeriodFilter.All;
         var batch = new ReportBatch { Ticker = ticker };
 
         using var connection = await CreateOpenConnectionAsync();
 
-        using (var cmd = new SqliteCommand("SELECT * FROM balance_sheets WHERE ticker = $ticker ORDER BY year, quarter;", connection))
+        using (var cmd = new SqliteCommand("SELECT * FROM balance_sheets WHERE ticker = $ticker"
+            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + " ORDER BY year, quarter;", connection))
         {
             cmd.Parameters.AddWithValue("$ticker", ticker);
             using var reader = await cmd.ExecuteReaderAsync();
@@ -686,7 +697,8 @@ public class SqliteDatabase
             }
         }
 
-        using (var cmd = new SqliteCommand("SELECT * FROM income_statements WHERE ticker = $ticker ORDER BY year, quarter;", connection))
+        using (var cmd = new SqliteCommand("SELECT * FROM income_statements WHERE ticker = $ticker"
+            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + " ORDER BY year, quarter;", connection))
         {
             cmd.Parameters.AddWithValue("$ticker", ticker);
             using var reader = await cmd.ExecuteReaderAsync();
@@ -697,7 +709,8 @@ public class SqliteDatabase
             }
         }
 
-        using (var cmd = new SqliteCommand("SELECT * FROM cash_flows WHERE ticker = $ticker ORDER BY year, quarter;", connection))
+        using (var cmd = new SqliteCommand("SELECT * FROM cash_flows WHERE ticker = $ticker"
+            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + " ORDER BY year, quarter;", connection))
         {
             cmd.Parameters.AddWithValue("$ticker", ticker);
             using var reader = await cmd.ExecuteReaderAsync();
@@ -729,11 +742,12 @@ public class SqliteDatabase
         return set;
     }
 
-    public async Task<HashSet<ReportPeriod>> GetStoredPeriodsAsync(string ticker)
+    public async Task<HashSet<ReportPeriod>> GetStoredPeriodsAsync(string ticker, bool pdfOnly = false)
     {
         var set = new HashSet<ReportPeriod>();
         using var connection = await CreateOpenConnectionAsync();
-        using var cmd = new SqliteCommand("SELECT year, quarter FROM balance_sheets WHERE ticker = $ticker;", connection);
+        using var cmd = new SqliteCommand("SELECT year, quarter FROM balance_sheets WHERE ticker = $ticker"
+            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + ";", connection);
         cmd.Parameters.AddWithValue("$ticker", ticker);
         using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -886,6 +900,7 @@ public class SqliteDatabase
     {
         return new BalanceSheet
         {
+            Evidence = ReadEvidence(r),
             Ticker = r.GetString(r.GetOrdinal("ticker")),
             Year = r.GetInt32(r.GetOrdinal("year")),
             Quarter = r.GetInt32(r.GetOrdinal("quarter")),
@@ -920,6 +935,7 @@ public class SqliteDatabase
     {
         return new IncomeStatement
         {
+            Evidence = ReadEvidence(r),
             Ticker = r.GetString(r.GetOrdinal("ticker")),
             Year = r.GetInt32(r.GetOrdinal("year")),
             Quarter = r.GetInt32(r.GetOrdinal("quarter")),
@@ -949,6 +965,7 @@ public class SqliteDatabase
     {
         return new CashFlowStatement
         {
+            Evidence = ReadEvidence(r),
             Ticker = r.GetString(r.GetOrdinal("ticker")),
             Year = r.GetInt32(r.GetOrdinal("year")),
             Quarter = r.GetInt32(r.GetOrdinal("quarter")),
@@ -999,111 +1016,175 @@ public class SqliteDatabase
         return stats;
     }
 
-    public async Task<List<MarketSummaryItem>> GetMarketSummaryItemsAsync(int? year = null)
+    private static StatementEvidence ReadEvidence(SqliteDataReader reader, string column = "evidence_json")
     {
-        var items = new List<MarketSummaryItem>();
+        int ordinal = reader.GetOrdinal(column);
+        if (reader.IsDBNull(ordinal)) return new();
+        try { return JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal)) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    public async Task<List<MarketSummaryItem>> GetMarketSummaryItemsAsync(int? year = null, string? ticker = null)
+    {
         using var connection = await CreateOpenConnectionAsync();
-
         string sql = @"
-            SELECT 
-                b.ticker,
-                COALESCE(c.name, b.ticker) as company_name,
-                COALESCE(c.exchange, 'HOSE') as exchange,
-                COALESCE(c.sub_industry, 'Doanh nghiệp niêm yết') as industry,
-                b.year,
-                b.short_term_assets,
-                b.cash_and_equivalents,
-                b.inventories,
-                b.long_term_assets,
-                b.fixed_assets,
-                b.total_assets,
-                b.liabilities,
-                b.short_term_debt,
-                b.long_term_debt,
-                b.equity,
-                b.total_resources,
-                COALESCE(i.net_revenue, 0) as net_revenue,
-                COALESCE(i.cogs, 0) as cogs,
-                COALESCE(i.gross_profit, 0) as gross_profit,
-                COALESCE(i.operating_profit, 0) as operating_profit,
-                COALESCE(i.pbt, 0) as pbt,
-                COALESCE(i.pat, 0) as pat,
-                COALESCE(i.eps, 0) as eps,
-                COALESCE(cf.operating_cf, 0) as operating_cf,
-                COALESCE(cf.investing_cf, 0) as investing_cf,
-                COALESCE(cf.financing_cf, 0) as financing_cf,
-                COALESCE(cf.net_cf, 0) as net_cf,
-                COALESCE(cf.ending_cash, 0) as ending_cash,
-                COALESCE(op.audit_firm, 'Chưa ghi nhận') as audit_firm,
-                COALESCE(op.opinion_title, 'Chấp nhận toàn phần') as auditor_opinion
+            SELECT b.ticker, b.year, b.quarter,
+                COALESCE(c.name, b.ticker) AS company_name,
+                COALESCE(c.exchange, 'Chưa xác minh') AS exchange,
+                COALESCE(c.sub_industry, 'Chưa xác minh') AS industry,
+                b.source_file AS bs_source, i.source_file AS is_source, f.source_file AS cf_source,
+                b.updated_at, b.evidence_json AS bs_evidence, i.evidence_json AS is_evidence, f.evidence_json AS cf_evidence,
+                COALESCE(op.audit_firm, 'Chưa xác định') AS audit_firm,
+                COALESCE(op.opinion_title, 'Chưa xác định') AS opinion,
+                b.short_term_assets AS b_short_term_assets,
+                b.cash_and_equivalents AS b_cash_and_equivalents,
+                b.inventories AS b_inventories,
+                b.long_term_assets AS b_long_term_assets,
+                b.fixed_assets AS b_fixed_assets,
+                b.total_assets AS b_total_assets,
+                b.liabilities AS b_liabilities,
+                b.short_term_debt AS b_short_term_debt,
+                b.long_term_debt AS b_long_term_debt,
+                b.equity AS b_equity,
+                b.total_resources AS b_total_resources,
+                b.other_short_term_assets AS b_other_short_term_assets,
+                b.short_term_investments AS b_short_term_investments,
+                b.short_term_receivables AS b_short_term_receivables,
+                b.long_term_receivables AS b_long_term_receivables,
+                b.investment_property AS b_investment_property,
+                b.long_term_in_progress_assets AS b_long_term_in_progress_assets,
+                b.long_term_investments AS b_long_term_investments,
+                b.other_long_term_assets AS b_other_long_term_assets,
+                b.short_term_liabilities AS b_short_term_liabilities,
+                b.long_term_liabilities AS b_long_term_liabilities,
+                b.share_capital AS b_share_capital,
+                b.share_premium AS b_share_premium,
+                b.undistributed_earnings AS b_undistributed_earnings,
+                i.gross_revenue AS i_gross_revenue,
+                i.net_revenue AS i_net_revenue,
+                i.cogs AS i_cogs,
+                i.gross_profit AS i_gross_profit,
+                i.operating_profit AS i_operating_profit,
+                i.pbt AS i_pbt,
+                i.pat AS i_pat,
+                i.eps AS i_eps,
+                i.revenue_deductions AS i_revenue_deductions,
+                i.financial_income AS i_financial_income,
+                i.financial_expenses AS i_financial_expenses,
+                i.interest_expense AS i_interest_expense,
+                i.selling_expenses AS i_selling_expenses,
+                i.general_admin_expenses AS i_general_admin_expenses,
+                i.other_income AS i_other_income,
+                i.other_expenses AS i_other_expenses,
+                i.other_profit AS i_other_profit,
+                i.current_tax_expense AS i_current_tax_expense,
+                i.deferred_tax_expense AS i_deferred_tax_expense,
+                f.operating_cf AS f_operating_cf,
+                f.investing_cf AS f_investing_cf,
+                f.financing_cf AS f_financing_cf,
+                f.net_cf AS f_net_cf,
+                f.beginning_cash AS f_beginning_cash,
+                f.ending_cash AS f_ending_cash
             FROM balance_sheets b
-            LEFT JOIN companies c ON b.ticker = c.ticker
-            LEFT JOIN income_statements i ON b.ticker = i.ticker AND b.year = i.year AND b.quarter = i.quarter
-            LEFT JOIN cash_flows cf ON b.ticker = cf.ticker AND b.year = cf.year AND b.quarter = cf.quarter
-            LEFT JOIN auditor_opinions op ON b.ticker = op.ticker AND b.year = op.year AND b.quarter = op.quarter
-        ";
-
-        if (year.HasValue)
-        {
-            sql += " WHERE b.year = $year ORDER BY b.ticker;";
-        }
-        else
-        {
-            sql += " ORDER BY b.ticker, b.year DESC;";
-        }
-
-        using var cmd = new SqliteCommand(sql, connection);
-        if (year.HasValue)
-        {
-            cmd.Parameters.AddWithValue("$year", year.Value);
-        }
-
-        using var reader = await cmd.ExecuteReaderAsync();
+            LEFT JOIN companies c ON c.ticker = b.ticker
+            LEFT JOIN income_statements i ON i.ticker = b.ticker AND i.year = b.year AND i.quarter = b.quarter AND i.source_file = b.source_file
+            LEFT JOIN cash_flows f ON f.ticker = b.ticker AND f.year = b.year AND f.quarter = b.quarter AND f.source_file = b.source_file
+            LEFT JOIN auditor_opinions op ON op.ticker = b.ticker AND op.year = b.year AND op.quarter = b.quarter AND op.source_file = b.source_file
+            WHERE b.source_file IS NOT NULL AND b.source_file <> ''";
+        if (year.HasValue) sql += " AND b.year = $year";
+        if (!string.IsNullOrWhiteSpace(ticker)) sql += " AND b.ticker = $ticker";
+        sql += " ORDER BY b.ticker COLLATE NOCASE, b.year, CASE WHEN b.quarter = 0 THEN 5 ELSE b.quarter END";
+        using var command = new SqliteCommand(sql, connection);
+        if (year.HasValue) command.Parameters.AddWithValue("$year", year.Value);
+        if (!string.IsNullOrWhiteSpace(ticker)) command.Parameters.AddWithValue("$ticker", ticker.Trim().ToUpperInvariant());
+        using var reader = await command.ExecuteReaderAsync();
+        var items = new List<MarketSummaryItem>();
         while (await reader.ReadAsync())
         {
-            decimal totalAssets = Convert.ToDecimal(reader.GetDouble(10));
-            decimal totalResources = Convert.ToDecimal(reader.GetDouble(15));
-            decimal diff = Math.Abs(totalAssets - totalResources);
-            string status = diff <= 1000m ? "CÂN ĐỐI (ĐẠT)" : $"LỆCH {diff:N0} VNĐ";
-
-            items.Add(new MarketSummaryItem
+            string Text(string col) => reader.IsDBNull(reader.GetOrdinal(col)) ? "" : reader.GetString(reader.GetOrdinal(col));
+            var be = ReadEvidence(reader, "bs_evidence");
+            var ie = ReadEvidence(reader, "is_evidence");
+            var fe = ReadEvidence(reader, "cf_evidence");
+            decimal? Value(string col, string field, StatementEvidence evidence)
+                => evidence.Fields.Contains(field) && !reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null;
+            var item = new MarketSummaryItem
             {
-                Ticker = reader.GetString(0),
-                CompanyName = reader.GetString(1),
-                Exchange = reader.GetString(2),
-                Industry = reader.GetString(3),
-                Year = reader.GetInt32(4),
-                Standard = "Thông tư 99/2025/TT-BTC & TT 200/2014/TT-BTC",
-                ShortTermAssets = Convert.ToDecimal(reader.GetDouble(5)),
-                CashAndEquivalents = Convert.ToDecimal(reader.GetDouble(6)),
-                Inventories = Convert.ToDecimal(reader.GetDouble(7)),
-                LongTermAssets = Convert.ToDecimal(reader.GetDouble(8)),
-                FixedAssets = Convert.ToDecimal(reader.GetDouble(9)),
-                TotalAssets = totalAssets,
-                Liabilities = Convert.ToDecimal(reader.GetDouble(11)),
-                ShortTermDebt = Convert.ToDecimal(reader.GetDouble(12)),
-                LongTermDebt = Convert.ToDecimal(reader.GetDouble(13)),
-                Equity = Convert.ToDecimal(reader.GetDouble(14)),
-                TotalResources = totalResources,
-                NetRevenue = Convert.ToDecimal(reader.GetDouble(16)),
-                CostOfGoodsSold = Convert.ToDecimal(reader.GetDouble(17)),
-                GrossProfit = Convert.ToDecimal(reader.GetDouble(18)),
-                OperatingProfit = Convert.ToDecimal(reader.GetDouble(19)),
-                ProfitBeforeTax = Convert.ToDecimal(reader.GetDouble(20)),
-                ProfitAfterTax = Convert.ToDecimal(reader.GetDouble(21)),
-                BasicEarningsPerShare = Convert.ToDecimal(reader.GetDouble(22)),
-                OperatingCashFlow = Convert.ToDecimal(reader.GetDouble(23)),
-                InvestingCashFlow = Convert.ToDecimal(reader.GetDouble(24)),
-                FinancingCashFlow = Convert.ToDecimal(reader.GetDouble(25)),
-                NetCashFlow = Convert.ToDecimal(reader.GetDouble(26)),
-                EndingCash = Convert.ToDecimal(reader.GetDouble(27)),
-                AuditFirm = reader.GetString(28),
-                AuditorOpinion = reader.GetString(29),
-                BalanceStatus = status,
-                BalanceDiscrepancy = diff
-            });
+                Ticker = Text("ticker"), Year = reader.GetInt32(reader.GetOrdinal("year")), Quarter = reader.GetInt32(reader.GetOrdinal("quarter")),
+                CompanyName = Text("company_name"), Exchange = Text("exchange"), Industry = Text("industry"),
+                BalanceSheetSource = Text("bs_source"), IncomeStatementSource = Text("is_source"), CashFlowSource = Text("cf_source"),
+                UpdatedAt = Text("updated_at"), BalanceEvidence = be, IncomeEvidence = ie, CashFlowEvidence = fe,
+                ReportScope = be.Scope, AuditFirm = Text("audit_firm"), AuditorOpinion = Text("opinion"),
+                ShortTermAssets = Value("b_short_term_assets", "ShortTermAssets", be),
+                CashAndEquivalents = Value("b_cash_and_equivalents", "CashAndEquivalents", be),
+                Inventories = Value("b_inventories", "Inventories", be),
+                LongTermAssets = Value("b_long_term_assets", "LongTermAssets", be),
+                FixedAssets = Value("b_fixed_assets", "FixedAssets", be),
+                TotalAssets = Value("b_total_assets", "TotalAssets", be),
+                Liabilities = Value("b_liabilities", "Liabilities", be),
+                ShortTermDebt = Value("b_short_term_debt", "ShortTermDebt", be),
+                LongTermDebt = Value("b_long_term_debt", "LongTermDebt", be),
+                Equity = Value("b_equity", "Equity", be),
+                TotalResources = Value("b_total_resources", "TotalResources", be),
+                OtherShortTermAssets = Value("b_other_short_term_assets", "OtherShortTermAssets", be),
+                ShortTermInvestments = Value("b_short_term_investments", "ShortTermInvestments", be),
+                ShortTermReceivables = Value("b_short_term_receivables", "ShortTermReceivables", be),
+                LongTermReceivables = Value("b_long_term_receivables", "LongTermReceivables", be),
+                InvestmentProperty = Value("b_investment_property", "InvestmentProperty", be),
+                LongTermInProgressAssets = Value("b_long_term_in_progress_assets", "LongTermInProgressAssets", be),
+                LongTermInvestments = Value("b_long_term_investments", "LongTermInvestments", be),
+                OtherLongTermAssets = Value("b_other_long_term_assets", "OtherLongTermAssets", be),
+                ShortTermLiabilities = Value("b_short_term_liabilities", "ShortTermLiabilities", be),
+                LongTermLiabilities = Value("b_long_term_liabilities", "LongTermLiabilities", be),
+                ShareCapital = Value("b_share_capital", "ShareCapital", be),
+                SharePremium = Value("b_share_premium", "SharePremium", be),
+                UndistributedEarnings = Value("b_undistributed_earnings", "UndistributedEarnings", be),
+                GrossRevenue = Value("i_gross_revenue", "GrossRevenue", ie),
+                NetRevenue = Value("i_net_revenue", "NetRevenue", ie),
+                CostOfGoodsSold = Value("i_cogs", "CostOfGoodsSold", ie),
+                GrossProfit = Value("i_gross_profit", "GrossProfit", ie),
+                OperatingProfit = Value("i_operating_profit", "OperatingProfit", ie),
+                ProfitBeforeTax = Value("i_pbt", "ProfitBeforeTax", ie),
+                ProfitAfterTax = Value("i_pat", "ProfitAfterTax", ie),
+                BasicEarningsPerShare = Value("i_eps", "BasicEarningsPerShare", ie),
+                RevenueDeductions = Value("i_revenue_deductions", "RevenueDeductions", ie),
+                FinancialIncome = Value("i_financial_income", "FinancialIncome", ie),
+                FinancialExpenses = Value("i_financial_expenses", "FinancialExpenses", ie),
+                InterestExpense = Value("i_interest_expense", "InterestExpense", ie),
+                SellingExpenses = Value("i_selling_expenses", "SellingExpenses", ie),
+                GeneralAdminExpenses = Value("i_general_admin_expenses", "GeneralAdminExpenses", ie),
+                OtherIncome = Value("i_other_income", "OtherIncome", ie),
+                OtherExpenses = Value("i_other_expenses", "OtherExpenses", ie),
+                OtherProfit = Value("i_other_profit", "OtherProfit", ie),
+                CurrentTaxExpense = Value("i_current_tax_expense", "CurrentTaxExpense", ie),
+                DeferredTaxExpense = Value("i_deferred_tax_expense", "DeferredTaxExpense", ie),
+                OperatingCashFlow = Value("f_operating_cf", "OperatingCashFlow", fe),
+                InvestingCashFlow = Value("f_investing_cf", "InvestingCashFlow", fe),
+                FinancingCashFlow = Value("f_financing_cf", "FinancingCashFlow", fe),
+                NetCashFlow = Value("f_net_cf", "NetCashFlow", fe),
+                BeginningCash = Value("f_beginning_cash", "BeginningCash", fe),
+                EndingCash = Value("f_ending_cash", "EndingCash", fe),
+            };
+            item.BalanceDiscrepancy = item.TotalAssets.HasValue && item.TotalResources.HasValue ? Math.Abs(item.TotalAssets.Value - item.TotalResources.Value) : null;
+            if (item.BalanceDiscrepancy.HasValue)
+                item.BalanceStatus = item.BalanceDiscrepancy == 0 ? "CÂN ĐỐI" : "Có chênh lệch — đối chiếu PDF";
+            var notes = new List<string>();
+            if (be.Fields.Count == 0) notes.Add("Dữ liệu cũ chưa lưu bằng chứng từng chỉ tiêu; cần số hóa lại PDF");
+            if (item.IncomeStatementSource.Length == 0) notes.Add("Thiếu KQKD cùng PDF/kỳ");
+            if (item.CashFlowSource.Length == 0) notes.Add("Thiếu LCTT cùng PDF/kỳ");
+            if (item.Quarter > 0) notes.Add("KQKD/LCTT quý hay lũy kế chưa xác minh; không thường niên hóa");
+            if (be.UnitMultiplier == null || ie.UnitMultiplier == null || fe.UnitMultiplier == null) notes.Add("Có đơn vị tiền chưa xác minh");
+            if (be.Scope == "Chưa xác minh") notes.Add("Phạm vi hợp nhất/riêng lẻ chưa xác minh");
+            item.DataNotes = string.Join("; ", notes);
+            items.Add(item);
         }
-
+        var companyMetadata = SymbolUniverse.ToCompanies(items.Select(m => m.Ticker).Distinct()).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (!companyMetadata.TryGetValue(item.Ticker, out var company)) continue;
+            if (item.CompanyName == item.Ticker && company.Name != item.Ticker) item.CompanyName = company.Name;
+            if (item.Exchange == "Chưa xác minh") item.Exchange = company.Exchange;
+            if (FinancialRatioCalculator.UsesSpecialFinancialStatements(item)) item.DataNotes += "; Doanh nghiệp tài chính cần mẫu/chỉ số chuyên ngành";
+        }
         return items;
     }
 }

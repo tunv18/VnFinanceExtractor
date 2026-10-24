@@ -1,6 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
+using System.Net.Http;
+using System.Windows.Input;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -23,25 +26,49 @@ public partial class MainWindow : Window
     private readonly PdfFinancialParser _pdfParser;
     private readonly PdfDigitalizer _digitalizer;
     private readonly ReportBatchDownloader _downloader;
+    private readonly HttpClient _reportHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly AutomaticReportService _automatic;
+    private readonly CancellationTokenSource _lifetime = new();
     private DispatcherTimer? _autoTimer;
+    private DispatcherTimer? _pdfTimer;
+    private bool _pdfSweepBusy;
     private CancellationTokenSource? _downloadCts;
     private List<string> _tickers = [];
     private ReportBatch? _currentBatch;
+    private List<MarketSummaryItem> _currentSummaryRows = [];
+    private int _loadVersion;
+    private List<PeriodRowModel> _periodRows = [];
+    private List<LateRowModel> _lateRows = [];
+    private int _recordPage;
+    private bool _lateScanCompleted;
+    private sealed record ModuleTab(string Key, string Title);
+    private string _activeModule = "";
+    private string _ratioGroup = "all";
+    private bool _settingModuleTabs;
+    private readonly Dictionary<string, string> _moduleSelections = new();
     private DateTime _lastSyncAt;
     private bool _isBusy;
 
-    private const string AutoSyncStampFile = "auto_sync_stamp.txt";
-    private static readonly TimeSpan InSeasonInterval = TimeSpan.FromHours(6);
 
     public MainWindow()
     {
         InitializeComponent();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.K || (Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+            CboTicker.Focus();
+            if (CboTicker.Template.FindName("PART_EditableTextBox", CboTicker) is TextBox input)
+            { input.Focus(); input.SelectAll(); }
+            e.Handled = true;
+        };
 
         _storage = StorageConfig.Default;
         _database = new SqliteDatabase(_storage.DatabasePath);
         _pdfParser = new PdfFinancialParser();
         _digitalizer = new PdfDigitalizer(_pdfParser, _database, _storage);
-        _downloader = new ReportBatchDownloader(new VnStockApiClient(), _database, _storage, _digitalizer);
+        _reportHttp.DefaultRequestHeaders.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
+        _automatic = new AutomaticReportService(_storage, _database, _digitalizer, new PublicReportPdfSource(_reportHttp));
+        _downloader = new ReportBatchDownloader(new VnStockApiClient(_database), _database, _storage, _digitalizer);
 
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
@@ -57,6 +84,7 @@ public partial class MainWindow : Window
             LoadWatchlist();
             RefreshSeasonPanel();
             await RefreshJobsAsync();
+            ConfigureModuleTabs();
 
             if (_tickers.Count > 0)
             {
@@ -81,6 +109,8 @@ public partial class MainWindow : Window
     {
         _downloadCts?.Cancel();
         _autoTimer?.Stop();
+        _pdfTimer?.Stop();
+        _lifetime.Cancel();
     }
 
     // ================= DANH MỤC MÃ =================
@@ -101,7 +131,7 @@ public partial class MainWindow : Window
         TxtWatchlistCount.Text = $"{_tickers.Count:N0} mã";
         TxtWatchlistFile.Text = Path.GetFileName(universe.WatchlistFilePath);
         TxtStoragePath.Text = _storage.BaseDirectory;
-        TxtPageSubtitle.Text = $"Chỉ tải các mã có trong {Path.GetFileName(universe.WatchlistFilePath)} · Số liệu lưu tại {_storage.BaseDirectory}";
+        TxtPageSubtitle.Text = $"Dữ liệu BCTC · {_tickers.Count:N0} doanh nghiệp theo dõi";
 
         SetStatus(_tickers.Count == 0
             ? "symbols_whatlists.txt đang trống: chưa có mã nào để tải."
@@ -111,7 +141,7 @@ public partial class MainWindow : Window
     private void ShowEmptyWatchlistGuidance()
     {
         TxtSeasonState.Text = "THIẾU DANH MỤC MÃ";
-        TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+        TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(218, 180, 106));
         TxtSeasonDetail.Text = $"{_storage.WatchlistPath} đang trống. Phần mềm chỉ tải báo cáo của các mã trong tệp này.";
         TxtDbInfo.Text = "0 kỳ báo cáo";
         Log("[Danh mục] symbols_whatlists.txt đang trống. Mỗi dòng là một mã cổ phiếu, ví dụ: FPT");
@@ -134,11 +164,11 @@ public partial class MainWindow : Window
 
         var panels = new (RadioButton Nav, FrameworkElement Panel, string Title)[]
         {
-            (NavDashboard, PanelDashboard, "Tổng quan & Tải báo cáo tài chính"),
+            (NavDashboard, PanelDashboard, "Tổng quan báo cáo tài chính"),
             (NavStatements, PanelStatements, "Báo cáo tài chính"),
             (NavRatios, PanelRatios, "Chỉ số tài chính & DuPont"),
             (NavPdf, PanelPdf, "Số hóa PDF BCTC"),
-            (NavLogs, PanelLogs, "Nhật ký & Dữ liệu")
+            (NavLogs, PanelLogs, "Dữ liệu & Nhật ký")
         };
 
         foreach (var (nav, panel, title) in panels)
@@ -147,30 +177,122 @@ public partial class MainWindow : Window
             panel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
             if (active) TxtPageTitle.Text = title;
         }
+        ConfigureModuleTabs();
     }
+
+    private void ConfigureModuleTabs()
+    {
+        if (ModuleTabs == null || PanelLogs == null) return;
+        string module = NavStatements.IsChecked == true ? "statements" : NavRatios.IsChecked == true ? "ratios"
+            : NavPdf.IsChecked == true ? "pdf" : NavLogs.IsChecked == true ? "data" : "overview";
+        if (_activeModule == module && ModuleTabs.Items.Count > 0) return;
+        _activeModule = module;
+        ModuleTab[] choices = module switch
+        {
+            "statements" => [new("balance", "Cân đối kế toán"), new("income", "Kết quả kinh doanh"), new("cashflow", "Lưu chuyển tiền tệ")],
+            "ratios" => [new("all", "Tất cả chỉ số"), new("profitability", "Sinh lời"), new("liquidity", "Thanh khoản"), new("leverage", "Cơ cấu vốn"), new("cash", "Dòng tiền"), new("dupont", "DuPont & tăng trưởng")],
+            "pdf" => [new("single", "Số hóa một PDF"), new("folder", "Quét thư mục tải về")],
+            "data" => [new("symbol", "Xuất theo mã"), new("master", "Tổng hợp danh mục"), new("activity", "Nhật ký cập nhật")],
+            _ => [new("overview", "Tổng quan"), new("saved", "Báo cáo đã lưu"), new("late", "Báo cáo chậm")]
+        };
+        _settingModuleTabs = true;
+        ModuleTabs.ItemsSource = choices;
+        _moduleSelections.TryGetValue(module, out var selected);
+        ModuleTabs.SelectedItem = choices.FirstOrDefault(c => c.Key == selected) ?? choices[0];
+        _settingModuleTabs = false;
+        ApplyModuleTab((ModuleTab)ModuleTabs.SelectedItem);
+    }
+
+    private void ModuleTabs_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_settingModuleTabs || !ReferenceEquals(e.Source, ModuleTabs) || ModuleTabs.SelectedItem is not ModuleTab tab) return;
+        ApplyModuleTab(tab);
+    }
+
+    private void ApplyModuleTab(ModuleTab tab)
+    {
+        _moduleSelections[_activeModule] = tab.Key;
+        UtilitiesToggle.IsChecked = false;
+        switch (_activeModule)
+        {
+            case "overview":
+                bool overview = tab.Key == "overview";
+                DashboardMetrics.Visibility = DashboardProgress.Visibility = overview ? Visibility.Visible : Visibility.Collapsed;
+                if (overview) DashboardRecords.ClearValue(Control.TemplateProperty);
+                else DashboardRecords.Template = (ControlTemplate)FindResource("ContentOnlyTabs");
+                if (tab.Key != "overview") DashboardRecords.SelectedIndex = tab.Key == "late" ? 1 : 0;
+                TxtPageTitle.Text = tab.Key == "late" ? "Theo dõi báo cáo nộp chậm" : tab.Key == "saved" ? "Danh sách báo cáo đã lưu" : "Tổng quan báo cáo tài chính";
+                UpdateRecordViews();
+                break;
+            case "statements":
+                TabStatements.SelectedIndex = tab.Key == "income" ? 1 : tab.Key == "cashflow" ? 2 : 0;
+                TxtPageTitle.Text = tab.Title;
+                UpdateStatementHint();
+                break;
+            case "ratios":
+                _ratioGroup = tab.Key;
+                TxtPageTitle.Text = tab.Key == "all" ? "Phân tích chỉ số tài chính" : "Phân tích " + tab.Title.ToLowerInvariant();
+                if (_currentBatch != null) PopulateRatios(_currentBatch, RadRatioQuarter.IsChecked == true);
+                break;
+            case "pdf":
+                bool single = tab.Key == "single";
+                PdfSingleControls.Visibility = PdfRecognitionPanel.Visibility = BorderAuditVerdict.Visibility
+                    = PdfExtractionResults.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
+                PdfFolderControls.Visibility = PdfFolderSummary.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
+                TxtPageTitle.Text = single ? "Số hóa báo cáo PDF" : "Quét thư mục PDF đã tải";
+                break;
+            case "data":
+                ExportSymbolPanel.Visibility = tab.Key == "symbol" ? Visibility.Visible : Visibility.Collapsed;
+                ExportMasterPanel.Visibility = tab.Key == "master" ? Visibility.Visible : Visibility.Collapsed;
+                ActivityPanel.Visibility = tab.Key == "activity" ? Visibility.Visible : Visibility.Collapsed;
+                TxtPageTitle.Text = tab.Key == "symbol" ? "Xuất báo cáo theo mã" : tab.Key == "master" ? "Tổng hợp toàn danh mục" : "Nhật ký cập nhật dữ liệu";
+                break;
+        }
+    }
+
+    private void UpdateStatementHint()
+    {
+        if (CboPeriod.SelectedItem is not string label) { TxtPeriodHint.Text = "Chọn một kỳ báo cáo đã lưu"; return; }
+        var item = _currentSummaryRows.FirstOrDefault(m => m.PeriodLabel == label);
+        if (item == null) { TxtPeriodHint.Text = "Chưa có bằng chứng đơn vị/phạm vi cho kỳ này"; return; }
+        var evidence = TabStatements.SelectedIndex == 1 ? item.IncomeEvidence : TabStatements.SelectedIndex == 2 ? item.CashFlowEvidence : item.BalanceEvidence;
+        string source = TabStatements.SelectedIndex == 1 ? item.IncomeStatementSource : TabStatements.SelectedIndex == 2 ? item.CashFlowSource : item.BalanceSheetSource;
+        TxtPeriodHint.Text = $"ĐVT: {evidence.Unit} · {evidence.Scope}";
+        TxtPeriodHint.ToolTip = source.Length == 0 ? "Chưa có tài liệu cùng kỳ/phạm vi" : source;
+    }
+
+    private bool IncludeRatio(string key) => _ratioGroup switch
+    {
+        "profitability" => new[] { "GrossMargin", "OperatingMargin", "PreTaxMargin", "NetMargin", "ROAEnd", "ROEEnd", "ROAAverage", "ROEAverage" }.Contains(key),
+        "liquidity" => new[] { "CurrentRatio", "QuickRatio", "CashRatio", "InterestCoverage" }.Contains(key),
+        "leverage" => new[] { "LiabilitiesToAssets", "LiabilitiesToEquity", "BorrowingsToAssets", "BorrowingsToEquity", "EquityToAssets", "FinancialLeverage", "LeverageAverage" }.Contains(key),
+        "cash" => new[] { "CfoToRevenue", "CfoToProfit", "CfoToLiabilities", "FCF" }.Contains(key),
+        "dupont" => new[] { "NetMargin", "AssetTurnoverAverage", "LeverageAverage", "DuPontROE", "RevenueYoY", "ProfitYoY" }.Contains(key),
+        _ => true
+    };
 
     // ================= MÙA BÁO CÁO TÀI CHÍNH =================
 
     private void RefreshSeasonPanel()
     {
-        var now = DateTime.Now;
+        var now = FilingCalendar.VietnamNow;
         var season = FilingCalendar.GetSeason(now);
-        var latest = FilingCalendar.LatestPublished(now);
+        var latest = FilingCalendar.CurrentPeriod(now);
         var window = FilingCalendar.GetWindow(latest);
 
         switch (season)
         {
             case FilingCalendar.ReportingSeason.SeasonCollecting:
                 TxtSeasonState.Text = "ĐANG TRONG MÙA — TỰ ĐỘNG TẢI";
-                TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(16, 185, 129));
+                TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(126, 198, 168));
                 break;
             case FilingCalendar.ReportingSeason.SeasonOverdue:
                 TxtSeasonState.Text = "QUA HẠN — CHỜ NỘP CHẬM";
-                TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(218, 180, 106));
                 break;
             default:
-                TxtSeasonState.Text = "NGOÀI MÙA — BỎ QUA";
-                TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139));
+                TxtSeasonState.Text = "NGOÀI MÙA — CHỈ QUÉT NỘP CHẬM";
+                TxtSeasonState.Foreground = new SolidColorBrush(Color.FromRgb(145, 169, 196));
                 break;
         }
 
@@ -179,12 +301,16 @@ public partial class MainWindow : Window
 
     private void StartAutoSyncTimer()
     {
-        _autoTimer = new DispatcherTimer { Interval = InSeasonInterval };
+        _autoTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
         _autoTimer.Tick += async (_, _) =>
         {
             if (ChkAutoSeason.IsChecked == true && !_isBusy) await RunSeasonalAutoSyncAsync(manual: false);
         };
         _autoTimer.Start();
+        _pdfTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _pdfTimer.Tick += async (_, _) => await SweepNewPdfsAsync();
+        _pdfTimer.Start();
+        _ = SweepNewPdfsAsync();
 
         if (ChkAutoSeason.IsChecked == true) Dispatcher.InvokeAsync(() => _ = RunSeasonalAutoSyncAsync(manual: false));
         else UpdateAutoStatus();
@@ -192,21 +318,22 @@ public partial class MainWindow : Window
 
     private void UpdateAutoStatus()
     {
+        if (TxtAutoStatus == null || ChkAutoSeason == null) return;
         if (ChkAutoSeason.IsChecked != true)
         {
             TxtAutoStatus.Text = "Tự động tải đang TẮT.";
             return;
         }
 
-        var now = DateTime.Now;
+        var now = FilingCalendar.VietnamNow;
         if (FilingCalendar.IsInSeason(now))
         {
-            TxtAutoStatus.Text = $"Đang bật · kiểm tra mỗi {InSeasonInterval.TotalHours:0} giờ trong mùa.";
+            TxtAutoStatus.Text = "Trong mùa: quét kỳ công bố mỗi 6 giờ · PDF mới tự số hóa.";
         }
         else
         {
             var next = FilingCalendar.NextAutoCheck(now);
-            TxtAutoStatus.Text = $"Ngoài mùa: tự động bỏ qua. Lần chạy kế tiếp {next:dd/MM/yyyy HH:mm}.";
+            TxtAutoStatus.Text = $"Ngoài mùa: chỉ quét kỳ thiếu/quá hạn mỗi 24 giờ · PDF mới tự số hóa.";
         }
     }
 
@@ -215,58 +342,44 @@ public partial class MainWindow : Window
         UpdateAutoStatus();
     }
 
+    private async Task SweepNewPdfsAsync()
+    {
+        if (_isBusy || _pdfSweepBusy || _lifetime.IsCancellationRequested) return;
+        _pdfSweepBusy = true;
+        try
+        {
+            var result = await _digitalizer.ProcessAllDownloadsAsync(_lifetime.Token);
+            if (result.DigitalizedCount > 0 || result.ScannedCount > 0 || result.FailedCount > 0)
+            {
+                Log(result.Message);
+                await RefreshAfterDigitalizeAsync(SelectedTicker);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { Log($"[Quét PDF] {ex.Message}"); }
+        finally { _pdfSweepBusy = false; }
+    }
+
     private async Task RunSeasonalAutoSyncAsync(bool manual)
     {
-        if (_isBusy) return;
-
-        var now = DateTime.Now;
-        if (!FilingCalendar.IsInSeason(now))
-        {
-            string skipMessage = $"{FilingCalendar.GetSeasonLabel(now)}. Tự động bỏ qua tải BCTC (báo cáo chỉ công bố trong mùa).";
-            Log($"[Mùa BCTC] {skipMessage}");
-            if (manual) SetStatus(skipMessage);
-            await _database.LogSyncJobAsync("SEASON", "AUTO", FilingCalendar.LatestPublished(now).Code, DateTime.UtcNow, 0, 0, $"SKIP: {skipMessage}");
-            await RefreshJobsAsync();
-            UpdateAutoStatus();
-            return;
-        }
-
-        if (!manual && TryLoadAutoSyncStamp(out var last) && now - last < InSeasonInterval)
-        {
-            Log($"[Mùa BCTC] Lần tự động gần nhất {last:dd/MM HH:mm}, chưa tới chu kỳ {InSeasonInterval.TotalHours:0} giờ.");
-            return;
-        }
-
-        Log($"[Mùa BCTC] {FilingCalendar.GetSeasonLabel(now)} — bắt đầu tự động tải kỳ mới nhất.");
-        await RunDownloadAsync(DownloadPreset.LatestSeason, "AUTO", $"Đang tự động tải BCTC {FilingCalendar.LatestPublished(now).Label} trong mùa công bố...");
-        SaveAutoSyncStamp(now);
-        UpdateAutoStatus();
-    }
-
-    private bool TryLoadAutoSyncStamp(out DateTime stamp)
-    {
-        stamp = DateTime.MinValue;
+        if (_isBusy || _pdfSweepBusy) return;
+        _isBusy = true;
+        SetBusy(true);
+        _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         try
         {
-            string path = Path.Combine(_storage.BaseDirectory, AutoSyncStampFile);
-            return File.Exists(path) && DateTime.TryParse(File.ReadAllText(path).Trim(), out stamp);
+            var result = await _automatic.RunAsync(FilingCalendar.VietnamNow, ct: _downloadCts.Token);
+            if (result.CheckedTickers > 0 || result.DownloadedFiles > 0)
+                Log($"[Tự động] Kiểm tra {result.CheckedTickers} mã còn thiếu, tải {result.DownloadedFiles} PDF, số hóa {result.ConvertedFiles} tệp.");
+            foreach (var message in result.Messages) Log(message);
+            await RefreshAfterDownloadAsync();
         }
-        catch
+        catch (OperationCanceledException) { SetStatus("Đã dừng quét tự động."); }
+        catch (Exception ex) { Log($"[Quét tự động] {ex.Message}"); }
+        finally
         {
-            return false;
-        }
-    }
-
-    private void SaveAutoSyncStamp(DateTime stamp)
-    {
-        try
-        {
-            Directory.CreateDirectory(_storage.BaseDirectory);
-            File.WriteAllText(Path.Combine(_storage.BaseDirectory, AutoSyncStampFile), stamp.ToString("o"));
-        }
-        catch
-        {
-            // Không ảnh hưởng tới dữ liệu.
+            _downloadCts.Dispose(); _downloadCts = null;
+            _isBusy = false; SetBusy(false); UpdateAutoStatus();
         }
     }
 
@@ -290,7 +403,7 @@ public partial class MainWindow : Window
             $"Tải TOÀN BỘ LỊCH SỬ BCTC (Quý + Năm) cho {_tickers.Count:N0} mã?\n\n" +
             "• Quét từ năm 2009 tới nay, gồm 4 quý và báo cáo năm của mỗi năm.\n" +
             "• Chạy đa luồng, kỳ nào đã có sẽ tự động bỏ qua.\n" +
-            "• Bật \"Làm mới dữ liệu khi tải lại\" nếu muốn ghi đè để bắt số liệu đã điều chỉnh.",
+            "• Chỉ chạy khi bạn xác nhận. Bạn có thể dừng tiến trình bất cứ lúc nào.",
             "Xác nhận tải toàn bộ lịch sử", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
 
@@ -308,10 +421,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        bool reset = ChkResetHistory.IsChecked == true;
         _isBusy = true;
         SetBusy(true);
-        _downloadCts = new CancellationTokenSource();
+        _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var plan = ReportBatchDownloader.BuildPlan(preset, DateTime.Now);
 
         Log($"▶ {ReportBatchDownloader.PresetTitle(preset)} — {plan.Description}");
@@ -319,40 +431,13 @@ public partial class MainWindow : Window
 
         try
         {
-            if (reset)
-            {
-                Log("[Làm mới] Ghi đè số liệu đã có của các kỳ trong phạm vi tải...");
-            }
-
-            var progress = new Progress<BatchProgress>(p =>
-            {
-                ProgressDownload.Value = p.Percentage;
-                TxtProgressDetail.Text = p.StatusMessage;
-                SetStatus($"[{p.CompletedTickers}/{p.TotalTickers} mã] +{p.NewlySavedPeriods} kỳ mới · bỏ qua {p.SkippedExistingPeriods} kỳ đã có");
-            });
-
-            var summary = await _downloader.DownloadAsync(
-                preset,
-                _tickers,
-                DateTime.Now,
-                maxDegreeOfParallelism: -1,
-                mode: mode,
-                includePdfLibrary: true,
-                progress: progress,
-                cancellationToken: _downloadCts.Token);
-
+            var result = await _automatic.RunAsync(FilingCalendar.VietnamNow, preset, _downloadCts.Token);
             ProgressDownload.Value = 100;
-            TxtProgressDetail.Text =
-                $"Hoàn tất sau {summary.ElapsedText}: {summary.NewlySavedPeriods:N0} kỳ mới · {summary.SkippedExistingPeriods:N0} kỳ đã có · " +
-                $"{summary.ExportedWorkbooks:N0} tệp Excel · {summary.FailedTickers:N0} mã lỗi.";
-
-            Log($"[Kế hoạch] {_downloader.LastPlanDescription}");
-            Log($"[Hoàn tất] {summary.TickersWithData:N0} mã có dữ liệu, {summary.TickersWithoutData:N0} mã chưa công bố, {summary.FailedTickers:N0} mã lỗi, {summary.QuarterlyPeriods:N0} kỳ quý, {summary.AnnualPeriods:N0} kỳ năm.");
-            foreach (var note in summary.Errors.Take(20)) Log($"[Ghi chú] {note}");
-
-            _lastSyncAt = DateTime.Now;
+            TxtProgressDetail.Text = $"Đã kiểm tra {result.CheckedTickers} mã · tải {result.DownloadedFiles} PDF · số hóa {result.ConvertedFiles} tệp · lỗi nguồn {result.FailedTickers} mã.";
+            foreach (var note in result.Messages.Take(20)) Log(note);
+            _lastSyncAt = FilingCalendar.VietnamNow;
             TxtLastSync.Text = $"Lần tải gần nhất: {_lastSyncAt:dd/MM/yyyy HH:mm}";
-            SetStatus($"Hoàn tất: {summary.NewlySavedPeriods:N0} kỳ mới đã số hóa và lưu vào SQLite.");
+            SetStatus(TxtProgressDetail.Text);
 
             await RefreshAfterDownloadAsync();
         }
@@ -405,27 +490,50 @@ public partial class MainWindow : Window
         await LoadTickerAsync(ticker);
     }
 
+    private async void CboTicker_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        string ticker = CboTicker.Text.Trim().ToUpperInvariant();
+        if (!_tickers.Contains(ticker)) { SetStatus($"Mã {ticker} chưa có trong danh mục."); return; }
+        SelectTickerInCombo(ticker);
+        await LoadTickerAsync(ticker);
+        e.Handled = true;
+    }
+
     private async void BtnReloadTicker_Click(object sender, RoutedEventArgs e) => await LoadTickerAsync(SelectedTicker);
 
     private async Task LoadTickerAsync(string ticker)
     {
         if (string.IsNullOrEmpty(ticker)) return;
+        int version = ++_loadVersion;
 
         try
         {
             TxtStatus.Text = $"Đang đọc dữ liệu {ticker} từ SQLite...";
-            _currentBatch = await _database.GetReportBatchAsync(ticker);
+            var batch = await _database.GetReportBatchAsync(ticker, pdfOnly: true);
+            var summaryRows = await _database.GetMarketSummaryItemsAsync(ticker: ticker);
+            if (version != _loadVersion) return;
+            _currentBatch = batch;
+            _currentSummaryRows = summaryRows;
+            var company = SymbolUniverse.ToCompanies([ticker], _storage).First();
+            TxtSelectedTicker.Text = ticker;
+            TxtCompanyName.Text = company.Name == ticker ? $"Hồ sơ doanh nghiệp {ticker}" : company.Name;
+            TxtCompanyName.ToolTip = TxtCompanyName.Text;
+            TxtCompanyContext.Text = batch.PeriodCount == 0
+                ? "Chưa có tài liệu đã số hóa · Cập nhật báo cáo hoặc nhập PDF công bố để bắt đầu."
+                : $"{company.Exchange} · {batch.PeriodCount} kỳ đã lưu · Kỳ gần nhất: {batch.LatestPeriod?.Label}";
 
             PopulatePeriodCombo(_currentBatch);
             UpdateKpiCards(_currentBatch);
             PopulatePeriodGrid(_currentBatch);
             await RefreshLateFilingsAsync();
+            if (version != _loadVersion) return;
             PopulateRatios(_currentBatch, quarterly: RadRatioQuarter.IsChecked == true);
             SelectPeriod(_currentBatch.LatestPeriod);
 
             TxtDbInfo.Text = $"{_currentBatch.PeriodCount:N0} kỳ · {ticker}";
             SetStatus(_currentBatch.PeriodCount == 0
-                ? $"Mã {ticker} chưa có dữ liệu trong SQLite. Dùng một trong ba nút tải ở trên."
+                ? $"Mã {ticker} chưa có dữ liệu trong SQLite. Chọn Cập nhật 8 quý hoặc Cập nhật 5 năm để bắt đầu."
                 : $"Đã nạp {_currentBatch.PeriodCount:N0} kỳ báo cáo của {ticker}.");
         }
         catch (Exception ex)
@@ -493,12 +601,15 @@ public partial class MainWindow : Window
         BuildFixedSeriesColumns(GridBalanceSheet, 330);
         BuildFixedSeriesColumns(GridIncomeStatement, 330);
         BuildFixedSeriesColumns(GridCashFlow, 330);
+        UpdateStatementHint();
     }
 
     private static ObservableCollection<FinancialRowModel> BuildRows(IEnumerable<BctcStandardRow> rows) =>
         new(rows.Select(r => new FinancialRowModel
         {
             ItemName = r.ItemName,
+            IsTotal = r.IsBold,
+            Level = r.Level,
             ItemCode = r.ItemCode,
             Note = r.Note,
             CurrentPeriod = r.CurrentPeriod,
@@ -508,9 +619,16 @@ public partial class MainWindow : Window
     private static void BuildFixedSeriesColumns(DataGrid grid, double nameWidth)
     {
         grid.Columns.Clear();
+        grid.FrozenColumnCount = 1;
+        var numberStyle = new Style(typeof(TextBlock));
+        numberStyle.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Right));
+        numberStyle.Setters.Add(new Setter(TextBlock.FontFamilyProperty, new FontFamily("Cascadia Mono, Consolas, Segoe UI")));
+        var nameStyle = new Style(typeof(TextBlock));
+        nameStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new System.Windows.Data.Binding(nameof(FinancialRowModel.Indent))));
         grid.Columns.Add(new DataGridTextColumn
         {
             Header = "Chỉ tiêu",
+            ElementStyle = nameStyle,
             Binding = new System.Windows.Data.Binding(nameof(FinancialRowModel.ItemName)),
             Width = new DataGridLength(nameWidth)
         });
@@ -528,13 +646,15 @@ public partial class MainWindow : Window
         });
         grid.Columns.Add(new DataGridTextColumn
         {
-            Header = "Số cuối kỳ",
+            Header = "Giá trị kỳ này",
+            ElementStyle = numberStyle,
             Binding = new System.Windows.Data.Binding(nameof(FinancialRowModel.FormattedCurrentPeriod)),
             Width = new DataGridLength(1, DataGridLengthUnitType.Star)
         });
         grid.Columns.Add(new DataGridTextColumn
         {
-            Header = "Số đầu năm",
+            Header = "Giá trị so sánh",
+            ElementStyle = numberStyle,
             Binding = new System.Windows.Data.Binding(nameof(FinancialRowModel.FormattedPreviousPeriod)),
             Width = new DataGridLength(1, DataGridLengthUnitType.Star)
         });
@@ -542,64 +662,150 @@ public partial class MainWindow : Window
 
     // ================= KPI, BẢNG KỲ, CHỈ SỐ =================
 
+    private static string Money(decimal? value) => value?.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) ?? "—";
+
+    private static (string Value, string Unit) Headline(decimal? value, StatementEvidence evidence)
+    {
+        if (!value.HasValue) return ("—", "Chưa có số liệu được xác minh");
+        if (evidence.UnitMultiplier is not > 0) return (Money(value), $"ĐVT: {evidence.Unit}");
+        decimal vnd = value.Value * evidence.UnitMultiplier.Value;
+        decimal magnitude = Math.Abs(vnd);
+        return magnitude >= 1_000_000_000m
+            ? ((vnd / 1_000_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")), "tỷ VNĐ")
+            : magnitude >= 1_000_000m
+                ? ((vnd / 1_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")), "triệu VNĐ")
+                : (Money(vnd), "VNĐ");
+    }
+
     private void UpdateKpiCards(ReportBatch batch)
     {
-        var latest = batch.LatestPeriod;
-        if (latest == null)
+        var item = _currentSummaryRows.LastOrDefault();
+        CardRevenue.Text = CardProfit.Text = CardRoe.Text = CardAssets.Text = "—";
+        CardRevenue.ToolTip = CardProfit.ToolTip = CardAssets.ToolTip = null;
+        CardRevenueSub.Text = CardProfitSub.Text = CardAssetsSub.Text = "Chưa có số liệu được xác minh";
+        CardRoeSub.Text = "Cần số liệu cùng kỳ và phạm vi";
+        CardRoeLabel.Text = "Lợi nhuận trên vốn chủ sở hữu";
+        CardProfit.Foreground = Brushes.White;
+        if (item == null) return;
+        var revenue = Headline(item.NetRevenue, item.IncomeEvidence);
+        var profit = Headline(item.ProfitAfterTax, item.IncomeEvidence);
+        var assets = Headline(item.TotalAssets, item.BalanceEvidence);
+        CardRevenue.Text = revenue.Value; CardRevenueSub.Text = $"{item.PeriodLabel} · {revenue.Unit}";
+        CardProfit.Text = profit.Value; CardProfitSub.Text = $"{item.PeriodLabel} · {profit.Unit}";
+        CardAssets.Text = assets.Value; CardAssetsSub.Text = $"{item.PeriodLabel} · {assets.Unit}";
+        CardRevenue.ToolTip = $"{Money(item.NetRevenue)} · {item.IncomeEvidence.Unit}";
+        CardProfit.ToolTip = $"{Money(item.ProfitAfterTax)} · {item.IncomeEvidence.Unit}";
+        CardAssets.ToolTip = $"{Money(item.TotalAssets)} · {item.BalanceEvidence.Unit}";
+        var prior = _currentSummaryRows.FirstOrDefault(m => m.Year == item.Year - 1 && m.Quarter == item.Quarter);
+        var ratios = FinancialRatioCalculator.ComputeSummary(item, prior);
+        var roe = ratios["ROEAverage"] ?? ratios["ROEEnd"];
+        CardRoeLabel.Text = ratios["ROEAverage"].HasValue ? "ROE năm · VCSH bình quân" : "LNST / VCSH cuối kỳ";
+        if (roe.HasValue)
         {
-            CardRevenue.Text = "—";
-            CardProfit.Text = "—";
-            CardRoe.Text = "—";
-            CardZScore.Text = "—";
-            CardRevenueSub.Text = "Chưa có dữ liệu đã tải";
-            CardProfitSub.Text = "Nhấn nút tải BCTC để bắt đầu";
-            CardRoeSub.Text = "—";
-            CardZSub.Text = "—";
-            return;
-        }
-
-        var v = latest.Value;
-        var bs = batch.BalanceSheets.FirstOrDefault(b => b.Year == v.Year && b.Quarter == v.Quarter);
-        var inc = batch.IncomeStatements.FirstOrDefault(i => i.Year == v.Year && i.Quarter == v.Quarter);
-
-        CardRevenue.Text = inc != null ? DataExporter.FormatMoney(inc.NetRevenue) : "—";
-        CardProfit.Text = inc != null ? DataExporter.FormatMoney(inc.ProfitAfterTax) : "—";
-        CardRevenueSub.Text = $"Kỳ {v.Label} · đơn vị VNĐ";
-        CardProfitSub.Text = $"Kỳ {v.Label} · đơn vị VNĐ";
-
-        if (bs != null && inc != null)
-        {
-            var ratios = FinancialRatioCalculator.Compute(bs, inc);
-            CardRoe.Text = $"{ratios.ROE:F2}%";
-            CardRoeSub.Text = $"ROA {ratios.ROA:F2}% · biên ròng {ratios.NetMargin:F2}%";
-            CardZScore.Text = $"{ratios.AltmanZScore:F2}";
-            CardZSub.Text = ratios.FinancialHealthRating;
-        }
-        else
-        {
-            CardRoe.Text = "—";
-            CardZScore.Text = "—";
+            CardRoe.Text = roe.Value.ToString("P2", CultureInfo.GetCultureInfo("vi-VN"));
+            CardRoeSub.Text = ratios["ROEAverage"].HasValue ? "Cùng phạm vi, số dư bình quân" : "Theo kỳ BCTC · không thường niên hóa";
         }
     }
 
     private void PopulatePeriodGrid(ReportBatch batch)
     {
-        var rows = new List<PeriodRowModel>();
-        foreach (var period in batch.Periods)
+        static string Billions(decimal? value, StatementEvidence evidence)
+            => value.HasValue && evidence.UnitMultiplier > 0
+                ? (value.Value * evidence.UnitMultiplier.Value / 1_000_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")) : "—";
+        _periodRows = _currentSummaryRows.AsEnumerable().Reverse().Select(item => new PeriodRowModel
         {
-            var bs = batch.BalanceSheets.FirstOrDefault(b => b.Year == period.Year && b.Quarter == period.Quarter);
-            var inc = batch.IncomeStatements.FirstOrDefault(i => i.Year == period.Year && i.Quarter == period.Quarter);
-            rows.Add(new PeriodRowModel
-            {
-                Period = period.Label,
-                Kind = period.IsAnnual ? "Năm" : "Quý",
-                Revenue = inc != null ? DataExporter.FormatMoney(inc.NetRevenue) : "—",
-                Profit = inc != null ? DataExporter.FormatMoney(inc.ProfitAfterTax) : "—",
-                Assets = bs != null ? DataExporter.FormatMoney(bs.TotalAssets) : "—"
-            });
-        }
+            Period = item.PeriodLabel, Kind = item.Quarter == 0 ? "Năm" : "Quý",
+            Revenue = Billions(item.NetRevenue, item.IncomeEvidence), Profit = Billions(item.ProfitAfterTax, item.IncomeEvidence), Assets = Billions(item.TotalAssets, item.BalanceEvidence),
+            RevenueValue = item.NetRevenue * item.IncomeEvidence.UnitMultiplier,
+            ProfitValue = item.ProfitAfterTax * item.IncomeEvidence.UnitMultiplier,
+            AssetsValue = item.TotalAssets * item.BalanceEvidence.UnitMultiplier,
+            SortKey = new ReportPeriod(item.Year, item.Quarter).SortKey
+        }).ToList();
+        _recordPage = 0;
+        UpdateRecordViews();
+    }
 
-        GridPeriods.ItemsSource = new ObservableCollection<PeriodRowModel>(rows);
+    private void RecordFilter_Changed(object sender, RoutedEventArgs e)
+    {
+        _recordPage = 0;
+        UpdateRecordViews();
+    }
+
+    private void RecordSearch_Changed(object sender, TextChangedEventArgs e)
+    {
+        _recordPage = 0;
+        UpdateRecordViews();
+    }
+
+    private void DashboardRecords_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, DashboardRecords)) return;
+        _recordPage = 0;
+        UpdateRecordViews();
+    }
+
+    private void RecordPageSize_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        _recordPage = 0;
+        UpdateRecordViews();
+    }
+
+    private void RecordView_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: PeriodRowModel row } || _currentBatch == null) return;
+        var period = _currentBatch.Periods.Where(p => p.SortKey == row.SortKey).Select(p => (ReportPeriod?)p).FirstOrDefault();
+        if (period == null) return;
+        NavStatements.IsChecked = true;
+        SelectPeriod(period);
+    }
+
+    private void RecordPrev_Click(object sender, RoutedEventArgs e)
+    {
+        _recordPage = Math.Max(0, _recordPage - 1);
+        UpdateRecordViews();
+    }
+
+    private void RecordNext_Click(object sender, RoutedEventArgs e)
+    {
+        _recordPage++;
+        UpdateRecordViews();
+    }
+
+    private void UpdateRecordViews()
+    {
+        // These events also fire while XAML controls are still being constructed.
+        if (GridPeriods == null || GridLate == null || DashboardRecords == null || RecordPrev == null
+            || RecordNext == null || TxtRecordCount == null || TxtRecordPage == null || RecordSearch == null || RecordPageSize == null) return;
+        string query = RecordSearch.Text.Trim();
+        bool quarterly = RecordsQuarter?.IsChecked == true;
+        bool annual = RecordsYear?.IsChecked == true;
+        int pageSize = RecordPageSize.SelectedItem is ComboBoxItem option && int.TryParse(option.Tag?.ToString(), out int size) ? size : 20;
+        bool Match(string text) => query.Length == 0 || text.Contains(query, StringComparison.OrdinalIgnoreCase);
+        int total;
+        if (DashboardRecords.SelectedIndex == 1)
+        {
+            var rows = _lateRows.Where(r => (!quarterly || r.Quarter > 0) && (!annual || r.Quarter == 0)
+                && Match($"{r.Ticker} {r.Expected} {r.Status} {r.Detail}")).ToList();
+            total = rows.Count;
+            _recordPage = Math.Clamp(_recordPage, 0, Math.Max(0, (total - 1) / pageSize));
+            GridLate.ItemsSource = rows.Skip(_recordPage * pageSize).Take(pageSize).ToList();
+            TxtLateEmptyTitle.Text = _lateScanCompleted
+                ? _lateRows.Count > 0 ? "Không có báo cáo khớp bộ lọc" : "Không có báo cáo còn thiếu trong kỳ rà soát"
+                : "Chưa có kết quả rà soát";
+        }
+        else
+        {
+            var rows = _periodRows.Where(r => (!quarterly || r.Kind == "Quý") && (!annual || r.Kind == "Năm")
+                && Match($"{r.Period} {r.Kind} {SelectedTicker}")).ToList();
+            total = rows.Count;
+            _recordPage = Math.Clamp(_recordPage, 0, Math.Max(0, (total - 1) / pageSize));
+            GridPeriods.ItemsSource = rows.Skip(_recordPage * pageSize).Take(pageSize).ToList();
+        }
+        int pages = Math.Max(1, (total + pageSize - 1) / pageSize);
+        TxtRecordCount.Text = $"Tổng số: {total:N0} báo cáo";
+        TxtRecordPage.Text = $"{_recordPage + 1} / {pages}";
+        RecordPrev.IsEnabled = _recordPage > 0;
+        RecordNext.IsEnabled = _recordPage + 1 < pages;
     }
 
     private void RadRatioKind_Checked(object sender, RoutedEventArgs e)
@@ -610,78 +816,49 @@ public partial class MainWindow : Window
 
     private void PopulateRatios(ReportBatch batch, bool quarterly)
     {
-        var filter = new ReportPeriodFilter(quarterly ? PeriodType.Quarter : null, YearlyOnly: !quarterly);
-        var periods = batch.Periods.Where(filter.Accept).ToList();
-
-        var rows = new List<RatioRowModel>();
-        var byPeriod = new Dictionary<string, FinancialRatios>();
-        foreach (var period in periods)
+        var periods = _currentSummaryRows.Where(m => (m.Quarter > 0) == quarterly).ToList();
+        var metrics = new Dictionary<string, IReadOnlyDictionary<string, decimal?>>();
+        foreach (var item in periods)
         {
-            var bs = batch.BalanceSheets.FirstOrDefault(b => b.Year == period.Year && b.Quarter == period.Quarter);
-            var inc = batch.IncomeStatements.FirstOrDefault(i => i.Year == period.Year && i.Quarter == period.Quarter);
-            if (bs == null || inc == null) continue;
-            byPeriod[period.Label] = FinancialRatioCalculator.Compute(bs, inc);
+            var prior = _currentSummaryRows.FirstOrDefault(m => m.Year == item.Year - 1 && m.Quarter == item.Quarter);
+            metrics[item.PeriodLabel] = FinancialRatioCalculator.ComputeSummary(item, prior);
         }
-
-        var metrics = new (string Group, string Name, Func<FinancialRatios, string> Format, string Benchmark)[]
+        var rows = new List<RatioRowModel>();
+        foreach (var definition in FinancialRatioCalculator.SummaryDefinitions.Where(d => IncludeRatio(d.Key)))
         {
-            ("Sinh lời", "Biên lợi nhuận gộp", r => $"{r.GrossMargin:F2}%", "> 20% (Tốt)"),
-            ("Sinh lời", "Biên lợi nhuận ròng", r => $"{r.NetMargin:F2}%", "> 10% (Tốt)"),
-            ("Sinh lời", "ROE", r => $"{r.ROE:F2}%", "> 15% (Rất tốt)"),
-            ("Sinh lời", "ROA", r => $"{r.ROA:F2}%", "> 7% (Tốt)"),
-            ("Thanh khoản", "Thanh toán hiện hành", r => $"{r.CurrentRatio:F2}x", ">= 1.5x"),
-            ("Thanh khoản", "Thanh toán nhanh", r => $"{r.QuickRatio:F2}x", ">= 1.0x"),
-            ("Thanh khoản", "Hệ số tiền mặt", r => $"{r.CashRatio:F2}x", ">= 0.5x"),
-            ("Đòn bẩy", "Nợ vay / Vốn CSH", r => $"{r.DebtToEquity:F2}x", "< 1.0x"),
-            ("Đòn bẩy", "Đòn bẩy tài chính", r => $"{r.FinancialLeverage:F2}x", "< 2.5x"),
-            ("DuPont", "1. Biên lợi nhuận ròng", r => $"{r.NetMargin:F2}%", "Đòn bẩy lợi nhuận"),
-            ("DuPont", "2. Vòng quay tài sản", r => $"{r.AssetTurnover:F2}x", "Hiệu suất tài sản"),
-            ("DuPont", "3. Đòn bẩy tài chính", r => $"{r.FinancialLeverage:F2}x", "Khuếch đại ROE"),
-            ("Rủi ro", "Altman Z-Score", r => $"{r.AltmanZScore:F2}", "> 2.99 (Vùng Xanh)")
-        };
-
-        foreach (var (group, name, format, benchmark) in metrics)
-        {
-            var row = new RatioRowModel { Group = group, Name = name, Benchmark = benchmark };
+            var row = new RatioRowModel { Group = definition.Unit == "%" ? "Tỷ lệ" : "Hệ số", Name = definition.Label, Benchmark = definition.Unit };
             foreach (var period in periods)
             {
-                row.Values[period.Label] = byPeriod.TryGetValue(period.Label, out var r) ? format(r) : "—";
+                var value = metrics[period.PeriodLabel][definition.Key];
+                row.Values[period.PeriodLabel] = value?.ToString(definition.Unit == "%" ? "P2" : "N2", CultureInfo.GetCultureInfo("vi-VN")) ?? "—";
             }
             rows.Add(row);
         }
-
-        GridRatios.Columns.Clear();
-        GridRatios.Columns.Add(new DataGridTextColumn { Header = "Nhóm", Binding = new System.Windows.Data.Binding(nameof(RatioRowModel.Group)), Width = 105 });
-        GridRatios.Columns.Add(new DataGridTextColumn { Header = "Chỉ số", Binding = new System.Windows.Data.Binding(nameof(RatioRowModel.Name)), Width = 210 });
+        GridRatios.Columns.Clear(); GridRatios.FrozenColumnCount = 2;
+        GridRatios.Columns.Add(new DataGridTextColumn { Header = "Chỉ số tài chính", Binding = new System.Windows.Data.Binding(nameof(RatioRowModel.Name)), Width = 265 });
+        GridRatios.Columns.Add(new DataGridTextColumn { Header = "ĐVT", Binding = new System.Windows.Data.Binding(nameof(RatioRowModel.Benchmark)), Width = 70 });
         foreach (var period in periods)
-        {
-            string label = period.Label;
-            GridRatios.Columns.Add(new DataGridTextColumn
-            {
-                Header = label,
-                Binding = new System.Windows.Data.Binding($"Values[{label}]"),
-                Width = new DataGridLength(1, DataGridLengthUnitType.Star)
-            });
-        }
-        GridRatios.Columns.Add(new DataGridTextColumn { Header = "Chuẩn tham chiếu", Binding = new System.Windows.Data.Binding(nameof(RatioRowModel.Benchmark)), Width = 150 });
-
-        GridRatios.ItemsSource = new ObservableCollection<RatioRowModel>(rows);
+            GridRatios.Columns.Add(new DataGridTextColumn { Header = period.PeriodLabel, Binding = new System.Windows.Data.Binding($"Values[{period.PeriodLabel}]"), Width = 135, ElementStyle = (Style)FindResource("NumericCell") });
+        GridRatios.ItemsSource = periods.Count == 0 ? null : rows;
     }
 
     // ================= NỘP CHẬM / NỘP BÙ =================
 
     private async Task RefreshLateFilingsAsync()
     {
-        var lags = await _downloader.DetectLateFilingsAsync(DateTime.Now);
-        GridLate.ItemsSource = new ObservableCollection<LateRowModel>(lags.Select(l => new LateRowModel
+        var lags = await _downloader.DetectLateFilingsAsync(FilingCalendar.VietnamNow);
+        _lateRows = lags.Select(l => new LateRowModel
         {
             Ticker = l.Ticker,
             Expected = l.ExpectedPeriod.Label,
+            Quarter = l.ExpectedPeriod.Quarter,
             Deadline = l.Deadline.ToString("dd/MM/yyyy"),
             Status = l.Status,
             DaysLate = l.DaysLate > 0 ? $"{l.DaysLate} ngày" : "—",
             Detail = l.Detail
-        }));
+        }).ToList();
+        _lateScanCompleted = true;
+        UpdateRecordViews();
 
         if (lags.Count > 0)
         {
@@ -732,8 +909,8 @@ public partial class MainWindow : Window
             TxtDocType.Text = parsed.IsScannedPdf ? "Bản scan — cần OCR" : "Digital PDF (text layer)";
 
             BorderAuditVerdict.Background = parsed.AuditReport?.Status == Core.Domain.IntegrityStatus.Balanced
-                ? new SolidColorBrush(Color.FromRgb(12, 42, 34))
-                : new SolidColorBrush(Color.FromRgb(46, 16, 27));
+                ? new SolidColorBrush(Color.FromRgb(237, 246, 241))
+                : new SolidColorBrush(Color.FromRgb(252, 239, 241));
             TxtAuditStatus.Text = parsed.AuditReport?.Status switch
             {
                 Core.Domain.IntegrityStatus.Balanced => "✔ CÂN ĐỐI HOÀN HẢO",
@@ -749,7 +926,8 @@ public partial class MainWindow : Window
                 ? BuildRows(StandardBctcMapper.MapBalanceSheetRows(parsed.BalanceSheet))
                 : parsed.IncomeStatement != null
                     ? BuildRows(StandardBctcMapper.MapIncomeStatementRows(parsed.IncomeStatement))
-                    : BuildRows(StandardBctcMapper.MapCashFlowRows(parsed.CashFlowStatement!));
+                    : parsed.CashFlowStatement != null ? BuildRows(StandardBctcMapper.MapCashFlowRows(parsed.CashFlowStatement))
+                    : new ObservableCollection<FinancialRowModel>();
             GridPdfItems.ItemsSource = rows;
             BuildFixedSeriesColumns(GridPdfItems, 360);
 
@@ -762,6 +940,7 @@ public partial class MainWindow : Window
             var result = await _digitalizer.DigitalizeFileAsync(path);
             if (result.IsDigitalized)
             {
+                await _digitalizer.RefreshMasterWorkbookAsync(_lifetime.Token);
                 Log($"[Số hóa PDF] {result.Message}");
                 await RefreshAfterDigitalizeAsync(result.Ticker);
             }
@@ -786,6 +965,7 @@ public partial class MainWindow : Window
 
             Log($"[Số hóa thư mục] {message}");
             SetStatus(message);
+            TxtFolderScanSummary.Text = message;
             await RefreshAfterDigitalizeAsync(SelectedTicker);
         }
         catch (Exception ex)
@@ -817,7 +997,7 @@ public partial class MainWindow : Window
             }
 
             bool quarterly = batch.BalanceSheets.Any(b => b.Quarter > 0);
-            string dir = _storage.GetExtractedDirectory(quarterly);
+            string dir = _storage.GetTickerExportsDirectory(ticker, quarterly);
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, $"{ticker}_BCTC_DayDu_{(quarterly ? "Quy" : "Nam")}.xlsx");
             await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, path);
@@ -842,7 +1022,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            string dir = _storage.GetExtractedDirectory(batch.BalanceSheets.Any(b => b.Quarter > 0));
+            string dir = _storage.GetTickerExportsDirectory(ticker, batch.BalanceSheets.Any(b => b.Quarter > 0));
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, $"{ticker}_BCTC_ChuoiKy.csv");
             await DataExporter.ExportTickerSeriesCsvAsync(ticker, batch, path);
@@ -867,7 +1047,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            string dir = _storage.GetExtractedDirectory(batch.BalanceSheets.Any(b => b.Quarter > 0));
+            string dir = _storage.GetTickerExportsDirectory(ticker, batch.BalanceSheets.Any(b => b.Quarter > 0));
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, $"{ticker}_BCTC_Dataset.json");
             await DataExporter.ExportTickerBatchJsonAsync(batch, path);
@@ -886,61 +1066,20 @@ public partial class MainWindow : Window
         {
             string dir = _storage.ExtractedDirectory;
             Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, "BCTC_TongHop_ToanDanhMuc.csv");
+            string path = Path.Combine(dir, "BCTC_TongHop_ToanDanhMuc.xlsx");
 
-            var rows = new List<MarketSummaryItem>();
-            foreach (var ticker in _tickers)
-            {
-                var batch = await _database.GetReportBatchAsync(ticker);
-                var bs = batch.BalanceSheets.LastOrDefault();
-                if (bs == null) continue;
-                var inc = batch.IncomeStatements.LastOrDefault(i => i.Year == bs.Year && i.Quarter == bs.Quarter);
-                var cf = batch.CashFlows.LastOrDefault(c => c.Year == bs.Year && c.Quarter == bs.Quarter);
-
-                rows.Add(new MarketSummaryItem
-                {
-                    Ticker = ticker,
-                    CompanyName = ticker,
-                    Year = bs.Year,
-                    TotalAssets = bs.TotalAssets,
-                    Liabilities = bs.Liabilities,
-                    Equity = bs.Equity,
-                    TotalResources = bs.TotalResources,
-                    CashAndEquivalents = bs.CashAndEquivalents,
-                    Inventories = bs.Inventories,
-                    ShortTermAssets = bs.ShortTermAssets,
-                    LongTermAssets = bs.LongTermAssets,
-                    FixedAssets = bs.FixedAssets,
-                    ShortTermDebt = bs.ShortTermDebt,
-                    LongTermDebt = bs.LongTermDebt,
-                    ShareCapital = bs.ShareCapital,
-                    UndistributedEarnings = bs.UndistributedEarnings,
-                    NetRevenue = inc?.NetRevenue ?? 0m,
-                    CostOfGoodsSold = inc?.CostOfGoodsSold ?? 0m,
-                    GrossProfit = inc?.GrossProfit ?? 0m,
-                    OperatingProfit = inc?.OperatingProfit ?? 0m,
-                    ProfitBeforeTax = inc?.ProfitBeforeTax ?? 0m,
-                    ProfitAfterTax = inc?.ProfitAfterTax ?? 0m,
-                    BasicEarningsPerShare = inc?.BasicEarningsPerShare ?? 0m,
-                    OperatingCashFlow = cf?.OperatingCashFlow ?? 0m,
-                    InvestingCashFlow = cf?.InvestingCashFlow ?? 0m,
-                    FinancingCashFlow = cf?.FinancingCashFlow ?? 0m,
-                    NetCashFlow = cf?.NetCashFlow ?? 0m,
-                    EndingCash = cf?.EndingCash ?? 0m
-                });
-            }
+            var allowed = _tickers.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var rows = (await _database.GetMarketSummaryItemsAsync()).Where(m => allowed.Contains(m.Ticker)).ToList();
 
             await DataExporter.ExportMarketSummaryWorkbookAsync(rows, Path.ChangeExtension(path, ".xlsx"));
-            Log($"[Xuất tổng hợp] {rows.Count:N0} mã → {Path.ChangeExtension(path, ".xlsx")}");
-            SetStatus($"Đã xuất Excel tổng hợp toàn bộ danh mục ({rows.Count:N0} mã).");
+            Log($"[Xuất tổng hợp] {rows.Select(m => m.Ticker).Distinct().Count():N0} mã / {rows.Count:N0} kỳ → {Path.ChangeExtension(path, ".xlsx")}");
+            SetStatus($"Đã xuất Excel tổng hợp Quý/Năm, lịch sử và chỉ số tài chính ({rows.Count:N0} dòng kỳ).");
         }
         catch (Exception ex)
         {
             Log($"[Lỗi xuất tổng hợp] {ex.Message}");
         }
     }
-
-    // ================= TIỆN ÍCH =================
 
     private async Task RefreshWatchlistStatsAsync()
     {
@@ -981,6 +1120,9 @@ public partial class MainWindow : Window
 
 public class FinancialRowModel
 {
+    public bool IsTotal { get; set; }
+    public int Level { get; set; } = 1;
+    public Thickness Indent => new(Math.Max(0, Level - 1) * 12, 0, 0, 0);
     public string ItemName { get; set; } = string.Empty;
     public string ItemCode { get; set; } = string.Empty;
     public string Note { get; set; } = string.Empty;
@@ -992,6 +1134,11 @@ public class FinancialRowModel
 
 public class PeriodRowModel
 {
+    public decimal? RevenueValue { get; set; }
+    public decimal? ProfitValue { get; set; }
+    public decimal? AssetsValue { get; set; }
+    public int SortKey { get; set; }
+    public bool IsTotal => false;
     public string Period { get; set; } = string.Empty;
     public string Kind { get; set; } = string.Empty;
     public string Revenue { get; set; } = string.Empty;
@@ -1001,6 +1148,7 @@ public class PeriodRowModel
 
 public class RatioRowModel
 {
+    public bool IsTotal => false;
     public string Group { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Benchmark { get; set; } = string.Empty;
@@ -1009,6 +1157,8 @@ public class RatioRowModel
 
 public class LateRowModel
 {
+    public int Quarter { get; set; }
+    public bool IsTotal => false;
     public string Ticker { get; set; } = string.Empty;
     public string Expected { get; set; } = string.Empty;
     public string Deadline { get; set; } = string.Empty;
@@ -1019,6 +1169,7 @@ public class LateRowModel
 
 public class JobRowModel
 {
+    public bool IsTotal => false;
     public string Preset { get; set; } = string.Empty;
     public string Mode { get; set; } = string.Empty;
     public string Tickers { get; set; } = string.Empty;

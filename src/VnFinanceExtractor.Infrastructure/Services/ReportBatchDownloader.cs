@@ -19,7 +19,7 @@ namespace VnFinanceExtractor.Infrastructure.Services;
 public class ReportBatchDownloader
 {
     public const int EarliestHistoryYear = 2009;   // Giai đoạn BCTC điện tử đáng tin cậy trên thị trường
-    public const int DefaultHistoryLookbackYears = 15;
+    public const int DefaultHistoryLookbackYears = 0; // 0 = full history from EarliestHistoryYear, only on explicit request.
 
     private readonly IVnStockApiClient _client;
     private readonly SqliteDatabase _database;
@@ -95,14 +95,18 @@ public class ReportBatchDownloader
                 var periods = new List<ReportPeriod>();
                 for (int y = currentYear; periods.Count < 5 && y >= EarliestHistoryYear; y--)
                 {
-                    periods.Insert(0, new ReportPeriod(y, 0));
+                    var period = new ReportPeriod(y, 0);
+                    if (period.EndOfPeriodDate <= asOf.Date) periods.Insert(0, period);
                 }
-                return new PeriodPlan(PeriodType.Year, periods, $"5 năm gần nhất ({periods[0].Year} → {periods[^1].Year})");
+                string description = periods.Count == 0
+                    ? "Chưa có năm tài chính hoàn tất trong phạm vi lịch sử"
+                    : $"{periods.Count} năm gần nhất ({periods[0].Year} → {periods[^1].Year})";
+                return new PeriodPlan(PeriodType.Year, periods, description);
             }
 
             case DownloadPreset.FullHistory:
             {
-                int fromYear = Math.Max(EarliestHistoryYear, currentYear - historyLookbackYears + 1);
+                int fromYear = historyLookbackYears > 0 ? Math.Max(EarliestHistoryYear, currentYear - historyLookbackYears + 1) : EarliestHistoryYear;
                 var periods = new List<ReportPeriod>();
                 for (int y = fromYear; y <= currentYear; y++)
                 {
@@ -140,6 +144,7 @@ public class ReportBatchDownloader
         IProgress<BatchProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var stopwatch = Stopwatch.StartNew();
         var summary = new BatchDownloadSummary();
 
@@ -166,7 +171,13 @@ public class ReportBatchDownloader
         }
 
         var universe = selected.Where(allowed.Contains).ToList();
-        if (universe.Count == 0) universe = allowed.OrderBy(t => t, StringComparer.Ordinal).ToList();
+        if (selected.Count == 0) universe = allowed.OrderBy(t => t, StringComparer.Ordinal).ToList();
+        if (universe.Count == 0)
+        {
+            stopwatch.Stop();
+            summary.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
+            return summary;
+        }
 
         var plan = BuildPlan(preset, asOf, historyLookbackYears);
         LastPlanDescription = plan.Description;
@@ -186,6 +197,10 @@ public class ReportBatchDownloader
                     summary.Errors.Add(pdfResult.Message);
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 summary.Errors.Add($"Số hóa PDF thất bại: {ex.Message}");
@@ -201,7 +216,6 @@ public class ReportBatchDownloader
             CancellationToken = cancellationToken
         };
 
-        var ticksersWithExistingData = await _database.GetTickersWithDataAsync();
         string latestLabel = FilingCalendar.LatestPublished(asOf).ShortLabel;
 
         await Parallel.ForEachAsync(companies, parallelOptions, async (company, ct) =>
@@ -253,12 +267,10 @@ public class ReportBatchDownloader
                     else Interlocked.Increment(ref quarterlyCount);
                 }
 
-                ticksersWithExistingData.Add(company.Ticker);
-
                 // Xuất Excel tổng hợp chuỗi kỳ cho mã (tách thư mục bctc_quy / bctc_nam)
                 try
                 {
-                    string exportDir = _storageConfig.GetExtractedDirectory(plan.Kind == PeriodType.Quarter);
+                    string exportDir = _storageConfig.GetTickerExportsDirectory(company.Ticker, plan.Kind == PeriodType.Quarter);
                     Directory.CreateDirectory(exportDir);
                     string fileName = $"{company.Ticker}_BCTC_DayDu_{(plan.Kind == PeriodType.Quarter ? "Quy" : "Nam")}.xlsx";
                     string path = Path.Combine(exportDir, fileName);
@@ -332,25 +344,11 @@ public class ReportBatchDownloader
             saved,
             $"OK={withData}, rỗng={withoutData}, lỗi={failed}");
 
-        // Dựng lại tệp Excel chuỗi kỳ cho các mã đã có dữ liệu (kể cả khi lượt này bỏ qua do đã có sẵn).
-        try
-        {
-            int rebuilt = await RebuildExportsAsync(universe, cancellationToken);
-            exported = Math.Max(exported, rebuilt);
-        }
-        catch (Exception ex)
-        {
-            summary.Errors.Add($"Dựng lại Excel: {ex.Message}");
-        }
-
-        summary.ExportedWorkbooks = exported;
-
         return summary;
     }
 
     /// <summary>
-    /// Tự động tải trong mùa báo cáo tài chính: nếu đang trong mùa thì tải KỲ MỚI NHẤT,
-    /// ngoài mùa thì bỏ qua hoàn toàn (không gọi API, không tốn thời gian).
+    /// Tự động tìm PDF thật trong mùa công bố; ngoài mùa chỉ kiểm tra các mã/kỳ quá hạn còn thiếu.
     /// </summary>
     public async Task<(BatchDownloadSummary? Summary, string Message)> RunSeasonalAutoSyncAsync(
         DateTime asOf,
@@ -358,26 +356,13 @@ public class ReportBatchDownloader
         IProgress<BatchProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        var season = FilingCalendar.GetSeason(asOf);
-        if (season == FilingCalendar.ReportingSeason.OffSeason)
-        {
-            var next = FilingCalendar.NextAutoCheck(asOf);
-            string message = $"{FilingCalendar.GetSeasonLabel(asOf)}. Tự động bỏ qua, lần kiểm tra kế tiếp: {next:dd/MM/yyyy HH:mm}.";
-            await _database.LogSyncJobAsync("SEASON", "AUTO", FilingCalendar.LatestPublished(asOf).Code, DateTime.UtcNow, 0, 0, $"SKIP: {message}");
-            return (null, message);
-        }
-
-        var summary = await DownloadAsync(
-            DownloadPreset.LatestSeason,
-            SymbolUniverse.Load(_storageConfig).Tickers,
-            asOf,
-            maxDegreeOfParallelism,
-            mode: "AUTO",
-            progress: progress,
-            cancellationToken: cancellationToken);
-
-        string raceMessage = $"{FilingCalendar.GetSeasonLabel(asOf)} — tự động tải kỳ mới nhất: {summary.NewlySavedPeriods} kỳ mới, {summary.SkippedExistingPeriods} kỳ đã có.";
-        return (summary, raceMessage);
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
+        var service = new AutomaticReportService(_storageConfig, _database, _digitalizer, new PublicReportPdfSource(http));
+        var result = await service.RunAsync(asOf, ct: cancellationToken);
+        var summary = new BatchDownloadSummary { TotalTickers = result.CheckedTickers, FailedTickers = result.FailedTickers };
+        summary.Errors.AddRange(result.Messages);
+        return (summary, $"Đã kiểm tra {result.CheckedTickers} mã còn thiếu, tải {result.DownloadedFiles} PDF, số hóa {result.ConvertedFiles} tệp.");
     }
 
     /// <summary>
@@ -416,7 +401,7 @@ public class ReportBatchDownloader
             if (batch.PeriodCount == 0) continue;
 
             bool hasQuarterly = batch.BalanceSheets.Any(b => b.Quarter > 0);
-            string exportDir = _storageConfig.GetExtractedDirectory(hasQuarterly);
+            string exportDir = _storageConfig.GetTickerExportsDirectory(ticker, hasQuarterly);
             Directory.CreateDirectory(exportDir);
             string path = Path.Combine(exportDir, $"{ticker}_BCTC_DayDu_{(hasQuarterly ? "Quy" : "Nam")}.xlsx");
             await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, path);

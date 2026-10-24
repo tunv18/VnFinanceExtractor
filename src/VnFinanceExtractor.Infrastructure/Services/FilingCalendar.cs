@@ -76,22 +76,52 @@ public static class FilingCalendar
         return periods.Count > 0 ? periods[^1] : new ReportPeriod(asOf.Year - 1, 0);
     }
 
+    /// <summary>All publication windows currently open, including overlapping annual/Q1 windows.</summary>
+    public static List<ReportPeriod> ActivePeriods(DateTime asOf)
+    {
+        var periods = new List<ReportPeriod>();
+        for (int year = asOf.Year - 1; year <= asOf.Year; year++)
+        {
+            for (int quarter = 0; quarter <= 4; quarter++)
+            {
+                var period = new ReportPeriod(year, quarter);
+                var window = GetWindow(period);
+                if (period.EndOfPeriodDate < asOf.Date && window.Opens <= asOf.Date && asOf.Date <= window.Closes)
+                    periods.Add(period);
+            }
+        }
+        return periods.OrderBy(p => p.SortKey).ToList();
+    }
+
+    public static ReportPeriod CurrentPeriod(DateTime asOf)
+        => ActivePeriods(asOf).LastOrDefault(LatestPublished(asOf));
+
     public static ReportingSeason GetSeason(DateTime asOf)
     {
-        var period = LatestPublished(asOf);
-        var window = GetWindow(period);
-        DateTime today = asOf.Date;
-
-        if (today >= window.Opens && today <= window.Due) return ReportingSeason.SeasonCollecting;
-        if (today > window.Due && today <= window.Closes && today <= window.Due.AddDays(GraceDaysAfterDue)) return ReportingSeason.SeasonOverdue;
-        return ReportingSeason.OffSeason;
+        var active = ActivePeriods(asOf);
+        if (active.Count == 0) return ReportingSeason.OffSeason;
+        return active.Any(p => asOf.Date <= GetWindow(p).Due)
+            ? ReportingSeason.SeasonCollecting : ReportingSeason.SeasonOverdue;
     }
+
+    /// <summary>Open windows plus overdue reports within the default 8 quarters / 5 years; never full history.</summary>
+    public static List<ReportPeriod> AutomaticPeriods(DateTime asOf)
+        => ActivePeriods(asOf).Concat(
+            ReportBatchDownloader.BuildPlan(DownloadPreset.Latest8Quarters, asOf).Periods
+            .Concat(ReportBatchDownloader.BuildPlan(DownloadPreset.Latest5Years, asOf).Periods)
+            .Where(p => GetWindow(p).Due < asOf.Date))
+            .Distinct().OrderBy(p => p.SortKey).ToList();
+
+    public static TimeSpan AutoScanInterval(DateTime asOf)
+        => TimeSpan.FromHours(IsInSeason(asOf) ? 6 : 24);
+
+    public static DateTime VietnamNow => DateTime.UtcNow.AddHours(7);
 
     public static bool IsInSeason(DateTime asOf) => GetSeason(asOf) != ReportingSeason.OffSeason;
 
     public static string GetSeasonLabel(DateTime asOf)
     {
-        var period = LatestPublished(asOf);
+        var period = CurrentPeriod(asOf);
         var window = GetWindow(period);
         return GetSeason(asOf) switch
         {
@@ -113,21 +143,11 @@ public static class FilingCalendar
             return asOf.AddHours(Math.Clamp(inSeasonIntervalHours, 1, 72));
         }
 
-        var latest = LatestPublished(asOf);
-        var currentWindow = GetWindow(latest);
-        DateTime nextOpen = currentWindow.Quarter >= 4
-            ? new DateTime(latest.Year + 1, 4, 10)
-            : Inc(currentWindow.Quarter);
-
-        // Cửa sổ kế tiếp: Q1 -> Q2 -> Q3 -> (Q4 + Năm của năm kế tiếp)
-        DateTime Inc(int quarter) => quarter switch
-        {
-            1 => new DateTime(latest.Year, 7, 10),
-            2 => new DateTime(latest.Year, 10, 10),
-            _ => new DateTime(latest.Year + 1, 1, 5)
-        };
-
-        return nextOpen > asOf.Date ? nextOpen.Date.AddHours(8) : asOf.AddHours(24);
+        var nextOpen = Enumerable.Range(asOf.Year - 1, 3)
+            .SelectMany(year => Enumerable.Range(0, 5).Select(q => GetWindow(new ReportPeriod(year, q)).Opens.Date.AddHours(8)))
+            .Where(open => open > asOf).Min();
+        // A daily check still allows late filings to be found outside the main season.
+        return new[] { nextOpen, asOf.Add(AutoScanInterval(asOf)) }.Min();
     }
 
     /// <summary>

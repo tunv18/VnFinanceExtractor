@@ -5,7 +5,6 @@ using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Core.Validation;
-using VnFinanceExtractor.Infrastructure.Clients;
 
 namespace VnFinanceExtractor.Infrastructure.Parsers;
 
@@ -134,7 +133,7 @@ public class PdfFinancialParser
 
     public static void DetectMetadataFromFileName(string filePath, PdfExtractionResult result)
     {
-        string fileName = Path.GetFileNameWithoutExtension(filePath).ToUpperInvariant();
+        string fileName = Path.GetFileNameWithoutExtension(filePath).ToUpperInvariant().Replace('_', ' ');
 
         // 1. Nhận diện Quý (vd: Q3, QUY 3, Q.3, Q3.2026)
         var qMatch = Regex.Match(fileName, @"Q(?:UY)?[\s._-]*([1-4])");
@@ -193,7 +192,6 @@ public class PdfFinancialParser
             }
         }
 
-        if (result.DetectedYear == 0) result.DetectedYear = DateTime.Now.Year;
         if (string.IsNullOrEmpty(result.DetectedTicker)) result.DetectedTicker = Path.GetFileNameWithoutExtension(result.FilePath).ToUpperInvariant();
     }
 
@@ -213,6 +211,7 @@ public class PdfFinancialParser
 
         var bs = new BalanceSheet
         {
+            Evidence = ReadEvidence(bsPages),
             Ticker = result.DetectedTicker,
             Year = result.DetectedYear,
             Quarter = result.DetectedQuarter
@@ -226,10 +225,6 @@ public class PdfFinancialParser
             }
         }
 
-        if (bs.UndistributedEarnings == 0 && bs.Equity > bs.ShareCapital)
-        {
-            bs.UndistributedEarnings = bs.Equity - bs.ShareCapital - bs.SharePremium;
-        }
 
         return bs;
     }
@@ -243,95 +238,95 @@ public class PdfFinancialParser
 
         if (norm.Contains(" 100 ") || (norm.Contains("TAI SAN NGAN HAN") && !norm.Contains("KHAC")))
         {
-            if (bs.ShortTermAssets == 0) bs.ShortTermAssets = value.Value;
+            if (bs.ShortTermAssets == 0) { bs.ShortTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermAssets)); }
         }
         else if (norm.Contains(" 110 ") || norm.Contains("TIEN VA TUONG DUONG TIEN") || norm.Contains("TIEN VA CAC KHOAN TUONG DUONG TIEN"))
         {
-            if (bs.CashAndEquivalents == 0) bs.CashAndEquivalents = value.Value;
+            if (bs.CashAndEquivalents == 0) { bs.CashAndEquivalents = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.CashAndEquivalents)); }
         }
         else if (norm.Contains(" 120 ") || norm.Contains("DAU TU TAI CHINH NGAN HAN"))
         {
-            if (bs.ShortTermInvestments == 0) bs.ShortTermInvestments = value.Value;
+            if (bs.ShortTermInvestments == 0) { bs.ShortTermInvestments = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermInvestments)); }
         }
         else if (norm.Contains(" 130 ") || norm.Contains("CAC KHOAN PHAI THU NGAN HAN"))
         {
-            if (bs.ShortTermReceivables == 0) bs.ShortTermReceivables = value.Value;
+            if (bs.ShortTermReceivables == 0) { bs.ShortTermReceivables = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermReceivables)); }
         }
         else if (norm.Contains(" 140 ") || norm.Contains("HANG TON KHO"))
         {
-            if (bs.Inventories == 0) bs.Inventories = value.Value;
+            if (bs.Inventories == 0) { bs.Inventories = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.Inventories)); }
         }
         else if (norm.Contains(" 150 ") || norm.Contains(" 160 ") || norm.Contains("TAI SAN NGAN HAN KHAC") || norm.Contains("TAI SAN SINH HOC NGAN HAN"))
         {
-            if (bs.OtherShortTermAssets == 0) bs.OtherShortTermAssets = value.Value;
+            if (bs.OtherShortTermAssets == 0) { bs.OtherShortTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.OtherShortTermAssets)); }
         }
         else if (norm.Contains(" 200 ") || (norm.Contains("TAI SAN DAI HAN") && !norm.Contains("KHAC")))
         {
-            if (bs.LongTermAssets == 0) bs.LongTermAssets = value.Value;
+            if (bs.LongTermAssets == 0) { bs.LongTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermAssets)); }
         }
         else if (norm.Contains(" 210 ") || norm.Contains("PHAI THU DAI HAN"))
         {
-            if (bs.LongTermReceivables == 0) bs.LongTermReceivables = value.Value;
+            if (bs.LongTermReceivables == 0) { bs.LongTermReceivables = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermReceivables)); }
         }
         else if (norm.Contains(" 220 ") || norm.Contains("TAI SAN CO DINH"))
         {
-            if (bs.FixedAssets == 0) bs.FixedAssets = value.Value;
+            if (bs.FixedAssets == 0) { bs.FixedAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.FixedAssets)); }
         }
         else if (norm.Contains(" 240 ") || norm.Contains("CHI PHI XAY DUNG CO BAN DO DANG") || norm.Contains("TAI SAN DO DANG DAI HAN"))
         {
-            if (bs.LongTermInProgressAssets == 0) bs.LongTermInProgressAssets = value.Value;
+            if (bs.LongTermInProgressAssets == 0) { bs.LongTermInProgressAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermInProgressAssets)); }
         }
         else if (norm.Contains(" 250 ") || norm.Contains("DAU TU TAI CHINH DAI HAN"))
         {
-            if (bs.LongTermInvestments == 0) bs.LongTermInvestments = value.Value;
+            if (bs.LongTermInvestments == 0) { bs.LongTermInvestments = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermInvestments)); }
         }
         else if (norm.Contains(" 260 ") || norm.Contains(" 270 ") && norm.Contains("TAI SAN DAI HAN KHAC"))
         {
-            if (bs.OtherLongTermAssets == 0) bs.OtherLongTermAssets = value.Value;
+            if (bs.OtherLongTermAssets == 0) { bs.OtherLongTermAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.OtherLongTermAssets)); }
         }
         else if (norm.Contains(" 280 ") || norm.Contains(" 270 ") || norm.Contains("TONG CONG TAI SAN"))
         {
-            if (bs.TotalAssets == 0) bs.TotalAssets = value.Value;
+            if (bs.TotalAssets == 0) { bs.TotalAssets = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalAssets)); }
         }
         else if (norm.Contains(" 300 ") || norm.Contains("NO PHAI TRA"))
         {
-            if (bs.Liabilities == 0) bs.Liabilities = value.Value;
+            if (bs.Liabilities == 0) { bs.Liabilities = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.Liabilities)); }
         }
         else if (norm.Contains(" 310 ") || norm.Contains("NO NGAN HAN"))
         {
-            if (bs.ShortTermLiabilities == 0) bs.ShortTermLiabilities = value.Value;
+            if (bs.ShortTermLiabilities == 0) { bs.ShortTermLiabilities = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermLiabilities)); }
         }
         else if (norm.Contains(" 320 ") || norm.Contains(" 321 ") || norm.Contains("VAY VA NO THUE TAI CHINH NGAN HAN"))
         {
-            if (bs.ShortTermDebt == 0) bs.ShortTermDebt = value.Value;
+            if (bs.ShortTermDebt == 0) { bs.ShortTermDebt = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShortTermDebt)); }
         }
         else if (norm.Contains(" 330 ") || norm.Contains("NO DAI HAN"))
         {
-            if (bs.LongTermLiabilities == 0) bs.LongTermLiabilities = value.Value;
+            if (bs.LongTermLiabilities == 0) { bs.LongTermLiabilities = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermLiabilities)); }
         }
         else if (norm.Contains(" 338 ") || norm.Contains(" 339 ") || norm.Contains("VAY VA NO THUE TAI CHINH DAI HAN"))
         {
-            if (bs.LongTermDebt == 0) bs.LongTermDebt = value.Value;
+            if (bs.LongTermDebt == 0) { bs.LongTermDebt = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.LongTermDebt)); }
         }
         else if (norm.Contains(" 400 ") || norm.Contains("VON CHU SO HUU"))
         {
-            if (bs.Equity == 0) bs.Equity = value.Value;
+            if (bs.Equity == 0) { bs.Equity = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.Equity)); }
         }
         else if (norm.Contains(" 411 ") || norm.Contains("VON GOP CUA CHU SO HUU"))
         {
-            if (bs.ShareCapital == 0) bs.ShareCapital = value.Value;
+            if (bs.ShareCapital == 0) { bs.ShareCapital = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.ShareCapital)); }
         }
         else if (norm.Contains(" 412 ") || norm.Contains("THANG DU VON CO PHAN") || norm.Contains("THANG DU VON"))
         {
-            if (bs.SharePremium == 0) bs.SharePremium = value.Value;
+            if (bs.SharePremium == 0) { bs.SharePremium = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.SharePremium)); }
         }
         else if (norm.Contains(" 420 ") || norm.Contains(" 421 ") || norm.Contains("LOI NHUAN SAU THUE CHUA PHAN PHOI") || norm.Contains("LNST CHUA PHAN PHOI"))
         {
-            if (bs.UndistributedEarnings == 0) bs.UndistributedEarnings = value.Value;
+            if (bs.UndistributedEarnings == 0) { bs.UndistributedEarnings = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.UndistributedEarnings)); }
         }
         else if (norm.Contains(" 440 ") || norm.Contains("TONG CONG NGUON VON"))
         {
-            if (bs.TotalResources == 0) bs.TotalResources = value.Value;
+            if (bs.TotalResources == 0) { bs.TotalResources = value.Value; bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalResources)); }
         }
     }
 
@@ -346,6 +341,7 @@ public class PdfFinancialParser
 
         var inc = new IncomeStatement
         {
+            Evidence = ReadEvidence(isPages),
             Ticker = result.DetectedTicker,
             Year = result.DetectedYear,
             Quarter = result.DetectedQuarter
@@ -361,43 +357,43 @@ public class PdfFinancialParser
                 string norm = RemoveDiacritics(line).ToUpperInvariant();
 
                 if (norm.Contains(" 01 ") || norm.Contains("DOANH THU BAN HANG VA CUNG CAP DICH VU") || norm.Contains("DOANH THU BAN HANG"))
-                    inc.GrossRevenue = value.Value;
+                    { inc.GrossRevenue = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.GrossRevenue)); }
                 else if (norm.Contains(" 02 ") || norm.Contains("CAC KHOAN GIAM TRU DOANH THU") || norm.Contains("GIAM TRU DOANH THU"))
-                    inc.RevenueDeductions = value.Value;
+                    { inc.RevenueDeductions = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.RevenueDeductions)); }
                 else if (norm.Contains(" 10 ") || norm.Contains("DOANH THU THUAN"))
-                    inc.NetRevenue = value.Value;
+                    { inc.NetRevenue = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.NetRevenue)); }
                 else if (norm.Contains(" 11 ") || norm.Contains("GIA VON HANG BAN"))
-                    inc.CostOfGoodsSold = value.Value;
+                    { inc.CostOfGoodsSold = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.CostOfGoodsSold)); }
                 else if (norm.Contains(" 20 ") || norm.Contains("LOI NHUAN GOP"))
-                    inc.GrossProfit = value.Value;
+                    { inc.GrossProfit = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.GrossProfit)); }
                 else if (norm.Contains(" 22 ") && norm.Contains("DOANH THU") || norm.Contains(" 21 ") || norm.Contains("DOANH THU HOAT DONG TAI CHINH"))
-                    inc.FinancialIncome = value.Value;
+                    { inc.FinancialIncome = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.FinancialIncome)); }
                 else if (norm.Contains(" 23 ") && norm.Contains("CHI PHI TAI CHINH") || (norm.Contains(" 22 ") && norm.Contains("CHI PHI TAI CHINH")) || (norm.Contains("CHI PHI TAI CHINH") && !norm.Contains("DOANH THU")))
-                    inc.FinancialExpenses = value.Value;
+                    { inc.FinancialExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.FinancialExpenses)); }
                 else if (norm.Contains(" 24 ") || (norm.Contains(" 23 ") && (norm.Contains("LAI VAY") || norm.Contains("DI VAY"))) || norm.Contains("CHI PHI LAI VAY") || norm.Contains("CHI PHI DI VAY"))
-                    inc.InterestExpense = value.Value;
+                    { inc.InterestExpense = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.InterestExpense)); }
                 else if (norm.Contains(" 25 ") || norm.Contains("CHI PHI BAN HANG"))
-                    inc.SellingExpenses = value.Value;
+                    { inc.SellingExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.SellingExpenses)); }
                 else if (norm.Contains(" 26 ") || norm.Contains("CHI PHI QUAN LY DOANH NGHIEP"))
-                    inc.GeneralAdminExpenses = value.Value;
+                    { inc.GeneralAdminExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.GeneralAdminExpenses)); }
                 else if (norm.Contains(" 30 ") || norm.Contains("LOI NHUAN THUAN TU HOAT DONG KINH DOANH"))
-                    inc.OperatingProfit = value.Value;
+                    { inc.OperatingProfit = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OperatingProfit)); }
                 else if (norm.Contains(" 31 ") || norm.Contains("THU NHAP KHAC"))
-                    inc.OtherIncome = value.Value;
+                    { inc.OtherIncome = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OtherIncome)); }
                 else if (norm.Contains(" 32 ") || norm.Contains("CHI PHI KHAC"))
-                    inc.OtherExpenses = value.Value;
+                    { inc.OtherExpenses = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OtherExpenses)); }
                 else if (norm.Contains(" 40 ") || norm.Contains("LOI NHUAN KHAC"))
-                    inc.OtherProfit = value.Value;
+                    { inc.OtherProfit = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.OtherProfit)); }
                 else if (norm.Contains(" 50 ") || norm.Contains("TONG LOI NHUAN KE TOAN TRUOC THUE"))
-                    inc.ProfitBeforeTax = value.Value;
+                    { inc.ProfitBeforeTax = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.ProfitBeforeTax)); }
                 else if (norm.Contains(" 51 ") || norm.Contains("CHI PHI THUE TNDN HIEN HANH") || norm.Contains("THUE TNDN HIEN HANH"))
-                    inc.CurrentTaxExpense = value.Value;
+                    { inc.CurrentTaxExpense = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.CurrentTaxExpense)); }
                 else if (norm.Contains(" 52 ") || norm.Contains("CHI PHI THUE TNDN HOAN LAI") || norm.Contains("THUE TNDN HOAN LAI"))
-                    inc.DeferredTaxExpense = value.Value;
+                    { inc.DeferredTaxExpense = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.DeferredTaxExpense)); }
                 else if (norm.Contains(" 60 ") || norm.Contains("LOI NHUAN SAU THUE"))
-                    inc.ProfitAfterTax = value.Value;
+                    { inc.ProfitAfterTax = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.ProfitAfterTax)); }
                 else if (norm.Contains(" 70 ") || norm.Contains("LAI CO BAN TREN CO PHIEU") || norm.Contains("EPS"))
-                    inc.BasicEarningsPerShare = value.Value;
+                    { inc.BasicEarningsPerShare = value.Value; inc.Evidence.Fields.Add(nameof(IncomeStatement.BasicEarningsPerShare)); }
             }
         }
 
@@ -415,6 +411,7 @@ public class PdfFinancialParser
 
         var cf = new CashFlowStatement
         {
+            Evidence = ReadEvidence(cfPages),
             Ticker = result.DetectedTicker,
             Year = result.DetectedYear,
             Quarter = result.DetectedQuarter
@@ -430,21 +427,38 @@ public class PdfFinancialParser
                 string norm = RemoveDiacritics(line).ToUpperInvariant();
 
                 if (norm.Contains(" 20 ") || norm.Contains("LUU CHUYEN TIEN THUAN TU HOAT DONG KINH DOANH"))
-                    cf.OperatingCashFlow = value.Value;
+                    { cf.OperatingCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.OperatingCashFlow)); }
                 else if (norm.Contains(" 30 ") || norm.Contains("LUU CHUYEN TIEN THUAN TU HOAT DONG DAU TU"))
-                    cf.InvestingCashFlow = value.Value;
+                    { cf.InvestingCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.InvestingCashFlow)); }
                 else if (norm.Contains(" 40 ") || norm.Contains("LUU CHUYEN TIEN THUAN TU HOAT DONG TAI CHINH"))
-                    cf.FinancingCashFlow = value.Value;
+                    { cf.FinancingCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.FinancingCashFlow)); }
                 else if (norm.Contains(" 50 ") || norm.Contains("LUU CHUYEN TIEN THUAN TRONG KY"))
-                    cf.NetCashFlow = value.Value;
+                    { cf.NetCashFlow = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.NetCashFlow)); }
                 else if (norm.Contains(" 60 ") || norm.Contains("TIEN VA TUONG DUONG TIEN DAU KY"))
-                    cf.BeginningCash = value.Value;
+                    { cf.BeginningCash = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.BeginningCash)); }
                 else if (norm.Contains(" 70 ") || norm.Contains("TIEN VA TUONG DUONG TIEN CUOI KY"))
-                    cf.EndingCash = value.Value;
+                    { cf.EndingCash = value.Value; cf.Evidence.Fields.Add(nameof(CashFlowStatement.EndingCash)); }
             }
         }
 
         return cf;
+    }
+
+    private static StatementEvidence ReadEvidence(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
+    {
+        string header = string.Join("\n", pages.Select(p => p.NormalizedText));
+        var evidence = new StatementEvidence();
+        var units = Regex.Matches(header, @"DON VI(?: TINH)?\s*[:：]?\s*(NGHIN DONG|NGAN DONG|TRIEU DONG|TY DONG|DONG|VND|VNĐ)")
+            .Select(m => m.Groups[1].Value).Distinct().ToArray();
+        if (units.Length == 1)
+        {
+            evidence.Unit = units[0];
+            evidence.UnitMultiplier = units[0] switch { "NGHIN DONG" or "NGAN DONG" => 1000m, "TRIEU DONG" => 1000000m, "TY DONG" => 1000000000m, _ => 1m };
+        }
+        bool consolidated = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+HOP NHAT");
+        bool separate = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+RIENG(?: LE)?");
+        if (consolidated != separate) evidence.Scope = consolidated ? "Hợp nhất" : "Riêng lẻ";
+        return evidence;
     }
 
     private static decimal? ExtractFirstMoney(string line)
@@ -507,7 +521,7 @@ public class PdfFinancialParser
         else if (normCombined.Contains("AASC"))
             opinion.AuditFirm = "Hãng Kiểm toán AASC";
         else
-            opinion.AuditFirm = "Công ty Kiểm toán Độc lập";
+            opinion.AuditFirm = "Chưa xác định";
 
         // 2. Tìm đoạn "Ý KIẾN CỦA KIỂM TOÁN VIÊN" (Auditor's Opinion)
         bool foundOpinionSection = false;
@@ -558,15 +572,13 @@ public class PdfFinancialParser
             opinion.OpinionType = AuditorOpinionType.Disclaimer;
             opinion.OpinionTitle = "Từ chối đưa ra ý kiến (Disclaimer)";
         }
-        else
+        else if (foundOpinionSection && (normOpinion.Contains("TRUNG THUC VA HOP LY") || normOpinion.Contains("PRESENT FAIRLY")))
         {
             opinion.OpinionType = AuditorOpinionType.Unmodified;
             opinion.OpinionTitle = "Chấp nhận toàn phần (Clean Opinion)";
         }
 
-        opinion.OpinionExcerpt = string.IsNullOrWhiteSpace(opinionFullText)
-            ? "Báo cáo tài chính đã phản ánh trung thực và hợp lý, trên các khía cạnh trọng yếu tình hình tài chính của công ty phù hợp với Chuẩn mực Kế toán Việt Nam và Chế độ Kế toán Doanh nghiệp Việt Nam."
-            : opinionFullText;
+        opinion.OpinionExcerpt = opinionFullText;
 
         // 4. Kiểm tra Vấn đề cần nhấn mạnh (Emphasis of Matter)
         if (normCombined.Contains("VAN DE CAN NHAN MANH") || normCombined.Contains("EMPHASIS OF MATTER"))

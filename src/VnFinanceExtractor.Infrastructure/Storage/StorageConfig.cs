@@ -92,7 +92,7 @@ public class StorageConfig
         string? envDownloads = Environment.GetEnvironmentVariable("VNFINANCE_DOWNLOADS_DIR");
         DownloadsDirectory = Path.GetFullPath(!string.IsNullOrWhiteSpace(envDownloads)
             ? envDownloads
-            : Path.Combine(BaseDirectory, "downloads"));
+            : Path.Combine(BaseDirectory, "download"));
 
         DownloadsAnnualDirectory = Path.GetFullPath(Path.Combine(DownloadsDirectory, "bctc_nam"));
         DownloadsQuarterlyDirectory = Path.GetFullPath(Path.Combine(DownloadsDirectory, "bctc_quy"));
@@ -144,8 +144,42 @@ public class StorageConfig
     public string GetExtractedDirectory(bool isQuarterly) =>
         isQuarterly ? ExtractedQuarterlyDirectory : ExtractedAnnualDirectory;
 
+    private static string NormalizeTicker(string ticker)
+    {
+        ticker = ticker.Trim().ToUpperInvariant();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(ticker, "^[A-Z0-9]{2,10}$"))
+            throw new ArgumentException("Mã cổ phiếu không hợp lệ.", nameof(ticker));
+        return ticker;
+    }
+
+    public string GetTickerDownloadsDirectory(string ticker, bool quarterly)
+        => Path.Combine(GetDownloadsDirectory(quarterly), NormalizeTicker(ticker));
+
+    public string GetTickerExportsDirectory(string ticker, bool quarterly)
+        => Path.Combine(GetExtractedDirectory(quarterly), NormalizeTicker(ticker));
+
+    public IEnumerable<string> EnumeratePdfFiles()
+    {
+        var roots = new List<string> { DownloadsDirectory, Path.Combine(BaseDirectory, "downloads") };
+        if (Directory.Exists(BaseDirectory))
+            roots.AddRange(Directory.EnumerateDirectories(BaseDirectory)
+                .Where(d => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(d), "^[A-Z0-9]{2,10}$"))
+                .Select(d => Path.Combine(d, "pdf")));
+        return roots.Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
+            .Where(p => p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).Distinct();
+    }
+
+    private void RefreshLayout()
+    {
+        DownloadsAnnualDirectory = Path.Combine(DownloadsDirectory, "bctc_nam");
+        DownloadsQuarterlyDirectory = Path.Combine(DownloadsDirectory, "bctc_quy");
+        ExtractedAnnualDirectory = Path.Combine(ExtractedDirectory, "bctc_nam");
+        ExtractedQuarterlyDirectory = Path.Combine(ExtractedDirectory, "bctc_quy");
+    }
+
     public void EnsureDirectoriesCreated()
     {
+        RefreshLayout();
         Directory.CreateDirectory(BaseDirectory);
         Directory.CreateDirectory(DownloadsDirectory);
         Directory.CreateDirectory(DownloadsAnnualDirectory);
@@ -171,51 +205,8 @@ public class StorageConfig
                 File.Copy(legacyDb, DatabasePath, overwrite: false);
             }
 
-            // Tự động phân loại tài liệu PDF ở thư mục downloads gốc vào bctc_nam hoặc bctc_quy
-            if (Directory.Exists(DownloadsDirectory))
-            {
-                var rootPdfs = Directory.GetFiles(DownloadsDirectory, "*.pdf", SearchOption.TopDirectoryOnly);
-                foreach (var pdf in rootPdfs)
-                {
-                    string fn = Path.GetFileName(pdf).ToUpperInvariant();
-                    bool isQuarterly = System.Text.RegularExpressions.Regex.IsMatch(fn, @"Q(?:UY)?[\s._-]*[1-4]|\bQUY\b|\bQ[1-4]\b");
-                    string destDir = isQuarterly ? DownloadsQuarterlyDirectory : DownloadsAnnualDirectory;
-                    Directory.CreateDirectory(destDir);
-                    string destFile = Path.Combine(destDir, Path.GetFileName(pdf));
-                    if (!File.Exists(destFile))
-                    {
-                        File.Move(pdf, destFile);
-                    }
-                    else
-                    {
-                        File.Delete(pdf);
-                    }
-                }
-            }
+            // Legacy PDFs and exports remain in place; readers include the old download tree.
 
-            // Tự động chuyển các file từ thư mục exports cũ về bctc_nam hoặc bctc_quy và xóa folder exports
-            string legacyExportsDir = Path.Combine(ExtractedDirectory, "exports");
-            if (Directory.Exists(legacyExportsDir))
-            {
-                var exportFiles = Directory.GetFiles(legacyExportsDir, "*.*");
-                foreach (var file in exportFiles)
-                {
-                    string fn = Path.GetFileName(file).ToUpperInvariant();
-                    bool isQuarterly = System.Text.RegularExpressions.Regex.IsMatch(fn, @"Q(?:UY)?[\s._-]*[1-4]|\bQUY\b|\bQ[1-4]\b");
-                    string destDir = isQuarterly ? ExtractedQuarterlyDirectory : ExtractedAnnualDirectory;
-                    Directory.CreateDirectory(destDir);
-                    string destFile = Path.Combine(destDir, Path.GetFileName(file));
-                    if (!File.Exists(destFile))
-                    {
-                        File.Move(file, destFile);
-                    }
-                    else
-                    {
-                        File.Delete(file);
-                    }
-                }
-                try { Directory.Delete(legacyExportsDir, recursive: true); } catch { }
-            }
         }
         catch
         {
@@ -361,6 +352,7 @@ public class StorageConfig
         if (!string.IsNullOrWhiteSpace(expDir))
             config.ExportsDirectory = Path.GetFullPath(Path.IsPathRooted(expDir) ? expDir : Path.Combine(projectRoot, expDir));
 
+        config.RefreshLayout();
         return config;
     }
 

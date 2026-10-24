@@ -95,7 +95,7 @@ public sealed class SymbolUniverse
             {
                 Ticker = ticker,
                 Name = names.TryGetValue(ticker, out var name) ? name : ticker,
-                Exchange = exchanges.TryGetValue(ticker, out var exch) ? exch : "HOSE",
+                Exchange = exchanges.TryGetValue(ticker, out var exch) ? exch : "Chưa xác minh",
                 Industry = industries.TryGetValue(ticker, out var ind) ? ind : IndustryType.NonFinancial
             });
         }

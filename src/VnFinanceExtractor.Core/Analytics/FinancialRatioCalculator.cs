@@ -7,6 +7,113 @@ namespace VnFinanceExtractor.Core.Analytics;
 /// </summary>
 public static class FinancialRatioCalculator
 {
+    public sealed record SummaryRatioDefinition(string Key, string Label, string Unit, string Formula);
+
+    public static IReadOnlyList<SummaryRatioDefinition> SummaryDefinitions { get; } = new SummaryRatioDefinition[]
+    {
+        new("CurrentRatio", "Thanh toán hiện hành", "lần", "Tài sản ngắn hạn / Nợ ngắn hạn"),
+        new("QuickRatio", "Thanh toán nhanh", "lần", "(Tiền + Đầu tư ngắn hạn + Phải thu ngắn hạn) / Nợ ngắn hạn"),
+        new("CashRatio", "Thanh toán tiền mặt", "lần", "Tiền và tương đương tiền / Nợ ngắn hạn"),
+        new("LiabilitiesToAssets", "Nợ phải trả / Tổng tài sản", "%", "Nợ phải trả / Tổng tài sản; khác tỷ lệ nợ vay"),
+        new("LiabilitiesToEquity", "Nợ phải trả / VCSH", "lần", "Nợ phải trả / Vốn chủ sở hữu"),
+        new("BorrowingsToAssets", "Nợ vay / Tổng tài sản", "%", "(Vay ngắn hạn + Vay dài hạn) / Tổng tài sản"),
+        new("BorrowingsToEquity", "Nợ vay / VCSH", "lần", "(Vay ngắn hạn + Vay dài hạn) / Vốn chủ sở hữu"),
+        new("EquityToAssets", "VCSH / Tổng tài sản", "%", "Vốn chủ sở hữu / Tổng tài sản"),
+        new("FinancialLeverage", "Đòn bẩy cuối kỳ", "lần", "Tổng tài sản cuối kỳ / VCSH cuối kỳ"),
+        new("GrossMargin", "Biên lợi nhuận gộp", "%", "Lợi nhuận gộp / Doanh thu thuần cùng cột BCTC"),
+        new("OperatingMargin", "Biên lợi nhuận HĐKD", "%", "Lợi nhuận thuần HĐKD / Doanh thu thuần cùng cột BCTC"),
+        new("PreTaxMargin", "Biên lợi nhuận trước thuế", "%", "Lợi nhuận trước thuế / Doanh thu thuần cùng cột BCTC"),
+        new("NetMargin", "Biên lợi nhuận sau thuế", "%", "LNST / Doanh thu thuần cùng cột BCTC"),
+        new("ROAEnd", "LNST / TS cuối kỳ", "%", "LNST theo BCTC / Tổng tài sản cuối kỳ; không thường niên hóa quý"),
+        new("ROEEnd", "LNST / VCSH cuối kỳ", "%", "LNST theo BCTC / VCSH cuối kỳ; không thường niên hóa quý"),
+        new("AssetTurnoverEnd", "Vòng quay TS cuối kỳ", "lần", "Doanh thu theo BCTC / Tổng tài sản cuối kỳ"),
+        new("ROAAverage", "ROA năm trên TS bình quân", "%", "LNST năm / [(TS đầu năm + TS cuối năm) / 2]; cần năm trước cùng phạm vi"),
+        new("ROEAverage", "ROE năm trên VCSH bình quân", "%", "LNST năm / [(VCSH đầu năm + VCSH cuối năm) / 2]; cần năm trước cùng phạm vi"),
+        new("AssetTurnoverAverage", "Vòng quay TS bình quân năm", "lần", "Doanh thu năm / Tổng tài sản bình quân đầu/cuối năm"),
+        new("LeverageAverage", "Đòn bẩy bình quân năm", "lần", "Tổng tài sản bình quân / VCSH bình quân"),
+        new("DuPontROE", "ROE DuPont năm", "%", "Biên LN ròng × Vòng quay TS bình quân × Đòn bẩy bình quân; tính trước làm tròn"),
+        new("InterestCoverage", "Khả năng trả lãi vay", "lần", "(LNTT + Chi phí lãi vay) / Chi phí lãi vay; không coi LN HĐKD là EBIT"),
+        new("CfoToRevenue", "CFO / Doanh thu thuần năm", "%", "CFO năm / Doanh thu năm; cùng PDF, phạm vi và đơn vị đã xác minh"),
+        new("CfoToProfit", "CFO / LNST năm", "lần", "CFO năm / LNST năm dương; không ghép CFO lũy kế với LNST quý"),
+        new("CfoToLiabilities", "CFO / Nợ phải trả năm", "%", "CFO năm / Nợ phải trả cuối năm"),
+        new("RevenueYoY", "Tăng trưởng doanh thu năm", "%", "Doanh thu năm / Doanh thu năm trước - 1; mẫu so sánh dương, cùng phạm vi"),
+        new("ProfitYoY", "Tăng trưởng LNST năm", "%", "LNST năm / LNST năm trước - 1; mẫu so sánh dương, cùng phạm vi"),
+        new("PE", "P/E", "lần", "Chưa tính: cần giá và EPS phù hợp kỳ/TTM đã xác minh"),
+        new("PB", "P/B", "lần", "Chưa tính: cần giá và số cổ phiếu lưu hành đã xác minh"),
+        new("FCF", "Dòng tiền tự do FCF", "VNĐ", "Chưa tính: CFO - CapEx thực tế; không dùng toàn bộ dòng tiền đầu tư thay CapEx")
+    };
+
+    public static bool UsesSpecialFinancialStatements(MarketSummaryItem item)
+    {
+        string name = new string((item.CompanyName + " " + item.Industry).Normalize(System.Text.NormalizationForm.FormD)
+            .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray()).ToUpperInvariant();
+        return name.Contains("NGAN HANG") || name.Contains("CHUNG KHOAN") || name.Contains("BAO HIEM");
+    }
+
+    /// <summary>Nullable ratios for the master workbook. Percentage values are fractions for native Excel percentage formatting.</summary>
+    public static IReadOnlyDictionary<string, decimal?> ComputeSummary(MarketSummaryItem m, MarketSummaryItem? prior = null)
+    {
+        static decimal? Divide(decimal? numerator, decimal? denominator)
+            => numerator.HasValue && denominator > 0 ? numerator / denominator : null;
+        static bool Compatible(StatementEvidence a, StatementEvidence b)
+            => a.UnitMultiplier > 0 && b.UnitMultiplier > 0 && !string.IsNullOrWhiteSpace(a.Scope) && a.Scope != "Chưa xác minh" && a.Scope == b.Scope;
+        decimal? bs(decimal? value) => value * m.BalanceEvidence.UnitMultiplier;
+        decimal? income(decimal? value) => value * m.IncomeEvidence.UnitMultiplier;
+        decimal? cash(decimal? value) => value * m.CashFlowEvidence.UnitMultiplier;
+        var r = SummaryDefinitions.ToDictionary(d => d.Key, _ => (decimal?)null);
+        r["CurrentRatio"] = Divide(m.ShortTermAssets, m.ShortTermLiabilities);
+        r["QuickRatio"] = Divide(m.CashAndEquivalents + m.ShortTermInvestments + m.ShortTermReceivables, m.ShortTermLiabilities);
+        r["CashRatio"] = Divide(m.CashAndEquivalents, m.ShortTermLiabilities);
+        r["LiabilitiesToAssets"] = Divide(m.Liabilities, m.TotalAssets);
+        r["LiabilitiesToEquity"] = Divide(m.Liabilities, m.Equity);
+        r["BorrowingsToAssets"] = Divide(m.ShortTermDebt + m.LongTermDebt, m.TotalAssets);
+        r["BorrowingsToEquity"] = Divide(m.ShortTermDebt + m.LongTermDebt, m.Equity);
+        r["EquityToAssets"] = Divide(m.Equity, m.TotalAssets);
+        r["FinancialLeverage"] = Divide(m.TotalAssets, m.Equity);
+        r["GrossMargin"] = Divide(m.GrossProfit, m.NetRevenue);
+        r["OperatingMargin"] = Divide(m.OperatingProfit, m.NetRevenue);
+        r["PreTaxMargin"] = Divide(m.ProfitBeforeTax, m.NetRevenue);
+        r["NetMargin"] = Divide(m.ProfitAfterTax, m.NetRevenue);
+        r["InterestCoverage"] = Divide(m.ProfitBeforeTax + m.InterestExpense, m.InterestExpense);
+        if (Compatible(m.BalanceEvidence, m.IncomeEvidence))
+        {
+            r["ROAEnd"] = Divide(income(m.ProfitAfterTax), bs(m.TotalAssets));
+            r["ROEEnd"] = Divide(income(m.ProfitAfterTax), bs(m.Equity));
+            r["AssetTurnoverEnd"] = Divide(income(m.NetRevenue), bs(m.TotalAssets));
+        }
+        if (m.Quarter == 0 && Compatible(m.CashFlowEvidence, m.IncomeEvidence))
+        {
+            r["CfoToRevenue"] = Divide(cash(m.OperatingCashFlow), income(m.NetRevenue));
+            r["CfoToProfit"] = Divide(cash(m.OperatingCashFlow), income(m.ProfitAfterTax));
+        }
+        if (m.Quarter == 0 && Compatible(m.CashFlowEvidence, m.BalanceEvidence))
+            r["CfoToLiabilities"] = Divide(cash(m.OperatingCashFlow), bs(m.Liabilities));
+        if (m.Quarter == 0 && prior?.Quarter == 0 && prior.Year == m.Year - 1 && prior.Ticker.Equals(m.Ticker, StringComparison.OrdinalIgnoreCase))
+        {
+            if (Compatible(m.IncomeEvidence, prior.IncomeEvidence))
+            {
+                r["RevenueYoY"] = Divide(income(m.NetRevenue), prior.NetRevenue * prior.IncomeEvidence.UnitMultiplier) - 1;
+                r["ProfitYoY"] = Divide(income(m.ProfitAfterTax), prior.ProfitAfterTax * prior.IncomeEvidence.UnitMultiplier) - 1;
+            }
+            if (Compatible(m.BalanceEvidence, prior.BalanceEvidence) && Compatible(m.BalanceEvidence, m.IncomeEvidence))
+            {
+                decimal? assets = (bs(m.TotalAssets) + prior.TotalAssets * prior.BalanceEvidence.UnitMultiplier) / 2;
+                decimal? equity = (bs(m.Equity) + prior.Equity * prior.BalanceEvidence.UnitMultiplier) / 2;
+                r["ROAAverage"] = Divide(income(m.ProfitAfterTax), assets);
+                r["ROEAverage"] = Divide(income(m.ProfitAfterTax), equity);
+                r["AssetTurnoverAverage"] = Divide(income(m.NetRevenue), assets);
+                r["LeverageAverage"] = Divide(assets, equity);
+                r["DuPontROE"] = r["NetMargin"] * r["AssetTurnoverAverage"] * r["LeverageAverage"];
+            }
+        }
+        if (UsesSpecialFinancialStatements(m))
+        {
+            foreach (string key in new[] { "CurrentRatio", "QuickRatio", "CashRatio", "GrossMargin", "OperatingMargin", "PreTaxMargin", "NetMargin", "AssetTurnoverEnd", "AssetTurnoverAverage", "DuPontROE", "InterestCoverage", "CfoToRevenue" })
+                r[key] = null;
+        }
+        return r;
+    }
+
     public static FinancialRatios Compute(BalanceSheet bs, IncomeStatement inc)
     {
         var ratios = new FinancialRatios
