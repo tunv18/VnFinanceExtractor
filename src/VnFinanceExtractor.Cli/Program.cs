@@ -104,9 +104,11 @@ void PrintStorageStatus(StorageConfig cfg)
     table.AddColumn("[bold cyan]Cấu Trúc Ổ Lưu Trữ Chuẩn Hóa[/]");
     table.AddColumn("[bold cyan]Đường Dẫn Tuyệt Đối (Local Path)[/]");
 
-    table.AddRow("[yellow]📁 Nơi Lưu Tải Về (Raw Downloads / PDF)[/]", $"[green]{cfg.DownloadsDirectory}[/]");
-    table.AddRow("[yellow]💾 Nơi Lưu Bóc Tách (Extracted / SQLite DB)[/]", $"[green]{cfg.DatabasePath}[/]");
-    table.AddRow("[yellow]📊 Nơi Xuất Dữ Liệu (CSV / JSON Exports)[/]", $"[green]{cfg.ExportsDirectory}[/]");
+    table.AddRow("[yellow]📁 Tải Về - BCTC Năm (Downloads)[/]", $"[green]{cfg.DownloadsAnnualDirectory}[/]");
+    table.AddRow("[yellow]📁 Tải Về - BCTC Quý (Downloads)[/]", $"[green]{cfg.DownloadsQuarterlyDirectory}[/]");
+    table.AddRow("[yellow]💾 Bóc Tách - BCTC Năm (Extracted)[/]", $"[green]{cfg.ExtractedAnnualDirectory}[/]");
+    table.AddRow("[yellow]💾 Bóc Tách - BCTC Quý (Extracted)[/]", $"[green]{cfg.ExtractedQuarterlyDirectory}[/]");
+    table.AddRow("[yellow]🗄 CSDL SQLite Lưu Trữ Chung[/]", $"[green]{cfg.DatabasePath}[/]");
 
     AnsiConsole.Write(table);
     AnsiConsole.WriteLine();
@@ -203,23 +205,18 @@ async Task RunFullPipelineAsync(string ticker, int year)
 
     // BƯỚC 1: TẢI VỀ
     AnsiConsole.MarkupLine("\n[bold cyan]▶ BƯỚC 1: TÌM KIẾM HOẶC TẢI TÀI LIỆU BCTC (DOWNLOADS)[/]");
-    string pdfPath = Path.Combine(storage.DownloadsDirectory, $"{ticker}_BCTC_{year}.pdf");
-    if (!File.Exists(pdfPath))
+    var matching = Directory.Exists(storage.DownloadsDirectory)
+        ? Directory.GetFiles(storage.DownloadsDirectory, $"*{ticker}*.pdf", SearchOption.AllDirectories).FirstOrDefault()
+        : null;
+
+    string pdfPath = matching ?? Path.Combine(storage.DownloadsAnnualDirectory, $"{ticker}_BCTC_{year}.pdf");
+    if (matching != null)
     {
-        var matching = Directory.GetFiles(storage.DownloadsDirectory, $"*{ticker}*.pdf").FirstOrDefault();
-        if (matching != null)
-        {
-            pdfPath = matching;
-            AnsiConsole.MarkupLine($"[green]✔ Đã tìm thấy tệp BCTC thực tế tại:[/] [yellow]{pdfPath}[/]");
-        }
-        else
-        {
-            AnsiConsole.MarkupLine($"[grey]Không có tệp PDF nội bộ cho {ticker}. Sử dụng luồng dữ liệu chuẩn hóa của mã {ticker}...[/]");
-        }
+        AnsiConsole.MarkupLine($"[green]✔ Đã tìm thấy tệp BCTC thực tế tại:[/] [yellow]{pdfPath}[/]");
     }
     else
     {
-        AnsiConsole.MarkupLine($"[green]✔ Tệp tài liệu PDF đã sẵn sàng tại:[/] [yellow]{pdfPath}[/]");
+        AnsiConsole.MarkupLine($"[grey]Không có tệp PDF nội bộ cho {ticker}. Sử dụng luồng dữ liệu chuẩn hóa của mã {ticker}...[/]");
     }
 
     var bsApi = await client.GetBalanceSheetAsync(ticker, year);
@@ -308,9 +305,23 @@ async Task RunFullPipelineAsync(string ticker, int year)
     await db.SaveAuditReportAsync(audit);
     if (result?.AuditorOpinion != null) await db.SaveAuditorOpinionAsync(result.AuditorOpinion);
 
-    // 1. Xuất file Excel DUY NHẤT cho mã cổ phiếu (Gồm 4 sheets: CĐKT, KQKD, LCTT, Ý Kiến Kiểm Toán)
-    string tickerExcelPath = Path.Combine(storage.ExportsDirectory, $"{ticker}_BCTC_{year}.xlsx");
+    // 1. Xuất file Excel DUY NHẤT cho mã cổ phiếu vào thư mục bctc_quy hoặc bctc_nam tương ứng
+    bool isQuarter = (result?.DetectedQuarter ?? 0) > 0;
+    string targetExtractedDir = isQuarter ? storage.ExtractedQuarterlyDirectory : storage.ExtractedAnnualDirectory;
+    Directory.CreateDirectory(targetExtractedDir);
+    string tickerExcelFileName = isQuarter
+        ? $"{ticker}_BCTC_Q{result!.DetectedQuarter}_{year}.xlsx"
+        : $"{ticker}_BCTC_{year}.xlsx";
+    string tickerExcelPath = Path.Combine(targetExtractedDir, tickerExcelFileName);
     await DataExporter.ExportTickerWorkbookAsync(ticker, year, bs, inc, cf, null, result?.AuditorOpinion, audit, tickerExcelPath);
+
+    // Lưu thêm bản sao tại exports/ để tương thích ngược
+    try
+    {
+        Directory.CreateDirectory(storage.ExportsDirectory);
+        File.Copy(tickerExcelPath, Path.Combine(storage.ExportsDirectory, $"{ticker}_BCTC_{year}.xlsx"), overwrite: true);
+    }
+    catch {}
 
     // 2. Cập nhật và xuất file Excel Tổng Hợp Toàn Thị Trường (Mỗi mã 1 dòng)
     string marketExcelPath = Path.Combine(storage.ExportsDirectory, "BCTC_TongHop_ToanThiTruong.xlsx");

@@ -104,7 +104,11 @@ public class FinancialAccountingTests
 
         Assert.True(Directory.Exists(config.BaseDirectory));
         Assert.True(Directory.Exists(config.DownloadsDirectory));
+        Assert.True(Directory.Exists(config.DownloadsAnnualDirectory));
+        Assert.True(Directory.Exists(config.DownloadsQuarterlyDirectory));
         Assert.True(Directory.Exists(config.ExtractedDirectory));
+        Assert.True(Directory.Exists(config.ExtractedAnnualDirectory));
+        Assert.True(Directory.Exists(config.ExtractedQuarterlyDirectory));
         Assert.True(Directory.Exists(config.ExportsDirectory));
         Assert.Contains("vnfinance_data.db", config.DatabasePath);
 

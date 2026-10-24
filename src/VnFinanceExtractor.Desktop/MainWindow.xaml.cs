@@ -182,7 +182,7 @@ public partial class MainWindow : Window
             var result = _pdfParser.Parse(path);
 
             TxtDetectedTicker.Text = result.DetectedTicker;
-            TxtDetectedYear.Text = result.DetectedYear.ToString();
+            TxtDetectedYear.Text = result.DetectedQuarter > 0 ? $"Quý {result.DetectedQuarter}/{result.DetectedYear}" : $"{result.DetectedYear}";
             TxtTotalPages.Text = result.TotalPages.ToString();
             TxtDocType.Text = result.IsScannedPdf ? "Scan Ảnh (Cần OCR)" : "Digital PDF (Văn bản số)";
 
@@ -493,11 +493,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private void BtnOpenDownloadsDir_Click(object sender, RoutedEventArgs e)
+    {
+        string dlDir = StorageConfig.Default.DownloadsDirectory;
+        Directory.CreateDirectory(dlDir);
+        Process.Start(new ProcessStartInfo("explorer.exe", dlDir) { UseShellExecute = true });
+    }
+
     private void BtnOpenExportDir_Click(object sender, RoutedEventArgs e)
     {
-        string outDir = StorageConfig.Default.ExportsDirectory;
-        Directory.CreateDirectory(outDir);
-        Process.Start(new ProcessStartInfo("explorer.exe", outDir) { UseShellExecute = true });
+        string extDir = StorageConfig.Default.ExtractedDirectory;
+        Directory.CreateDirectory(extDir);
+        Process.Start(new ProcessStartInfo("explorer.exe", extDir) { UseShellExecute = true });
     }
 
     private void Log(string message)

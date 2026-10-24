@@ -37,7 +37,13 @@ public class StorageConfig
 
     public string BaseDirectory { get; set; } = string.Empty;
     public string DownloadsDirectory { get; set; } = string.Empty;
+    public string DownloadsAnnualDirectory { get; set; } = string.Empty;
+    public string DownloadsQuarterlyDirectory { get; set; } = string.Empty;
+
     public string ExtractedDirectory { get; set; } = string.Empty;
+    public string ExtractedAnnualDirectory { get; set; } = string.Empty;
+    public string ExtractedQuarterlyDirectory { get; set; } = string.Empty;
+
     public string DatabasePath { get; set; } = string.Empty;
     public string ExportsDirectory { get; set; } = string.Empty;
 
@@ -73,20 +79,37 @@ public class StorageConfig
             ? envDownloads
             : Path.Combine(BaseDirectory, "downloads"));
 
+        DownloadsAnnualDirectory = Path.GetFullPath(Path.Combine(DownloadsDirectory, "bctc_nam"));
+        DownloadsQuarterlyDirectory = Path.GetFullPath(Path.Combine(DownloadsDirectory, "bctc_quy"));
+
         string? envExtracted = Environment.GetEnvironmentVariable("VNFINANCE_EXTRACTED_DIR");
         ExtractedDirectory = Path.GetFullPath(!string.IsNullOrWhiteSpace(envExtracted)
             ? envExtracted
             : Path.Combine(BaseDirectory, "extracted"));
 
+        ExtractedAnnualDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "bctc_nam"));
+        ExtractedQuarterlyDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "bctc_quy"));
+
         DatabasePath = Path.GetFullPath(Path.Combine(ExtractedDirectory, "vnfinance_data.db"));
         ExportsDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "exports"));
     }
+
+    public string GetDownloadsDirectory(bool isQuarterly) =>
+        isQuarterly ? DownloadsQuarterlyDirectory : DownloadsAnnualDirectory;
+
+    public string GetExtractedDirectory(bool isQuarterly) =>
+        isQuarterly ? ExtractedQuarterlyDirectory : ExtractedAnnualDirectory;
 
     public void EnsureDirectoriesCreated()
     {
         Directory.CreateDirectory(BaseDirectory);
         Directory.CreateDirectory(DownloadsDirectory);
+        Directory.CreateDirectory(DownloadsAnnualDirectory);
+        Directory.CreateDirectory(DownloadsQuarterlyDirectory);
+
         Directory.CreateDirectory(ExtractedDirectory);
+        Directory.CreateDirectory(ExtractedAnnualDirectory);
+        Directory.CreateDirectory(ExtractedQuarterlyDirectory);
         Directory.CreateDirectory(ExportsDirectory);
 
         MigrateLegacyFilesIfNecessary();
@@ -105,12 +128,26 @@ public class StorageConfig
                 File.Copy(legacyDb, DatabasePath, overwrite: false);
             }
 
-            // Sao chép PDF mẫu cũ vào data/downloads/ nếu chưa có
-            string legacySamplePdf = Path.Combine(projectRoot, "sample_bctc_fpt_2023.pdf");
-            string targetPdf = Path.Combine(DownloadsDirectory, "sample_bctc_fpt_2023.pdf");
-            if (File.Exists(legacySamplePdf) && !File.Exists(targetPdf))
+            // Tự động phân loại tài liệu PDF ở thư mục downloads gốc vào bctc_nam hoặc bctc_quy
+            if (Directory.Exists(DownloadsDirectory))
             {
-                File.Copy(legacySamplePdf, targetPdf, overwrite: false);
+                var rootPdfs = Directory.GetFiles(DownloadsDirectory, "*.pdf", SearchOption.TopDirectoryOnly);
+                foreach (var pdf in rootPdfs)
+                {
+                    string fn = Path.GetFileName(pdf).ToUpperInvariant();
+                    bool isQuarterly = System.Text.RegularExpressions.Regex.IsMatch(fn, @"Q(?:UY)?[\s._-]*[1-4]|\bQUY\b|\bQ[1-4]\b");
+                    string destDir = isQuarterly ? DownloadsQuarterlyDirectory : DownloadsAnnualDirectory;
+                    Directory.CreateDirectory(destDir);
+                    string destFile = Path.Combine(destDir, Path.GetFileName(pdf));
+                    if (!File.Exists(destFile))
+                    {
+                        File.Move(pdf, destFile);
+                    }
+                    else
+                    {
+                        File.Delete(pdf);
+                    }
+                }
             }
         }
         catch
@@ -256,7 +293,11 @@ public class StorageConfig
             {
                 BaseDirectory,
                 DownloadsDirectory,
+                DownloadsAnnualDirectory,
+                DownloadsQuarterlyDirectory,
                 ExtractedDirectory,
+                ExtractedAnnualDirectory,
+                ExtractedQuarterlyDirectory,
                 DatabasePath,
                 ExportsDirectory
             }

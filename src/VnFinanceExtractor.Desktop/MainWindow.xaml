@@ -171,7 +171,8 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="⚡ TỰ ĐỘNG CẬP NHẬT 5 NĂM (AUTO)" Style="{StaticResource ModernBtn}" Background="#10B981" Margin="0,0,8,0" Click="BtnAutoSync_Click"/>
                     <Button Content="🖐 Cập Nhật Thủ Công" Style="{StaticResource OutlineBtn}" Margin="0,0,8,0" Click="BtnManualSync_Click"/>
-                    <Button Content="📂 Thư Mục Xuất" Style="{StaticResource OutlineBtn}" Click="BtnOpenExportDir_Click"/>
+                    <Button Content="📂 Thư Mục Tải Về" Style="{StaticResource OutlineBtn}" Margin="0,0,8,0" Click="BtnOpenDownloadsDir_Click"/>
+                    <Button Content="📊 Thư Mục Bóc Tách" Style="{StaticResource OutlineBtn}" Click="BtnOpenExportDir_Click"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -201,7 +202,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="TxtPdfPath" Grid.Column="0" Background="#111C34" Foreground="#F8FAFC" BorderBrush="#1E293B" Padding="8,6" FontSize="12" Text="sample_bctc_fpt_2023.pdf"/>
+                                    <TextBox x:Name="TxtPdfPath" Grid.Column="0" Background="#111C34" Foreground="#F8FAFC" BorderBrush="#1E293B" Padding="8,6" FontSize="12" Text=""/>
                                     <Button Grid.Column="1" Content="Duyệt..." Style="{StaticResource OutlineBtn}" Margin="6,0,0,0" Click="BtnBrowsePdf_Click"/>
                                 </Grid>
 

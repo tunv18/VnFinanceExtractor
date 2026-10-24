@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Core.Validation;
+using VnFinanceExtractor.Infrastructure.Exporters;
 using VnFinanceExtractor.Infrastructure.Storage;
 
 namespace VnFinanceExtractor.Infrastructure.Parsers;
@@ -58,7 +59,7 @@ public class BatchPdfProcessor
             return new BatchProcessingSummary { TotalFilesFound = 0 };
         }
 
-        var pdfFiles = Directory.GetFiles(targetFolder, "*.pdf", SearchOption.TopDirectoryOnly).ToList();
+        var pdfFiles = Directory.GetFiles(targetFolder, "*.pdf", SearchOption.AllDirectories).ToList();
         return await ProcessFilesParallelAsync(pdfFiles, maxDegreeOfParallelism, progress, cancellationToken);
     }
 
@@ -145,6 +146,33 @@ public class BatchPdfProcessor
                 if (result.AuditorOpinion != null)
                 {
                     await _database.SaveAuditorOpinionAsync(result.AuditorOpinion);
+                }
+
+                // Xuất file Excel duy nhất vào thư mục bctc_quy hoặc bctc_nam tương ứng
+                try
+                {
+                    bool isQuarter = result.DetectedQuarter > 0;
+                    string targetExtractedDir = isQuarter ? _storageConfig.ExtractedQuarterlyDirectory : _storageConfig.ExtractedAnnualDirectory;
+                    Directory.CreateDirectory(targetExtractedDir);
+                    string excelFileName = isQuarter 
+                        ? $"{result.DetectedTicker}_BCTC_Q{result.DetectedQuarter}_{result.DetectedYear}.xlsx" 
+                        : $"{result.DetectedTicker}_BCTC_{result.DetectedYear}.xlsx";
+                    string excelPath = Path.Combine(targetExtractedDir, excelFileName);
+
+                    await DataExporter.ExportTickerWorkbookAsync(
+                        result.DetectedTicker,
+                        result.DetectedYear,
+                        result.BalanceSheet,
+                        result.IncomeStatement,
+                        result.CashFlowStatement,
+                        null,
+                        result.AuditorOpinion,
+                        result.AuditReport,
+                        excelPath);
+                }
+                catch
+                {
+                    // Tránh crash batch nếu file excel đang bị mở bởi người dùng
                 }
 
                 // Ghi nhận Checkpoint
