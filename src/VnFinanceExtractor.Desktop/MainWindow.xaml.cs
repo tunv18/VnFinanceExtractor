@@ -603,7 +603,43 @@ public partial class MainWindow : Window
         }
     }
 
-    // ================= TẢI BCTC THEO PRESET =================
+    // ================= TẢI BCTC THEO PRESET & THỦ CÔNG =================
+
+    private void BtnDownloadCustom_Click(object sender, RoutedEventArgs e)
+    {
+        PopupCustomDownload.IsOpen = true;
+        TxtCustomTickers.Focus();
+    }
+
+    private void BtnCloseCustomDownload_Click(object sender, RoutedEventArgs e)
+    {
+        PopupCustomDownload.IsOpen = false;
+    }
+
+    private async void BtnStartCustomDownload_Click(object sender, RoutedEventArgs e)
+    {
+        string raw = TxtCustomTickers.Text ?? "";
+        var tickers = raw.Split(new[] { ',', ';', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim().ToUpperInvariant())
+            .Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, "^[A-Z0-9]{2,10}$"))
+            .Distinct()
+            .ToList();
+
+        if (tickers.Count == 0)
+        {
+            MessageBox.Show("Vui lòng nhập ít nhất một mã cổ phiếu hợp lệ (ví dụ: DGC, HPG...)",
+                "Chưa có mã hợp lệ", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        PopupCustomDownload.IsOpen = false;
+
+        DownloadPreset preset = DownloadPreset.Recent8QAnd5Y;
+        if (RadioCustom5Y.IsChecked == true) preset = DownloadPreset.Latest5Years;
+        else if (RadioCustomFull.IsChecked == true) preset = DownloadPreset.FullHistory;
+
+        await RunDownloadAsync(preset, "CUSTOM", $"Đang tải BCTC cho {tickers.Count} mã ({string.Join(", ", tickers)})...", tickers);
+    }
 
     private async void BtnDownloadRecent_Click(object sender, RoutedEventArgs e) =>
         await RunDownloadAsync(DownloadPreset.Recent8QAnd5Y, "MANUAL", "Đang cập nhật BCTC 8 quý và 5 năm gần nhất cho toàn bộ danh mục...");
@@ -627,15 +663,20 @@ public partial class MainWindow : Window
         await RunDownloadAsync(DownloadPreset.FullHistory, "MANUAL", "Đang quét toàn bộ lịch sử BCTC cho danh mục...");
     }
 
-    private async Task RunDownloadAsync(DownloadPreset preset, string mode, string startMessage)
+    private async Task RunDownloadAsync(DownloadPreset preset, string mode, string startMessage, IEnumerable<string>? customTickers = null)
     {
         if (_isBusy) return;
 
-        if (_tickers.Count == 0)
+        var targetList = customTickers?.Select(t => t.Trim().ToUpperInvariant()).Distinct().ToList();
+        if (targetList == null || targetList.Count == 0)
         {
-            MessageBox.Show("symbols_whatlists.txt đang trống. Hãy thêm mã cổ phiếu (mỗi dòng một mã) rồi thử lại.",
-                "Thiếu danh mục mã", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            if (_tickers.Count == 0)
+            {
+                MessageBox.Show("symbols_whatlists.txt đang trống. Hãy thêm mã cổ phiếu (mỗi dòng một mã) rồi thử lại.",
+                    "Thiếu danh mục mã", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            targetList = _tickers;
         }
 
         _isBusy = true;
@@ -643,7 +684,7 @@ public partial class MainWindow : Window
         _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var plan = ReportBatchDownloader.BuildPlan(preset, DateTime.Now);
 
-        Log($"▶ {ReportBatchDownloader.PresetTitle(preset)} — {plan.Description}");
+        Log($"▶ {ReportBatchDownloader.PresetTitle(preset)} cho {targetList.Count} mã ({string.Join(", ", targetList.Take(5))}{(targetList.Count > 5 ? "..." : "")}) — {plan.Description}");
         SetStatus(startMessage);
         SaveResumeState(preset, inProgress: true);
 
@@ -659,9 +700,10 @@ public partial class MainWindow : Window
             TxtDownloadStats.Text = $"Đã tải: {current} / {total} file ({pct}%)";
             SetStatus($"{update.Status} — Đã tải: {current}/{total} ({pct}%)");
         });
-        var result = await _automatic.RunAsync(FilingCalendar.VietnamNow, preset, progress, _downloadCts.Token);
+        var result = await _automatic.RunAsync(FilingCalendar.VietnamNow, preset, targetList, progress, _downloadCts.Token);
             ProgressDownload.Value = 100;
-            TxtProgressDetail.Text = $"Đã kiểm tra {result.CheckedTickers} mã · tải {result.DownloadedFiles} PDF · số hóa {result.ConvertedFiles} tệp · lỗi nguồn {result.FailedTickers} mã.";
+            string errNote = result.FailedTickers > 0 ? $" · {result.FailedTickers} mã chưa có BCTC công bố" : "";
+            TxtProgressDetail.Text = $"Đã kiểm tra {result.CheckedTickers} mã · tải {result.DownloadedFiles} PDF · số hóa {result.ConvertedFiles} tệp{errNote}.";
             foreach (var note in result.Messages.Take(20)) Log(note);
             _lastSyncAt = FilingCalendar.VietnamNow;
             TxtLastSync.Text = $"Lần tải gần nhất: {_lastSyncAt:dd/MM/yyyy HH:mm}";

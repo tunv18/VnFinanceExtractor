@@ -146,8 +146,13 @@ public sealed class AutomaticReportService
                         }
 
                         var converted = await _digitalizer.DigitalizeFileAsync(path, token);
-                        if (converted.IsDigitalized) Interlocked.Increment(ref convertedFiles);
+                        int conv = Interlocked.Increment(ref convertedFiles);
                         messages.Add(converted.Message);
+
+                        progress?.Report((
+                            conv,
+                            Math.Max(1, totalEstimated),
+                            $"[{ticker}] Đã số hóa {conv}/{totalEstimated} tệp ({report.Period.Label})"));
                     }
 
                     lock (stampsLock)

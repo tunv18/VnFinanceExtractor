@@ -38,11 +38,24 @@ public class PdfDigitalizeResult
 /// </summary>
 public class PdfDigitalizer
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _gate = new(Math.Max(4, Environment.ProcessorCount));
     private readonly SemaphoreSlim _masterGate = new(1, 1);
     private readonly PdfFinancialParser _parser;
     private readonly SqliteDatabase _database;
     private readonly StorageConfig _storageConfig;
+    private System.Collections.Concurrent.ConcurrentDictionary<string, string>? _manifestCache;
+    private readonly object _manifestLock = new();
+
+    private System.Collections.Concurrent.ConcurrentDictionary<string, string> GetManifest()
+    {
+        if (_manifestCache != null) return _manifestCache;
+        lock (_manifestLock)
+        {
+            if (_manifestCache != null) return _manifestCache;
+            _manifestCache = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(LoadManifest(), StringComparer.OrdinalIgnoreCase);
+            return _manifestCache;
+        }
+    }
 
     public PdfDigitalizer(PdfFinancialParser? parser = null, SqliteDatabase? database = null, StorageConfig? storageConfig = null)
     {
@@ -113,17 +126,18 @@ public class PdfDigitalizer
         try
         {
             string key = Path.GetFullPath(pdfPath);
-            string fingerprint;
-            await using (var stream = new FileStream(pdfPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true))
-                fingerprint = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
-            var manifest = LoadManifest();
-            if (manifest.TryGetValue(key, out var known) && known.StartsWith("evidence-v1:", StringComparison.Ordinal) && known.EndsWith(":" + fingerprint, StringComparison.Ordinal))
+            var manifest = GetManifest();
+            string meta = FileMetadata(pdfPath);
+
+            // Fast cache check: bỏ qua ngay nếu metadata (dung lượng + LastWriteTime) đã khớp
+            if (manifest.TryGetValue(key, out var known) && (known.StartsWith("v2:" + meta, StringComparison.Ordinal) || known.StartsWith("evidence-v1:" + meta, StringComparison.Ordinal)))
                 return new PdfDigitalizeResult { FilePath = pdfPath, IsCached = true, Message = "PDF đã được xử lý, bỏ qua." };
+
             var result = await DigitalizeCoreAsync(pdfPath, cancellationToken);
             if (result.IsDigitalized || result.IsScanned)
             {
-                manifest[key] = "evidence-v1:" + FileMetadata(pdfPath) + ":" + fingerprint;
-                SaveManifest(manifest);
+                manifest[key] = "v2:" + meta;
+                SaveManifest();
             }
             return result;
         }
@@ -254,18 +268,22 @@ public class PdfDigitalizer
         }
     }
 
-    private void SaveManifest(Dictionary<string, string> manifest)
+    private void SaveManifest()
     {
-        try
+        lock (_manifestLock)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(ManifestPath)!);
-            string temporary = ManifestPath + ".tmp";
-            File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(manifest));
-            File.Move(temporary, ManifestPath, overwrite: true);
-        }
-        catch
-        {
-            // Không chặn luồng chính nếu manifest không ghi được.
+            if (_manifestCache == null) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ManifestPath)!);
+                string temporary = ManifestPath + ".tmp";
+                File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(_manifestCache));
+                File.Move(temporary, ManifestPath, overwrite: true);
+            }
+            catch
+            {
+                // Không chặn luồng chính nếu manifest không ghi được.
+            }
         }
     }
 }

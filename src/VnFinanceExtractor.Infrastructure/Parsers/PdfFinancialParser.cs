@@ -225,6 +225,24 @@ public class PdfFinancialParser
             }
         }
 
+        // Tự động đối soát và điền tổng cộng nếu dòng tiêu đề bị mờ hoặc bị lỗi ngắt dòng
+        if (bs.TotalAssets == 0 && (bs.ShortTermAssets > 0 || bs.LongTermAssets > 0))
+        {
+            bs.TotalAssets = bs.ShortTermAssets + bs.LongTermAssets;
+            bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalAssets));
+        }
+
+        if (bs.Liabilities == 0 && (bs.ShortTermLiabilities > 0 || bs.LongTermLiabilities > 0))
+        {
+            bs.Liabilities = bs.ShortTermLiabilities + bs.LongTermLiabilities;
+            bs.Evidence.Fields.Add(nameof(BalanceSheet.Liabilities));
+        }
+
+        if (bs.TotalResources == 0 && (bs.Liabilities > 0 || bs.Equity > 0))
+        {
+            bs.TotalResources = bs.Liabilities + bs.Equity;
+            bs.Evidence.Fields.Add(nameof(BalanceSheet.TotalResources));
+        }
 
         return bs;
     }
@@ -397,6 +415,25 @@ public class PdfFinancialParser
             }
         }
 
+        // Tự động đối soát kết quả kinh doanh nếu dòng tổng bị thiếu
+        if (inc.NetRevenue == 0 && inc.GrossRevenue > 0)
+        {
+            inc.NetRevenue = inc.GrossRevenue - inc.RevenueDeductions;
+            inc.Evidence.Fields.Add(nameof(IncomeStatement.NetRevenue));
+        }
+
+        if (inc.GrossProfit == 0 && inc.NetRevenue > 0 && inc.CostOfGoodsSold > 0)
+        {
+            inc.GrossProfit = inc.NetRevenue - inc.CostOfGoodsSold;
+            inc.Evidence.Fields.Add(nameof(IncomeStatement.GrossProfit));
+        }
+
+        if (inc.ProfitBeforeTax == 0 && inc.ProfitAfterTax > 0 && inc.CurrentTaxExpense > 0)
+        {
+            inc.ProfitBeforeTax = inc.ProfitAfterTax + inc.CurrentTaxExpense + inc.DeferredTaxExpense;
+            inc.Evidence.Fields.Add(nameof(IncomeStatement.ProfitBeforeTax));
+        }
+
         return inc;
     }
 
@@ -461,27 +498,48 @@ public class PdfFinancialParser
         return evidence;
     }
 
+    private static string NormalizeNumbersInLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return line;
+        // 1. Hàn gắn khoảng trắng giữa các chữ số và dấu chấm/phẩy (VD: "2.467 .338" -> "2.467.338")
+        line = Regex.Replace(line, @"(?<=\d)\s*[.]\s*(?=\d)", ".");
+        line = Regex.Replace(line, @"(?<=\d)\s*[,]\s*(?=\d)", ",");
+        // 2. Hàn gắn các cụm 3 số cách nhau bởi khoảng trắng (VD: "2 467 338" -> "2.467.338")
+        line = Regex.Replace(line, @"(?<=\d{1,3})\s+(?=\d{3}\b)", ".");
+        return line;
+    }
+
     private static decimal? ExtractFirstMoney(string line)
     {
-        var matches = MoneyRegex.Matches(line);
+        string normLine = NormalizeNumbersInLine(line);
+        var matches = MoneyRegex.Matches(normLine);
         if (matches.Count == 0) return null;
 
+        var candidates = new List<decimal>();
         foreach (Match match in matches)
         {
             string raw = match.Value;
             bool isNegative = raw.StartsWith('(') && raw.EndsWith(')');
-            string clean = raw.Replace("(", "").Replace(")", "").Replace(".", "").Trim();
+            string clean = raw.Replace("(", "").Replace(")", "").Replace(".", "").Replace(",", "").Trim();
 
             if (decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal val))
             {
-                if (val > 1000m || isNegative)
-                {
-                    return isNegative ? -val : val;
-                }
+                decimal signedVal = isNegative ? -val : val;
+                candidates.Add(signedVal);
             }
         }
 
-        return null;
+        if (candidates.Count == 0) return null;
+
+        // Ưu tiên số tiền thực tế (> 999 hoặc số âm) để bỏ qua các mã chỉ tiêu 100, 110, thuyết minh 5...
+        var moneyCandidates = candidates.Where(c => Math.Abs(c) > 999m || c < 0).ToList();
+        if (moneyCandidates.Count > 0)
+        {
+            return moneyCandidates[0];
+        }
+
+        if (candidates.Any(c => c == 0m)) return 0m;
+        return candidates[0];
     }
 
     private static AuditorOpinion? ExtractAuditorOpinion(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)

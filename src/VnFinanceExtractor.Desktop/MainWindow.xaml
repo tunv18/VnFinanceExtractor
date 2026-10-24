@@ -290,7 +290,7 @@
                     </ListBox>
                 </Border>
                 <Border Padding="20,17,20,12" Background="#F5F5F8">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <TextBlock x:Name="TxtPageTitle" Text="Tổng quan báo cáo tài chính" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         <Grid Grid.Column="1" VerticalAlignment="Center" Margin="8,0,10,0">
                             <ToggleButton x:Name="UtilitiesToggle" Content="Tiện ích  ▾" Style="{StaticResource UtilityToggle}"/>
@@ -298,9 +298,36 @@
                                 <Border Background="White" BorderBrush="#D3D5DA" BorderThickness="1" Padding="16" Margin="0,5,0,0" CornerRadius="3" Width="260"><StackPanel><CheckBox x:Name="ChkAutoSeason" Content="Tự động cập nhật BCTC" IsChecked="True" Checked="ChkAutoSeason_Changed" Unchecked="ChkAutoSeason_Changed"/><TextBlock x:Name="TxtAutoStatus" Text="Đang xác định lịch cập nhật" Style="{StaticResource Caption}" Margin="0,9,0,14"/></StackPanel></Border>
                             </Popup>
                         </Grid>
-                        <Button x:Name="BtnDownloadRecent" Grid.Column="2" Content="⬇ Cập nhật BCTC" Style="{StaticResource BaseBtn}" Click="BtnDownloadRecent_Click" Margin="0,0,8,0" ToolTip="Tải BCTC 8 quý gần nhất và 5 năm gần nhất cho danh mục"/>
-                        <Button x:Name="BtnDownloadFull" Grid.Column="3" Content="⬇ Tải full dữ liệu" Style="{StaticResource GhostBtn}" Click="BtnDownloadFull_Click" Margin="0,0,8,0" ToolTip="Tải toàn bộ lịch sử BCTC từ năm 2009 đến nay"/>
-                        <Button x:Name="BtnStop" Grid.Column="4" Content="Dừng" Style="{StaticResource GhostBtn}" Click="BtnStop_Click" IsEnabled="False" Foreground="{StaticResource Rose}"/>
+                        <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <Button x:Name="BtnDownloadCustom" Content="⚡ Tải theo mã..." Style="{StaticResource GhostBtn}" Click="BtnDownloadCustom_Click" ToolTip="Nhập thủ công 1 hoặc nhiều mã (ví dụ: DGC, HPG...)" FontWeight="SemiBold" Padding="10,6"/>
+                            <Popup x:Name="PopupCustomDownload" PlacementTarget="{Binding ElementName=BtnDownloadCustom}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                                <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="16" Width="360">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="14" Opacity="0.18" ShadowDepth="4"/>
+                                    </Border.Effect>
+                                    <StackPanel>
+                                        <TextBlock Text="TẢI BCTC THEO MÃ TÙY CHỌN" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Nhập một hoặc nhiều mã (ví dụ: dgc, hpg, vnm...):" FontSize="10.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <TextBox x:Name="TxtCustomTickers" FontSize="13" FontWeight="Bold" Foreground="{StaticResource Accent}" Padding="8,6" Margin="0,0,0,10" Tag="Ví dụ: DGC, HPG, VNM, FPT..."/>
+                                        <TextBlock Text="Phạm vi tải:" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <RadioButton x:Name="RadioCustomRecent" Content="8 quý và 5 năm gần nhất (khuyên dùng)" IsChecked="True" FontSize="11" Margin="0,0,0,4"/>
+                                        <RadioButton x:Name="RadioCustom5Y" Content="5 năm gần nhất (BCTC năm)" FontSize="11" Margin="0,0,0,4"/>
+                                        <RadioButton x:Name="RadioCustomFull" Content="Toàn bộ lịch sử (Quý + Năm từ 2009)" FontSize="11" Margin="0,0,0,12"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button Content="Đóng" Style="{StaticResource GhostBtn}" Click="BtnCloseCustomDownload_Click" Margin="0,0,4,0"/>
+                                            <Button Grid.Column="1" Content="🚀 Bắt đầu tải" Style="{StaticResource BaseBtn}" Click="BtnStartCustomDownload_Click" Margin="4,0,0,0"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <Button x:Name="BtnDownloadRecent" Grid.Column="3" Content="⬇ Cập nhật cả danh mục" Style="{StaticResource BaseBtn}" Click="BtnDownloadRecent_Click" Margin="0,0,8,0" ToolTip="Tải BCTC 8 quý gần nhất và 5 năm gần nhất cho cả danh mục"/>
+                        <Button x:Name="BtnDownloadFull" Grid.Column="4" Content="⬇ Tải full dữ liệu" Style="{StaticResource GhostBtn}" Click="BtnDownloadFull_Click" Margin="0,0,8,0" ToolTip="Tải toàn bộ lịch sử BCTC từ năm 2009 đến nay"/>
+                        <Button x:Name="BtnStop" Grid.Column="5" Content="Dừng" Style="{StaticResource GhostBtn}" Click="BtnStop_Click" IsEnabled="False" Foreground="{StaticResource Rose}"/>
                     </Grid>
                 </Border>
             </StackPanel>
