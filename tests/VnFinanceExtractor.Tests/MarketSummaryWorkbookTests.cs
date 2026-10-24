@@ -6,6 +6,17 @@ using VnFinanceExtractor.Infrastructure.Exporters;
 
 namespace VnFinanceExtractor.Tests;
 
+public sealed class RealDatabaseFactAttribute : FactAttribute
+{
+    public RealDatabaseFactAttribute()
+    {
+        string? directory = Environment.GetEnvironmentVariable("VNFINANCE_TEST_DATA_DIR");
+        if (string.IsNullOrWhiteSpace(directory)
+            || !File.Exists(Path.Combine(directory, "extracted", "vnfinance_data.db")))
+            Skip = "Cần VNFINANCE_TEST_DATA_DIR trỏ tới thư mục dữ liệu kiểm thử thật có extracted/vnfinance_data.db. Không sinh dữ liệu mẫu.";
+    }
+}
+
 public class MarketSummaryWorkbookTests
 {
     [Fact]
@@ -61,12 +72,12 @@ public class MarketSummaryWorkbookTests
         Assert.Null(ratios["FCF"]);
     }
 
-    [Fact]
+    [RealDatabaseFact]
     public async Task RefreshMasterWorkbook_With_Real_Data()
     {
-        var storage = VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default;
+        var storage = new VnFinanceExtractor.Infrastructure.Storage.StorageConfig(Environment.GetEnvironmentVariable("VNFINANCE_TEST_DATA_DIR")!);
         string dbPath = storage.DatabasePath;
-        if (!File.Exists(dbPath)) return;
+        Assert.True(File.Exists(dbPath));
         var db = new VnFinanceExtractor.Infrastructure.Storage.SqliteDatabase(storage.DatabasePath);
         var items = await db.GetMarketSummaryItemsAsync();
         var digitalizer = new VnFinanceExtractor.Infrastructure.Parsers.PdfDigitalizer(database: db, storageConfig: storage);
@@ -75,10 +86,10 @@ public class MarketSummaryWorkbookTests
         Assert.NotEmpty(items);
     }
 
-    [Fact]
+    [RealDatabaseFact]
     public async Task ExportPeriodSeriesWorkbook_Should_Include_All_30_Ratios_And_AutoFit_Columns()
     {
-        var storage = VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default;
+        var storage = new VnFinanceExtractor.Infrastructure.Storage.StorageConfig(Environment.GetEnvironmentVariable("VNFINANCE_TEST_DATA_DIR")!);
         var db = new VnFinanceExtractor.Infrastructure.Storage.SqliteDatabase(storage.DatabasePath);
         var batch = await db.GetReportBatchAsync("FPT", pdfOnly: false);
         if (batch.PeriodCount == 0) return;
@@ -123,10 +134,10 @@ public class MarketSummaryWorkbookTests
         }
     }
 
-    [Fact]
+    [RealDatabaseFact]
     public async Task Export_All_Watchlist_Workbooks_To_Extracted_Folder()
     {
-        var storage = VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default;
+        var storage = new VnFinanceExtractor.Infrastructure.Storage.StorageConfig(Environment.GetEnvironmentVariable("VNFINANCE_TEST_DATA_DIR")!);
         var db = new VnFinanceExtractor.Infrastructure.Storage.SqliteDatabase(storage.DatabasePath);
         var tickers = new[] { "VIC", "VHM", "FPT", "DGC" };
 

@@ -16,6 +16,11 @@
 
   <ItemGroup>
     <Resource Include="Assets\app_icon.png" />
+    <Content Include="..\..\storage_settings.json;..\..\symbols_whatlists.txt;..\..\symbols_stocks.txt;..\..\symbols_meta.txt">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

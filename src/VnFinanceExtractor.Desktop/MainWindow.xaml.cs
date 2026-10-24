@@ -117,6 +117,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log($"[Lỗi khởi động] {ex.Message}");
+            ((App)Application.Current).ReportFailure(ex);
+            Application.Current.Shutdown(1);
         }
     }
 

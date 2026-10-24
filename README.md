@@ -156,3 +156,20 @@ VNFINANCE_TEST_PDF=/duong-dan/BCTC_Nam_HienTai.pdf VNFINANCE_TEST_PRIOR_PDF=/duo
 Nếu chưa cung cấp PDF thật, các kiểm thử phụ thuộc PDF được bỏ qua; các kiểm thử chặn dữ liệu thiếu và xuất workbook rỗng vẫn chạy, không sinh số tài chính mẫu.
 
 Phân tích tự động ghi rõ chưa thể kết luận tăng trưởng bền vững nếu chưa xác minh lợi nhuận bất thường, hồi tố, ý kiến kiểm toán, xu hướng nhiều năm và bối cảnh ngành. Không có một mức tăng trưởng hay ROE chuẩn chung cho mọi doanh nghiệp.
+
+
+### Windows: EXE không mở
+
+Bản `VnFinance-Windows-Portable.zip` phát hành kèm .NET 8 Desktop Runtime x64, không yêu cầu cài .NET riêng. Giải nén **toàn bộ** ZIP vào thư mục có quyền ghi (ví dụ trong Documents), chạy `Chay_VnFinance.bat`; không chỉ chép riêng EXE. Không dùng bản này trên Windows ARM/x86. Bản Growth cũ dung lượng nhỏ vẫn cần cài .NET 8 Desktop Runtime x64.
+
+Lỗi khi khởi tạo cửa sổ/SQLite/thư mục được hiển thị và lưu ở `%LOCALAPPDATA%\VnFinanceExtractor\logs\startup-*.log` (thư mục tạm là dự phòng). Nếu lỗi xảy ra trước khi .NET vào chương trình, chạy `ChanDoan_KhoiDong.bat` để lấy `host.log` tại cùng thư mục logs. Các log chẩn đoán giúp xác định nguyên nhân; bản build trên Linux chưa thay thế được kiểm thử khởi chạy thực tế trên Windows.
+
+Lệnh đóng gói có runtime:
+
+```bash
+dotnet publish src/VnFinanceExtractor.Desktop/VnFinanceExtractor.Desktop.csproj -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true -p:PublishSingleFile=false -p:PublishTrimmed=false -o artifacts/windows-portable
+```
+
+File cấu hình và danh sách mã được tự chép khi build/publish. Giữ toàn bộ DLL/native runtime cùng thư mục EXE.
+
+Các kiểm thử workbook trên SQLite thật chỉ chạy khi đặt `VNFINANCE_TEST_DATA_DIR` tới thư mục dữ liệu kiểm thử riêng có `extracted/vnfinance_data.db`. Khi chưa cung cấp, ghi rõ bỏ qua thay vì lấy database mặc định rỗng và báo kết quả sai; không dùng dữ liệu mẫu.
