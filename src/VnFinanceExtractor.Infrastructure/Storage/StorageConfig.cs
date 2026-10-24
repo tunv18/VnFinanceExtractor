@@ -36,6 +36,10 @@ public class StorageConfig
     }
 
     public string BaseDirectory { get; set; } = string.Empty;
+
+    /// <summary>true khi người dùng tự chỉ định thư mục dữ liệu qua storage_settings.json.</summary>
+    public bool IsCustomBaseDirectory { get; set; }
+
     public string DownloadsDirectory { get; set; } = string.Empty;
     public string DownloadsAnnualDirectory { get; set; } = string.Empty;
     public string DownloadsQuarterlyDirectory { get; set; } = string.Empty;
@@ -46,6 +50,16 @@ public class StorageConfig
 
     public string DatabasePath { get; set; } = string.Empty;
     public string ExportsDirectory { get; set; } = string.Empty;
+    public string LogsDirectory { get; set; } = string.Empty;
+
+    /// <summary>Danh sách mã chuẩn của phần mềm (mặc định: symbols_whatlists.txt ở thư mục chương trình).</summary>
+    public string WatchlistPath { get; set; } = string.Empty;
+
+    /// <summary>Danh mục dự phòng, chỉ dùng khi symbols_whatlists.txt không tồn tại.</summary>
+    public string StockListPath { get; set; } = string.Empty;
+
+    /// <summary>Metadata tên doanh nghiệp / sàn / ngành (chỉ phục vụ hiển thị).</summary>
+    public string SymbolMetaPath { get; set; } = string.Empty;
 
     public StorageConfig() : this(null)
     {
@@ -54,22 +68,23 @@ public class StorageConfig
     public StorageConfig(string? customBaseDirectory)
     {
         string baseDir;
+        string? envDataDir = Environment.GetEnvironmentVariable("VNFINANCE_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(customBaseDirectory))
         {
             baseDir = Path.GetFullPath(customBaseDirectory);
+            IsCustomBaseDirectory = true;
+        }
+        else if (!string.IsNullOrWhiteSpace(envDataDir))
+        {
+            baseDir = Path.GetFullPath(envDataDir);
+            IsCustomBaseDirectory = true;
         }
         else
         {
-            string? envDataDir = Environment.GetEnvironmentVariable("VNFINANCE_DATA_DIR");
-            if (!string.IsNullOrWhiteSpace(envDataDir))
-            {
-                baseDir = Path.GetFullPath(envDataDir);
-            }
-            else
-            {
-                string projectRoot = FindProjectRoot();
-                baseDir = Path.Combine(projectRoot, "data");
-            }
+            // Dữ liệu cục bộ luôn nằm cạnh chương trình (data/ bên cạnh file .exe),
+            // nhờ vậy mở thư mục dữ liệu là thấy ngay ở thư mục cài đặt/phát hành.
+            string appDir = AppContext.BaseDirectory;
+            baseDir = Path.Combine(string.IsNullOrWhiteSpace(appDir) ? FindProjectRoot() : appDir, "data");
         }
 
         BaseDirectory = Path.GetFullPath(baseDir);
@@ -92,6 +107,35 @@ public class StorageConfig
 
         DatabasePath = Path.GetFullPath(Path.Combine(ExtractedDirectory, "vnfinance_data.db"));
         ExportsDirectory = ExtractedAnnualDirectory;
+        LogsDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "logs"));
+
+        string symbolRoot = ResolveSymbolRoot(baseDir);
+        WatchlistPath = Path.Combine(symbolRoot, SymbolUniverse.PrimaryFileName);
+        StockListPath = Path.Combine(symbolRoot, SymbolUniverse.FallbackFileName);
+        SymbolMetaPath = Path.Combine(symbolRoot, "symbols_meta.txt");
+    }
+
+    /// <summary>
+    /// Thư mục chứa các file symbols_*.txt. Khi publish ra thư mục phát hành, ưu tiên file nằm
+    /// cạnh file thực thi để người dùng có thể sửa danh sách mã bất cứ lúc nào.
+    /// </summary>
+    private static string ResolveSymbolRoot(string baseDir)
+    {
+        string appDir = AppContext.BaseDirectory;
+        if (File.Exists(Path.Combine(appDir, SymbolUniverse.PrimaryFileName)) ||
+            File.Exists(Path.Combine(appDir, SymbolUniverse.FallbackFileName)))
+        {
+            return appDir;
+        }
+
+        string projectRoot = FindProjectRoot();
+        if (File.Exists(Path.Combine(projectRoot, SymbolUniverse.PrimaryFileName)) ||
+            File.Exists(Path.Combine(projectRoot, SymbolUniverse.FallbackFileName)))
+        {
+            return projectRoot;
+        }
+
+        return baseDir;
     }
 
     public string GetDownloadsDirectory(bool isQuarterly) =>
@@ -179,33 +223,72 @@ public class StorageConfig
         }
     }
 
+    /// <summary>
+    /// Dọn các thư mục "ma" do phiên bản cũ từng tạo ra (data/downloads, data/extracted, data/exports)
+    /// khi người dùng đã cấu hình thư mục dữ liệu riêng. Chỉ xóa thư mục rỗng để không mất dữ liệu.
+    /// </summary>
+    private void CleanupLegacyEmptyDirectories()
+    {
+        try
+        {
+            string projectRoot = FindProjectRoot();
+            var candidates = new[]
+            {
+                Path.Combine(projectRoot, "data", "downloads"),
+                Path.Combine(projectRoot, "data", "extracted"),
+                Path.Combine(projectRoot, "data", "exports")
+            };
+
+            foreach (var dir in candidates)
+            {
+                if (!Directory.Exists(dir)) continue;
+
+                bool sameAsActive =
+                    string.Equals(Path.GetFullPath(dir), Path.GetFullPath(DownloadsDirectory), StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(Path.GetFullPath(dir), Path.GetFullPath(ExtractedDirectory), StringComparison.OrdinalIgnoreCase);
+                if (sameAsActive) continue;
+
+                if (Directory.EnumerateFileSystemEntries(dir).Any()) continue;
+
+                Directory.Delete(dir, recursive: false);
+
+                string parent = Path.GetDirectoryName(dir) ?? string.Empty;
+                if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+                {
+                    Directory.Delete(parent, recursive: false);
+                }
+            }
+        }
+        catch
+        {
+            // Bỏ qua: chỉ dọn thư mục rỗng, không ảnh hưởng dữ liệu.
+        }
+    }
+
+    /// <summary>
+    /// Thư mục gốc của chương trình. Ưu tiên quét ngược từ thư mục chứa file thực thi
+    /// (để chạy từ thư mục khác không bị trỏ nhầm sang cây mã nguồn), sau đó mới tới Current Directory.
+    /// </summary>
     public static string FindProjectRoot()
     {
-        // 1. Quét ngược lên từ Current Directory
-        var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
-        while (dir != null)
+        static string? Walk(string? start)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "VnFinanceExtractor.sln")) ||
-                Directory.Exists(Path.Combine(dir.FullName, "src", "VnFinanceExtractor.Core")))
+            var dir = string.IsNullOrWhiteSpace(start) ? null : new DirectoryInfo(start);
+            while (dir != null)
             {
-                return dir.FullName;
+                if (File.Exists(Path.Combine(dir.FullName, "VnFinanceExtractor.sln")) ||
+                    Directory.Exists(Path.Combine(dir.FullName, "src", "VnFinanceExtractor.Core")))
+                {
+                    return dir.FullName;
+                }
+                dir = dir.Parent;
             }
-            dir = dir.Parent;
+            return null;
         }
 
-        // 2. Quét ngược lên từ BaseDirectory của AppDomain
-        dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-        while (dir != null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "VnFinanceExtractor.sln")) ||
-                Directory.Exists(Path.Combine(dir.FullName, "src", "VnFinanceExtractor.Core")))
-            {
-                return dir.FullName;
-            }
-            dir = dir.Parent;
-        }
-
-        return Directory.GetCurrentDirectory();
+        return Walk(AppContext.BaseDirectory)
+            ?? Walk(Directory.GetCurrentDirectory())
+            ?? AppContext.BaseDirectory;
     }
 
     private static StorageConfig InitializeDefault()
@@ -220,6 +303,7 @@ public class StorageConfig
                 if (loaded != null)
                 {
                     loaded.EnsureDirectoriesCreated();
+                    if (loaded.IsCustomBaseDirectory) loaded.CleanupLegacyEmptyDirectories();
                     return loaded;
                 }
             }
@@ -258,9 +342,12 @@ public class StorageConfig
 
         string resolvedBase = Path.GetFullPath(!string.IsNullOrWhiteSpace(baseDir)
             ? (Path.IsPathRooted(baseDir) ? baseDir : Path.Combine(projectRoot, baseDir))
-            : Path.Combine(projectRoot, "data"));
+            : Path.Combine(AppContext.BaseDirectory, "data"));
 
-        var config = new StorageConfig(resolvedBase);
+        var config = new StorageConfig(resolvedBase)
+        {
+            IsCustomBaseDirectory = !string.IsNullOrWhiteSpace(baseDir)
+        };
 
         if (!string.IsNullOrWhiteSpace(dlDir))
             config.DownloadsDirectory = Path.GetFullPath(Path.IsPathRooted(dlDir) ? dlDir : Path.Combine(projectRoot, dlDir));
@@ -322,7 +409,8 @@ public class StorageConfig
                 ExtractedAnnualDirectory,
                 ExtractedQuarterlyDirectory,
                 DatabasePath,
-                ExportsDirectory
+                ExportsDirectory,
+                LogsDirectory
             }
         };
 

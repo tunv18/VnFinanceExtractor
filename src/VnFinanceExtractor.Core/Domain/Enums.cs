@@ -54,3 +54,17 @@ public enum AuditorOpinionType
     Unknown = 4     // Chưa xác định / Không tìm thấy báo cáo kiểm toán
 }
 
+/// <summary>Ba chế độ tải báo cáo tài chính của phần mềm.</summary>
+public enum DownloadPreset
+{
+    Latest8Quarters = 0, // 8 quý gần nhất (khuyên dùng)
+    Latest5Years = 1,    // 5 năm gần nhất (báo cáo năm)
+    FullHistory = 2,     // Toàn bộ lịch sử (Quý + Năm)
+    LatestSeason = 3     // Kỳ mới nhất đã tới hạn (dùng cho mùa BCTC)
+}
+
+/// <summary>
+/// Kỳ báo cáo cần tải cho một mã theo từng preset.
+/// </summary>
+public sealed record PeriodPlan(PeriodType Kind, List<ReportPeriod> Periods, string Description);
+

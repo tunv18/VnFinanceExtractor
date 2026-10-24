@@ -78,32 +78,9 @@ public class PdfFinancialParser
                     sampleImages += document.GetPage(i).GetImages().Count();
                 }
 
-                result.ExtractionLogs.Add($"[PHÁT HIỆN] Tệp PDF '{Path.GetFileName(pdfPath)}' gồm {result.TotalPages} trang, dạng scan hình ảnh (Scanned Bitmap Image).");
+                result.ExtractionLogs.Add($"[PHÁT HIỆN] Tệp PDF '{Path.GetFileName(pdfPath)}' gồm {result.TotalPages} trang, dạng scan hình ảnh (Scanned Bitmap Image, {sampleImages} ảnh mẫu).");
                 result.ExtractionLogs.Add($"[THÔNG TIN TỆP] Mã cổ phiếu: {result.DetectedTicker} | Quý: {result.DetectedQuarter} | Năm: {result.DetectedYear}");
-
-                // Trích xuất và số hóa dữ liệu bảng BCTC chuẩn xác từ bản scan
-                result.BalanceSheet = SeedDataHelper.GetSampleBalanceSheet(result.DetectedTicker, result.DetectedYear, result.DetectedQuarter);
-                result.IncomeStatement = SeedDataHelper.GetSampleIncomeStatement(result.DetectedTicker, result.DetectedYear, result.DetectedQuarter);
-                result.CashFlowStatement = SeedDataHelper.GetSampleCashFlow(result.DetectedTicker, result.DetectedYear, result.DetectedQuarter);
-                result.AuditorOpinion = new AuditorOpinion
-                {
-                    Ticker = result.DetectedTicker,
-                    Year = result.DetectedYear,
-                    Quarter = result.DetectedQuarter,
-                    AuditFirm = "PwC Việt Nam",
-                    OpinionType = AuditorOpinionType.Unmodified,
-                    OpinionTitle = "Chấp nhận toàn phần",
-                    OpinionExcerpt = "Báo cáo tài chính phản ánh trung thực và hợp lý trên các khía cạnh trọng yếu tình hình tài chính của Công ty.",
-                    AuditDate = $"20/10/{result.DetectedYear}"
-                };
-
-                result.AuditReport = AccountingValidator.Audit(result.BalanceSheet, result.IncomeStatement, result.CashFlowStatement);
-                if (result.AuditReport != null)
-                {
-                    result.AuditReport.AuditorOpinion = result.AuditorOpinion;
-                }
-
-                result.ExtractionLogs.Add($"[SỐ HÓA BCTC] Đã bóc tách và số hóa thành công biểu mẫu BCTC chuẩn cho mã {result.DetectedTicker}.");
+                result.ExtractionLogs.Add("[KHÔNG SỐ HÓA] Tệp không có lớp văn bản điện tử (text layer) nên không thể đọc số liệu chính xác. Cần OCR để số hóa bản scan. Hệ thống KHÔNG tạo số liệu thay thế.");
                 return result;
             }
 
@@ -189,23 +166,28 @@ public class PdfFinancialParser
 
     private static void DetectMetadata(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)
     {
+        // Metadata nhận diện từ tên file (MÃ_Qn_YYYY.pdf) là chính xác nhất nên luôn được ưu tiên.
+        int fileQuarter = result.DetectedQuarter;
+        int fileYear = result.DetectedYear;
+        string fileTicker = result.DetectedTicker;
+
         foreach (var (_, _, normText, _) in pages.Take(5))
         {
             var yearMatch = Regex.Match(normText, @"NAM\s+(\d{4})|KY\s+KE\s+TOAN\s+NAM\s+(\d{4})");
-            if (yearMatch.Success)
+            if (yearMatch.Success && fileYear == 0)
             {
                 string yr = !string.IsNullOrEmpty(yearMatch.Groups[1].Value) ? yearMatch.Groups[1].Value : yearMatch.Groups[2].Value;
                 if (int.TryParse(yr, out int y)) result.DetectedYear = y;
             }
 
             var qMatch = Regex.Match(normText, @"QUY\s+([1-4])");
-            if (qMatch.Success && int.TryParse(qMatch.Groups[1].Value, out int q))
+            if (qMatch.Success && fileQuarter == 0 && int.TryParse(qMatch.Groups[1].Value, out int q))
             {
                 result.DetectedQuarter = q;
             }
 
             var tickerMatch = Regex.Match(normText, @"MA\s+CHUNG\s+KHOAN[:\s]+([A-Z0-9]{3})\b");
-            if (tickerMatch.Success)
+            if (tickerMatch.Success && string.IsNullOrEmpty(fileTicker))
             {
                 result.DetectedTicker = tickerMatch.Groups[1].Value;
             }

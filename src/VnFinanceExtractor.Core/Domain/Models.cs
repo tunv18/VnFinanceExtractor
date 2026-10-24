@@ -340,3 +340,130 @@ public class MarketSummaryItem
     public decimal EndingCash { get; set; }
 }
 
+/// <summary>
+/// Một kỳ báo cáo tài chính theo đúng chu kỳ công bố: Quý 1..4, cả năm = 0.
+/// Thứ tự thời gian: Q4 năm N &lt; Năm N &lt; Q1 năm N+1.
+/// </summary>
+public readonly record struct ReportPeriod(int Year, int Quarter) : IComparable<ReportPeriod>
+{
+    public bool IsAnnual => Quarter == 0;
+
+    public int SortKey => Year * 5 + (Quarter == 0 ? 4 : Quarter - 1);
+
+    public string Label => IsAnnual ? $"Năm {Year}" : $"Quý {Quarter}/{Year}";
+
+    public string ShortLabel => IsAnnual ? Year.ToString() : $"Q{Quarter}/{Year}";
+
+    public string Code => IsAnnual ? $"Y{Year}" : $"Q{Quarter}-{Year}";
+
+    public string FileSuffix => IsAnnual ? Year.ToString() : $"Q{Quarter}_{Year}";
+
+    public DateTime EndOfPeriodDate => IsAnnual
+        ? new DateTime(Year, 12, 31)
+        : new DateTime(Year, Quarter * 3, DateTime.DaysInMonth(Year, Quarter * 3));
+
+    public int CompareTo(ReportPeriod other) => SortKey.CompareTo(other.SortKey);
+
+    public override string ToString() => Label;
+}
+
+/// <summary>Kết quả đồng bộ BCTC của một mã qua nhiều kỳ (đã sắp xếp cũ -&gt; mới).</summary>
+public class ReportBatch
+{
+    public string Ticker { get; set; } = string.Empty;
+    public string CompanyName { get; set; } = string.Empty;
+    public List<BalanceSheet> BalanceSheets { get; set; } = [];
+    public List<IncomeStatement> IncomeStatements { get; set; } = [];
+    public List<CashFlowStatement> CashFlows { get; set; } = [];
+
+    public int PeriodCount => BalanceSheets.Count;
+
+    public List<ReportPeriod> Periods => BalanceSheets.Select(b => new ReportPeriod(b.Year, b.Quarter)).ToList();
+
+    public ReportPeriod? LatestPeriod => Periods.Count > 0 ? Periods[^1] : null;
+}
+
+/// <summary>
+/// Bộ lọc kỳ khi đọc lại dữ liệu từ cơ sở dữ liệu.
+/// - PrimaryQuarter: chỉ lấy báo cáo quý | YearlyOnly: chỉ lấy báo cáo năm | mặc định: lấy tất cả.
+/// </summary>
+public sealed record ReportPeriodFilter(PeriodType? PrimaryQuarter = null, bool YearlyOnly = false)
+{
+    public static ReportPeriodFilter All { get; } = new();
+
+    public bool Accept(ReportPeriod period)
+    {
+        if (YearlyOnly && !period.IsAnnual) return false;
+        if (PrimaryQuarter == PeriodType.Quarter && period.IsAnnual) return false;
+        return true;
+    }
+}
+
+/// <summary>Tiến độ tải dữ liệu theo preset cho danh sách mã.</summary>
+public class BatchProgress
+{
+    public int CompletedTickers { get; set; }
+    public int TotalTickers { get; set; }
+    public int TotalPeriods { get; set; }
+    public string Ticker { get; set; } = string.Empty;
+    public int NewlySavedPeriods { get; set; }
+    public int SkippedExistingPeriods { get; set; }
+    public int ExportedTickers { get; set; }
+    public int FailedTickers { get; set; }
+    public string StatusMessage { get; set; } = string.Empty;
+    public int ThreadId { get; set; }
+
+    public double Percentage => TotalTickers > 0
+        ? Math.Min(100.0, Math.Round((double)CompletedTickers / TotalTickers * 100, 1))
+        : 0;
+}
+
+/// <summary>Tổng kết sau khi chạy xong một preset tải dữ liệu.</summary>
+public class BatchDownloadSummary
+{
+    public int TotalTickers { get; set; }
+    public int TickersWithData { get; set; }
+    public int TickersWithoutData { get; set; }
+    public int NewlySavedPeriods { get; set; }
+    public int SkippedExistingPeriods { get; set; }
+    public int QuarterlyPeriods { get; set; }
+    public int AnnualPeriods { get; set; }
+    public int ExportedWorkbooks { get; set; }
+    public int FailedTickers { get; set; }
+    public long ElapsedMilliseconds { get; set; }
+    public int DegreeOfParallelism { get; set; }
+    public List<string> Errors { get; set; } = [];
+
+    public string ElapsedText => TimeSpan.FromMilliseconds(ElapsedMilliseconds).ToString(@"hh\:mm\:ss");
+}
+
+/// <summary>
+/// Trạng thái theo dõi một kỳ báo cáo của mã: lần đầu phát hiện, lần kiểm tra gần nhất.
+/// </summary>
+public class ReportPeriodState
+{
+    public string Ticker { get; set; } = string.Empty;
+    public int Year { get; set; }
+    public int Quarter { get; set; }
+
+    /// <summary>AUTO = tải theo mùa; MANUAL = người dùng tải; FULL = quét lịch sử; PDF = số hóa từ file PDF.</summary>
+    public string Kind { get; set; } = "AUTO";
+
+    public string? FirstFetchedAt { get; set; }
+    public string? LastCheckedAt { get; set; }
+    public string? LastChangedAt { get; set; }
+    public string LatestPeriodKnown { get; set; } = string.Empty;
+
+    public ReportPeriod Period => new(Year, Quarter);
+}
+
+public record SyncJobRecord(
+    string Preset,
+    string Mode,
+    string SeasonCode,
+    string? StartedAt,
+    string? FinishedAt,
+    int TickerCount,
+    int PeriodsSaved,
+    string Result);
+

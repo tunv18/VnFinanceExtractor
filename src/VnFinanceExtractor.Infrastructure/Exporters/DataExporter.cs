@@ -298,6 +298,195 @@ public static class DataExporter
         await MiniExcel.SaveAsAsync(excelPath, sheets, overwriteFile: true);
     }
 
+    // ================= XUẤT CHUỖI KỲ BÁO CÁO (8 QUÝ / 5 NĂM / TOÀN BỘ LỊCH SỬ) =================
+
+    /// <summary>
+    /// Xuất 1 tệp Excel cho một mã với tất cả kỳ đã tải.
+    /// Cột: Chỉ tiêu | Mã số | Thuyết minh | (mỗi kỳ một cột theo thứ tự thời gian).
+    /// Gồm 4 sheet: Cân Đối Kế Toán, Kết Quả Kinh Doanh, Lưu Chuyển Tiền Tệ, Chỉ Số Tài Chính.
+    /// </summary>
+    public static async Task ExportPeriodSeriesWorkbookAsync(string ticker, ReportBatch batch, string filePath)
+    {
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var periods = batch.Periods;
+        var sheets = new Dictionary<string, object>
+        {
+            ["Cân Đối Kế Toán"] = BuildSeriesRows(
+                periods,
+                batch.BalanceSheets,
+                b => new ReportPeriod(b.Year, b.Quarter),
+                b => StandardBctcMapper.MapBalanceSheetRows(b)),
+            ["Kết Quả Kinh Doanh"] = BuildSeriesRows(
+                periods,
+                batch.IncomeStatements,
+                i => new ReportPeriod(i.Year, i.Quarter),
+                i => StandardBctcMapper.MapIncomeStatementRows(i)),
+            ["Lưu Chuyển Tiền Tệ"] = BuildSeriesRows(
+                periods,
+                batch.CashFlows,
+                c => new ReportPeriod(c.Year, c.Quarter),
+                c => StandardBctcMapper.MapCashFlowRows(c)),
+            ["Chỉ Số Tài Chính"] = BuildRatioSeriesRows(batch)
+        };
+
+        await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
+    }
+
+    private static List<Dictionary<string, object>> BuildSeriesRows<T>(
+        List<ReportPeriod> periods,
+        List<T> reports,
+        Func<T, ReportPeriod> periodOf,
+        Func<T, List<BctcStandardRow>> mapRows)
+    {
+        var rows = new List<Dictionary<string, object>>();
+        if (reports.Count == 0) return rows;
+
+        var latestPeriod = periods.Count > 0 ? periods[^1] : periodOf(reports[^1]);
+        var latest = reports.FirstOrDefault(r => periodOf(r).Equals(latestPeriod)) ?? reports[^1];
+        var templates = mapRows(latest);
+
+        // Một số dòng BCTC không có Mã số (dòng tiêu đề/phân cách) => khớp theo vị trí dòng chuẩn hóa
+        // thay vì theo Mã số để không bị trùng khóa và luôn giữ đúng thứ tự chỉ tiêu giữa các kỳ.
+        var byPeriod = reports.Select(r => (Period: periodOf(r), Rows: mapRows(r))).ToList();
+        var latestRows = templates;
+
+        foreach (var template in templates)
+        {
+            int rowIndex = latestRows.FindIndex(t => t.RowIndex == template.RowIndex);
+            var row = new Dictionary<string, object>
+            {
+                ["Chỉ tiêu"] = template.ItemName,
+                ["Mã số"] = template.ItemCode,
+                ["Thuyết minh"] = template.Note
+            };
+
+            foreach (var period in periods)
+            {
+                var entry = byPeriod.FirstOrDefault(x => x.Period.Equals(period));
+                var item = entry.Rows != null && rowIndex >= 0 && rowIndex < entry.Rows.Count
+                    ? entry.Rows[rowIndex]
+                    : null;
+                row[period.Label] = FormatMoney(item?.CurrentPeriod);
+            }
+
+            rows.Add(row);
+        }
+
+        return rows;
+    }
+
+    private static List<Dictionary<string, object>> BuildRatioSeriesRows(ReportBatch batch)
+    {
+        var ratioList = new List<(ReportPeriod Period, FinancialRatios Ratios)>();
+        foreach (var bs in batch.BalanceSheets)
+        {
+            var inc = batch.IncomeStatements.FirstOrDefault(i => i.Year == bs.Year && i.Quarter == bs.Quarter);
+            if (inc == null) continue;
+            ratioList.Add((new ReportPeriod(bs.Year, bs.Quarter), FinancialRatioCalculator.Compute(bs, inc)));
+        }
+
+        var rows = new List<Dictionary<string, object>>();
+        if (ratioList.Count == 0) return rows;
+
+        var metrics = new (string Name, Func<FinancialRatios, string> Format)[]
+        {
+            ("Biên lợi nhuận gộp (%)", r => $"{r.GrossMargin:F2}"),
+            ("Biên lợi nhuận ròng (%)", r => $"{r.NetMargin:F2}"),
+            ("ROE (%)", r => $"{r.ROE:F2}"),
+            ("ROA (%)", r => $"{r.ROA:F2}"),
+            ("Thanh toán hiện hành (x)", r => $"{r.CurrentRatio:F2}"),
+            ("Thanh toán nhanh (x)", r => $"{r.QuickRatio:F2}"),
+            ("Nợ/Vốn CSH (x)", r => $"{r.DebtToEquity:F2}"),
+            ("Altman Z-Score", r => $"{r.AltmanZScore:F2}")
+        };
+
+        foreach (var (name, format) in metrics)
+        {
+            var row = new Dictionary<string, object> { ["Chỉ số"] = name };
+            foreach (var period in batch.Periods)
+            {
+                var match = ratioList.FirstOrDefault(x => x.Period.Equals(period));
+                row[period.Label] = match.Ratios != null ? format(match.Ratios) : "-";
+            }
+            rows.Add(row);
+        }
+
+        return rows;
+    }
+
+    /// <summary>Xuất chuỗi kỳ của 1 mã ra CSV (một dòng một chỉ tiêu, mỗi kỳ một cột).</summary>
+    public static async Task ExportTickerSeriesCsvAsync(string ticker, ReportBatch batch, string csvPath)
+    {
+        var rows = BuildSeriesRows(
+            batch.Periods,
+            batch.BalanceSheets,
+            b => new ReportPeriod(b.Year, b.Quarter),
+            b => StandardBctcMapper.MapBalanceSheetRows(b));
+
+        var headers = new List<string> { "Chỉ tiêu", "Mã số", "Thuyết minh" };
+        headers.AddRange(batch.Periods.Select(p => p.Label));
+
+        await WriteCsvAsync(csvPath, headers, rows.Select(row => headers.Select(h => row.TryGetValue(h, out var v) ? v?.ToString() ?? string.Empty : string.Empty).ToList()));
+    }
+
+    /// <summary>Xuất toàn bộ dữ liệu đã tải của một mã ra JSON sạch (BalanceSheets / IncomeStatements / CashFlows).</summary>
+    public static async Task ExportTickerBatchJsonAsync(ReportBatch batch, string jsonPath)
+    {
+        var dir = Path.GetDirectoryName(jsonPath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var payload = new
+        {
+            batch.Ticker,
+            GeneratedAt = DateTime.Now.ToString("o"),
+            Periods = batch.Periods.Select(p => new { p.Year, p.Quarter, p.Label }),
+            BalanceSheets = batch.BalanceSheets,
+            IncomeStatements = batch.IncomeStatements,
+            CashFlows = batch.CashFlows
+        };
+
+        await File.WriteAllTextAsync(jsonPath, JsonSerializer.Serialize(payload, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        }));
+    }
+
+    private static async Task WriteCsvAsync(string csvPath, List<string> headers, IEnumerable<List<string>> rows)
+    {
+        var dir = Path.GetDirectoryName(csvPath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        await using var writer = new StreamWriter(csvPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        await using var csv = new CsvWriter(writer, new CsvConfiguration(CultureInfo.InvariantCulture));
+
+        foreach (var header in headers)
+        {
+            csv.WriteField(header);
+        }
+        await csv.NextRecordAsync();
+
+        foreach (var row in rows)
+        {
+            foreach (var field in row)
+            {
+                csv.WriteField(field);
+            }
+            await csv.NextRecordAsync();
+        }
+    }
+
     /// <summary>
     /// Xuất dữ liệu BCTC chuẩn hóa sang định dạng CSV (dành cho input trực tiếp của dự án vn stock data)
     /// Cột: Chỉ tiêu,Mã số,Thuyết minh,Số cuối kỳ,Số đầu năm
@@ -331,13 +520,120 @@ public static class DataExporter
         }
     }
 
-    // Các phương thức phụ trợ tương thích ngược (deprecated - không còn tự động gọi trong pipeline)
-    public static async Task ExportBalanceSheetsToCsvAsync(IEnumerable<BalanceSheet> items, string filePath) => await Task.CompletedTask;
-    public static async Task ExportIncomeStatementsToCsvAsync(IEnumerable<IncomeStatement> items, string filePath) => await Task.CompletedTask;
-    public static async Task ExportAuditorOpinionsToCsvAsync(IEnumerable<AuditorOpinion> items, string filePath) => await Task.CompletedTask;
-    public static async Task ExportRatiosToCsvAsync(IEnumerable<FinancialRatios> items, string filePath) => await Task.CompletedTask;
-    public static async Task ExportToJsonAsync<T>(T data, string filePath) => await Task.CompletedTask;
-    public static async Task ExportFinancialAnalysisWorkbookAsync(string ticker, int year, BalanceSheet bs, IncomeStatement inc, CashFlowStatement cf, FinancialRatios ratios, string filePath) => await Task.CompletedTask;
+    // Các phương thức phụ trợ tương thích ngược
+    public static async Task ExportBalanceSheetsToCsvAsync(IEnumerable<BalanceSheet> items, string filePath)
+    {
+        var rows = items.OrderBy(b => b.Year).ThenBy(b => b.Quarter).Select(b => new List<string>
+        {
+            b.Ticker, b.Year.ToString(), b.Quarter.ToString(),
+            b.ShortTermAssets.ToString(CultureInfo.InvariantCulture),
+            b.CashAndEquivalents.ToString(CultureInfo.InvariantCulture),
+            b.Inventories.ToString(CultureInfo.InvariantCulture),
+            b.LongTermAssets.ToString(CultureInfo.InvariantCulture),
+            b.FixedAssets.ToString(CultureInfo.InvariantCulture),
+            b.TotalAssets.ToString(CultureInfo.InvariantCulture),
+            b.Liabilities.ToString(CultureInfo.InvariantCulture),
+            b.ShortTermDebt.ToString(CultureInfo.InvariantCulture),
+            b.LongTermDebt.ToString(CultureInfo.InvariantCulture),
+            b.Equity.ToString(CultureInfo.InvariantCulture),
+            b.TotalResources.ToString(CultureInfo.InvariantCulture)
+        });
+
+        await WriteCsvAsync(filePath,
+            ["Mã CP", "Năm", "Quý", "Tài sản ngắn hạn", "Tiền & TĐT", "Hàng tồn kho", "Tài sản dài hạn", "TSCĐ", "Tổng tài sản", "Nợ phải trả", "Vay ngắn hạn", "Vay dài hạn", "Vốn CSH", "Tổng nguồn vốn"],
+            rows);
+    }
+
+    public static async Task ExportIncomeStatementsToCsvAsync(IEnumerable<IncomeStatement> items, string filePath)
+    {
+        var rows = items.OrderBy(i => i.Year).ThenBy(i => i.Quarter).Select(i => new List<string>
+        {
+            i.Ticker, i.Year.ToString(), i.Quarter.ToString(),
+            i.GrossRevenue.ToString(CultureInfo.InvariantCulture),
+            i.NetRevenue.ToString(CultureInfo.InvariantCulture),
+            i.CostOfGoodsSold.ToString(CultureInfo.InvariantCulture),
+            i.GrossProfit.ToString(CultureInfo.InvariantCulture),
+            i.OperatingProfit.ToString(CultureInfo.InvariantCulture),
+            i.ProfitBeforeTax.ToString(CultureInfo.InvariantCulture),
+            i.ProfitAfterTax.ToString(CultureInfo.InvariantCulture),
+            i.BasicEarningsPerShare.ToString(CultureInfo.InvariantCulture)
+        });
+
+        await WriteCsvAsync(filePath,
+            ["Mã CP", "Năm", "Quý", "Doanh thu gộp", "Doanh thu thuần", "Giá vốn", "Lợi nhuận gộp", "LN thuần HĐKD", "LN trước thuế", "LN sau thuế", "EPS"],
+            rows);
+    }
+
+    public static async Task ExportAuditorOpinionsToCsvAsync(IEnumerable<AuditorOpinion> items, string filePath)
+    {
+        var rows = items.Select(o => new List<string>
+        {
+            o.Ticker, o.Year.ToString(), o.Quarter.ToString(), o.AuditFirm, o.OpinionTitle, o.OpinionExcerpt, o.AuditDate
+        });
+
+        await WriteCsvAsync(filePath,
+            ["Mã CP", "Năm", "Quý", "Công ty kiểm toán", "Loại ý kiến", "Trích đoạn ý kiến", "Ngày ký"],
+            rows);
+    }
+
+    public static async Task ExportRatiosToCsvAsync(IEnumerable<FinancialRatios> items, string filePath)
+    {
+        var rows = items.OrderBy(r => r.Year).ThenBy(r => r.Quarter).Select(r => new List<string>
+        {
+            r.Ticker, r.Year.ToString(), r.Quarter.ToString(),
+            r.GrossMargin.ToString("F2", CultureInfo.InvariantCulture),
+            r.NetMargin.ToString("F2", CultureInfo.InvariantCulture),
+            r.ROE.ToString("F2", CultureInfo.InvariantCulture),
+            r.ROA.ToString("F2", CultureInfo.InvariantCulture),
+            r.CurrentRatio.ToString("F2", CultureInfo.InvariantCulture),
+            r.QuickRatio.ToString("F2", CultureInfo.InvariantCulture),
+            r.CashRatio.ToString("F2", CultureInfo.InvariantCulture),
+            r.DebtToEquity.ToString("F2", CultureInfo.InvariantCulture),
+            r.FinancialLeverage.ToString("F2", CultureInfo.InvariantCulture),
+            r.AssetTurnover.ToString("F2", CultureInfo.InvariantCulture),
+            r.AltmanZScore.ToString("F2", CultureInfo.InvariantCulture),
+            r.FinancialHealthRating
+        });
+
+        await WriteCsvAsync(filePath,
+            ["Mã CP", "Năm", "Quý", "Biên LN gộp (%)", "Biên LN ròng (%)", "ROE (%)", "ROA (%)", "Thanh toán hiện hành", "Thanh toán nhanh", "Tiền mặt", "Nợ/Vốn CSH", "Đòn bẩy", "Vòng quay TS", "Altman Z", "Đánh giá"],
+            rows);
+    }
+
+    public static async Task ExportToJsonAsync<T>(T data, string filePath)
+    {
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        string json = JsonSerializer.Serialize(data, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        });
+        await File.WriteAllTextAsync(filePath, json);
+    }
+
+    public static async Task ExportFinancialAnalysisWorkbookAsync(string ticker, int year, BalanceSheet bs, IncomeStatement inc, CashFlowStatement cf, FinancialRatios ratios, string filePath)
+    {
+        var rows = new List<Dictionary<string, object>>
+        {
+            new() { ["Chỉ số"] = "Biên lợi nhuận gộp (%)", ["Giá trị"] = $"{ratios.GrossMargin:F2}" },
+            new() { ["Chỉ số"] = "Biên lợi nhuận ròng (%)", ["Giá trị"] = $"{ratios.NetMargin:F2}" },
+            new() { ["Chỉ số"] = "ROE (%)", ["Giá trị"] = $"{ratios.ROE:F2}" },
+            new() { ["Chỉ số"] = "ROA (%)", ["Giá trị"] = $"{ratios.ROA:F2}" },
+            new() { ["Chỉ số"] = "Thanh toán hiện hành (x)", ["Giá trị"] = $"{ratios.CurrentRatio:F2}" },
+            new() { ["Chỉ số"] = "Thanh toán nhanh (x)", ["Giá trị"] = $"{ratios.QuickRatio:F2}" },
+            new() { ["Chỉ số"] = "Altman Z-Score", ["Giá trị"] = $"{ratios.AltmanZScore:F2}" }
+        };
+
+        await MiniExcel.SaveAsAsync(filePath, new Dictionary<string, object>
+        {
+            [$"{ticker} {year} - Chỉ số"] = rows
+        }, overwriteFile: true);
+    }
     public static async Task ExportReferenceAnalysisWorkbookAsync(string ticker, int year, BalanceSheet bs, IncomeStatement inc, CashFlowStatement cf, ComprehensiveFinancialAnalysis analysis, string filePath)
     {
         var dir = Path.GetDirectoryName(filePath);

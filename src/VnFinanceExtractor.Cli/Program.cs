@@ -21,6 +21,7 @@ var client = new VnStockApiClient();
 var pdfParser = new PdfFinancialParser();
 var batchProcessor = new BatchPdfProcessor(pdfParser, db, storage);
 var syncManager = new DataSyncManager(client, db, storage);
+var downloader = new ReportBatchDownloader(client, db, storage);
 
 AnsiConsole.Write(
     new FigletText("VnFinance")
@@ -46,47 +47,41 @@ while (true)
             .Title("[bold yellow]Chọn tác vụ xử lý:[/]")
             .PageSize(10)
             .AddChoices(new[] {
-                "1. Chạy quy trình bóc tách BCTC toàn diện (Tải về -> Bóc tách TT 99 & TT 200 -> Ý kiến kiểm toán -> Kiểm định kế toán -> Xuất Excel 1 mã nhiều sheet & File tổng hợp)",
-                "2. Bóc tách dữ liệu từ file PDF Báo cáo tài chính đơn lẻ",
-                "3. Bóc tách tự động ĐA LUỒNG cả thư mục tải về (data/downloads/)",
-                "4. Tải và bóc tách BCTC mã chứng khoán (FPT, VNM, HPG, VCB...)",
-                "5. Kiểm toán cân đối kế toán & kiểm tra sai lệch (TT 99 & TT 200)",
-                "6. Xuất File Excel Tổng Hợp Toàn Thị Trường (Mỗi mã 1 dòng)",
-                "7. Xuất toàn bộ dữ liệu ra Excel, CSV và JSON (data/extracted/exports/)",
-                "8. Cấu hình ổ lưu trữ & Cơ sở dữ liệu SQLite",
-                "9. Thoát"
+                "1. Tải BCTC Quý — 8 quý gần nhất (KHUYÊN DÙNG, chỉ mã trong symbols_whatlists.txt)",
+                "2. Tải BCTC Năm — 5 năm gần nhất",
+                "3. Tải TOÀN BỘ lịch sử BCTC (Quý + Năm)",
+                "4. Tự động tải theo mùa BCTC (ngoài mùa sẽ bỏ qua)",
+                "5. Số hóa toàn bộ PDF đã tải về thư mục data/downloads",
+                "6. Bóc tách dữ liệu từ file PDF Báo cáo tài chính đơn lẻ",
+                "7. Rà soát mã nộp chậm / nộp bù BCTC",
+                "8. Xuất File Excel Tổng Hợp Toàn Thị Trường",
+                "9. Xuất toàn bộ dữ liệu ra Excel, CSV và JSON",
+                "10. Xem trạng thái dữ liệu & mùa báo cáo tài chính",
+                "11. Cấu hình ổ lưu trữ & Cơ sở dữ liệu SQLite",
+                "12. Thoát"
             }));
 
-    switch (choice[0])
+    int optionIndex = IndexOfChoice(choice);
+    switch (optionIndex)
     {
-        case '1':
-            string defaultTicker = AnsiConsole.Ask<string>("[bold yellow]Nhập mã cổ phiếu chạy thử nghiệm toàn diện:[/]", "FPT").ToUpperInvariant();
-            int year = AnsiConsole.Ask<int>("[bold yellow]Nhập năm tài chính:[/]", 2023);
-            await RunFullPipelineAsync(defaultTicker, year);
-            break;
-        case '2':
-            await ProcessPdfExtractionAsync();
-            break;
-        case '3':
-            await ProcessBatchMultiThreadedAsync();
-            break;
-        case '4':
-            await ProcessDownloadAsync();
-            break;
-        case '5':
-            await ProcessAuditAsync();
-            break;
-        case '6':
-            int mYear = AnsiConsole.Ask<int>("[bold yellow]Nhập năm tài chính tổng hợp thị trường:[/]", 2023);
+        case 1: await RunDownloadPresetCliAsync(DownloadPreset.Latest8Quarters); break;
+        case 2: await RunDownloadPresetCliAsync(DownloadPreset.Latest5Years); break;
+        case 3: await RunDownloadPresetCliAsync(DownloadPreset.FullHistory); break;
+        case 4: await RunSeasonalCliAsync(); break;
+        case 5: await DigitalizeDownloadsCliAsync(); break;
+        case 6: await ProcessPdfExtractionAsync(); break;
+        case 7: await AuditLateFilingsCliAsync(); break;
+        case 8:
+            int mYear = AnsiConsole.Ask<int>("[bold yellow]Nhập năm tài chính tổng hợp thị trường:[/]", DateTime.Now.Year - 1);
             await ExportMarketSummaryCliAsync(mYear);
             break;
-        case '7':
-            await ProcessExportAsync();
+        case 9: await ProcessExportAsync(); break;
+        case 10:
+            await DisplayDatabaseStatusAsync();
+            PrintSeasonPanel();
             break;
-        case '8':
-            await ConfigureStorageMenuAsync();
-            break;
-        case '9':
+        case 11: await ConfigureStorageMenuAsync(); break;
+        case 12:
             AnsiConsole.MarkupLine("[bold red]Tạm biệt![/]");
             return;
     }
@@ -114,9 +109,173 @@ void PrintStorageStatus(StorageConfig cfg)
     AnsiConsole.WriteLine();
 }
 
+int IndexOfChoice(string choice)
+{
+    int space = choice.IndexOf(' ');
+    string prefix = space > 0 ? choice[..space] : choice;
+    return int.TryParse(prefix, out int index) ? index : -1;
+}
+
+void PrintSeasonPanel()
+{
+    var now = DateTime.Now;
+    var season = FilingCalendar.GetSeason(now);
+    var latest = FilingCalendar.LatestPublished(now);
+    var window = FilingCalendar.GetWindow(latest);
+    string state = season switch
+    {
+        FilingCalendar.ReportingSeason.SeasonCollecting => "[bold green]ĐANG TRONG MÙA — TỰ ĐỘNG TẢI[/]",
+        FilingCalendar.ReportingSeason.SeasonOverdue => "[bold yellow]QUA HẠN — CHỜ NỘP CHẬM / NỘP BÙ[/]",
+        _ => "[grey]NGOÀI MÙA — TỰ ĐỘNG BỎ QUA[/]"
+    };
+
+    AnsiConsole.MarkupLine($"[bold cyan]Mùa báo cáo tài chính:[/] {state}");
+    AnsiConsole.MarkupLine($" - Kỳ gần nhất đã tới hạn: [bold]{window.Label}[/] | Hạn công bố: {window.Due:dd/MM/yyyy}");
+    AnsiConsole.MarkupLine($" - {FilingCalendar.GetSeasonLabel(now).EscapeMarkup()}");
+    AnsiConsole.MarkupLine($" - Lần kiểm tra tự động kế tiếp (ngoài mùa): {FilingCalendar.NextAutoCheck(now):dd/MM/yyyy HH:mm}");
+}
+
+async Task RunDownloadPresetCliAsync(DownloadPreset preset)
+{
+    var universe = SymbolUniverse.Load(storage);
+    if (universe.IsEmpty)
+    {
+        AnsiConsole.MarkupLine($"[bold red]symbols_whatlists.txt đang trống:[/] [yellow]{storage.WatchlistPath}[/]");
+        AnsiConsole.MarkupLine("[grey]Phần mềm chỉ tải báo cáo cho các mã có trong tệp này. Hãy thêm mỗi dòng một mã (ví dụ: FPT) rồi chạy lại.[/]");
+        return;
+    }
+
+    AnsiConsole.MarkupLine($"[cyan]{ReportBatchDownloader.PresetTitle(preset)}[/] cho [bold]{universe.Tickers.Count:N0}[/] mã trong [yellow]{Path.GetFileName(universe.WatchlistFilePath)}[/]");
+
+    var summary = await RunDownloadWithProgressAsync(preset, universe.Tickers.ToList(), "MANUAL");
+    AnsiConsole.MarkupLine($"\n[bold green]✔ Hoàn tất sau {summary.ElapsedText}:[/] {summary.NewlySavedPeriods:N0} kỳ mới · {summary.SkippedExistingPeriods:N0} kỳ đã có · {summary.ExportedWorkbooks:N0} tệp Excel · {summary.FailedTickers:N0} mã lỗi");
+    if (summary.NewlySavedPeriods == 0 && summary.SkippedExistingPeriods == 0 && summary.Errors.Count > 0)
+    {
+        await AnsiConsole.Status().StartAsync("[yellow]Không có kỳ nào được ghi (trùng dữ liệu) — đang dựng lại tệp Excel tổng hợp...[/]",
+            async _ => await downloader.RebuildExportsAsync(universe.Tickers.ToList()));
+        AnsiConsole.MarkupLine("[grey]Đã dựng lại tệp Excel chuỗi kỳ cho các mã đã có dữ liệu.[/]");
+    }
+    foreach (var note in summary.Errors.Take(5)) AnsiConsole.MarkupLine($"[red]{note.EscapeMarkup()}[/]");
+}
+
+async Task<BatchDownloadSummary> RunDownloadWithProgressAsync(DownloadPreset preset, List<string> tickers, string mode)
+{
+    BatchDownloadSummary summary = new();
+    await AnsiConsole.Progress()
+        .Columns(new ProgressColumn[]
+        {
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        })
+        .StartAsync(async ctx =>
+        {
+            var task = ctx.AddTask($"[green]{ReportBatchDownloader.PresetTitle(preset)}[/]", maxValue: Math.Max(1, tickers.Count));
+            var progress = new Progress<BatchProgress>(p =>
+            {
+                task.MaxValue = Math.Max(1, p.TotalTickers);
+                task.Value = p.CompletedTickers;
+                task.Description = p.StatusMessage.EscapeMarkup();
+            });
+
+            summary = await downloader.DownloadAsync(preset, tickers, DateTime.Now, mode: mode, progress: progress);
+        });
+
+    return summary;
+}
+
+async Task RunSeasonalCliAsync()
+{
+    var (summary, message) = await downloader.RunSeasonalAutoSyncAsync(DateTime.Now);
+    if (summary == null)
+    {
+        AnsiConsole.MarkupLine($"[yellow]⏭  {message.EscapeMarkup()}[/]");
+        return;
+    }
+
+    AnsiConsole.MarkupLine($"[bold green]✔ {message.EscapeMarkup()}[/]");
+}
+
+async Task DigitalizeDownloadsCliAsync()
+{
+    var digitalizer = new PdfDigitalizer(pdfParser, db, storage);
+    AnsiConsole.Status().Spinner(Spinner.Known.Dots)
+        .Start("[cyan]Đang bóc tách và số hóa toàn bộ PDF trong thư mục tải về...[/]", _ =>
+        {
+            var result = digitalizer.ProcessAllDownloadsAsync().GetAwaiter().GetResult();
+            AnsiConsole.MarkupLine($"[green]✔ {result.Message.EscapeMarkup()}[/]");
+        });
+    await Task.CompletedTask;
+}
+
+async Task AuditLateFilingsCliAsync()
+{
+    var lags = await downloader.DetectLateFilingsAsync(DateTime.Now);
+    if (lags.Count == 0)
+    {
+        AnsiConsole.MarkupLine("[bold green]✔ Tất cả mã trong danh mục đã có BCTC kỳ gần nhất.[/]");
+        return;
+    }
+
+    var table = new Table().Border(TableBorder.Rounded).BorderColor(Color.Grey);
+    table.AddColumn("[bold]Mã[/]");
+    table.AddColumn("[bold]Kỳ cần[/]");
+    table.AddColumn("[bold]Hạn nộp[/]");
+    table.AddColumn("[bold]Trạng thái[/]");
+    table.AddColumn("[bold]Trễ[/]");
+    table.AddColumn("[bold]Chi tiết[/]");
+
+    foreach (var lag in lags)
+    {
+        table.AddRow(
+            $"[bold yellow]{lag.Ticker}[/]",
+            lag.ExpectedPeriod.Label,
+            lag.Deadline.ToString("dd/MM/yyyy"),
+            lag.IsLate ? "[red]NỘP CHẬM[/]" : "[grey]ĐANG CHỜ[/]",
+            lag.DaysLate > 0 ? $"{lag.DaysLate} ngày" : "-",
+            lag.Detail.EscapeMarkup());
+    }
+
+    AnsiConsole.Write(table);
+}
+
 async Task HandleCommandLineArgsAsync(string[] arguments)
 {
     string command = arguments[0].ToLowerInvariant();
+    if (command is "8q" or "quarter" or "quy" or "5y" or "year" or "nam" or "full" or "all" or "season" or "auto")
+    {
+        var preset = command switch
+        {
+            "5y" or "year" or "nam" => DownloadPreset.Latest5Years,
+            "full" or "all" => DownloadPreset.FullHistory,
+            "season" or "auto" => DownloadPreset.LatestSeason,
+            _ => DownloadPreset.Latest8Quarters
+        };
+
+        if (command is "season" or "auto")
+        {
+            await RunSeasonalCliAsync();
+            return;
+        }
+
+        var summary = await RunDownloadWithProgressAsync(preset, SymbolUniverse.Load(storage).Tickers.ToList(), "CLI");
+        AnsiConsole.MarkupLine($"[bold green]✔ {summary.NewlySavedPeriods:N0} kỳ mới · {summary.SkippedExistingPeriods:N0} kỳ đã có · {summary.FailedTickers:N0} mã lỗi[/]");
+        return;
+    }
+
+    if (command is "digitalize" or "pdfscan")
+    {
+        await DigitalizeDownloadsCliAsync();
+        return;
+    }
+
+    if (command is "late" or "missing")
+    {
+        await AuditLateFilingsCliAsync();
+        return;
+    }
+
     if (command is "pipeline" or "run" or "test-run" or "test")
     {
         string ticker = arguments.Length > 1 ? arguments[1].ToUpperInvariant() : "FPT";
@@ -394,12 +553,6 @@ async Task RunBatchCliAsync(string? folder, int threads)
     AnsiConsole.MarkupLine($" - Cân đối hoàn hảo: [green]{summary.BalancedCount}[/]");
 }
 
-async Task ProcessBatchMultiThreadedAsync()
-{
-    int threads = AnsiConsole.Ask<int>("[bold yellow]Nhập số luồng chạy song song (mặc định CPU cores):[/]", Math.Max(2, Environment.ProcessorCount));
-    await RunBatchCliAsync(storage.DownloadsDirectory, threads);
-}
-
 void RunPdfParser(string path)
 {
     AnsiConsole.Status()
@@ -478,37 +631,6 @@ async Task ProcessPdfExtractionAsync()
     RunPdfParser(path);
 }
 
-async Task ProcessDownloadAsync()
-{
-    string input = AnsiConsole.Ask<string>("[bold yellow]Nhập danh sách mã cổ phiếu cần tải (vd: FPT, VNM, HPG):[/]", "FPT, VNM, HPG");
-    int year = AnsiConsole.Ask<int>("[bold yellow]Nhập năm tài chính:[/]", 2023);
-
-    var tickers = input.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-
-    await AnsiConsole.Progress()
-        .Columns(new ProgressColumn[]
-        {
-            new TaskDescriptionColumn(),
-            new ProgressBarColumn(),
-            new PercentageColumn(),
-            new SpinnerColumn(),
-        })
-        .StartAsync(async ctx =>
-        {
-            var task = ctx.AddTask($"[green]Đang tải và chuẩn hóa BCTC cho {tickers.Count} mã (Đa luồng)...[/]", maxValue: tickers.Count);
-
-            var progress = new Progress<SyncProgress>(p =>
-            {
-                task.Description = $"[cyan]{p.StatusMessage}[/]";
-                task.Value = p.Current;
-            });
-
-            await syncManager.ManualSyncTickersAsync(tickers, year, progress: progress);
-        });
-
-    AnsiConsole.MarkupLine($"[bold green]✔ Tải và bóc tách thành công! Toàn bộ số liệu đã lưu vào SQLite tại:[/] [yellow]{storage.DatabasePath}[/]");
-}
-
 async Task DownloadAndStoreAsync(string ticker, int year)
 {
     string pdfPath = Path.Combine(storage.DownloadsDirectory, $"{ticker}_BCTC_{year}.pdf");
@@ -536,19 +658,6 @@ async Task DownloadAndStoreAsync(string ticker, int year)
     }
 
     AnsiConsole.MarkupLine($"[bold green]✔ Đã nạp thành công mã {ticker} ({year}) vào SQLite và lưu PDF vào:[/] [yellow]{pdfPath}[/]");
-}
-
-async Task ProcessAuditAsync()
-{
-    string ticker = AnsiConsole.Ask<string>("[bold yellow]Nhập mã cổ phiếu muốn kiểm toán độc lập:[/]", "FPT").ToUpperInvariant();
-    int year = AnsiConsole.Ask<int>("[bold yellow]Nhập năm tài chính:[/]", 2023);
-
-    var bs = await client.GetBalanceSheetAsync(ticker, year);
-    var inc = await client.GetIncomeStatementAsync(ticker, year);
-    var cf = await client.GetCashFlowAsync(ticker, year);
-
-    var audit = AccountingValidator.Audit(bs, inc, cf);
-    DisplayAuditReport(audit);
 }
 
 void DisplayAuditReport(AuditReport audit)

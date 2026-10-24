@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Network;
+using VnFinanceExtractor.Infrastructure.Storage;
 
 namespace VnFinanceExtractor.Infrastructure.Clients;
 
@@ -14,6 +15,11 @@ public interface IVnStockApiClient
     Task<List<BalanceSheet>> GetBalanceSheets5YearsAsync(string ticker, bool isQuarterly = false, CancellationToken cancellationToken = default);
     Task<List<IncomeStatement>> GetIncomeStatements5YearsAsync(string ticker, bool isQuarterly = false, CancellationToken cancellationToken = default);
     Task<List<CashFlowStatement>> GetCashFlows5YearsAsync(string ticker, bool isQuarterly = false, CancellationToken cancellationToken = default);
+
+    /// <summary>Chuỗi thời gian đầy đủ (mọi năm, mỗi năm 5 mốc: Q1..Q4 + cả năm) để phát hiện nộp bù/chậm.</summary>
+    Task<List<BalanceSheet>> GetBalanceSheetHistoryAsync(string ticker, int fromYear, int toYear, CancellationToken cancellationToken = default);
+    Task<List<IncomeStatement>> GetIncomeStatementHistoryAsync(string ticker, int fromYear, int toYear, CancellationToken cancellationToken = default);
+    Task<List<CashFlowStatement>> GetCashFlowHistoryAsync(string ticker, int fromYear, int toYear, CancellationToken cancellationToken = default);
 }
 
 public class VnStockApiClient : IVnStockApiClient
@@ -146,26 +152,61 @@ public class VnStockApiClient : IVnStockApiClient
         return list;
     }
 
+    public async Task<List<BalanceSheet>> GetBalanceSheetHistoryAsync(string ticker, int fromYear, int toYear, CancellationToken cancellationToken = default)
+    {
+        var list = new List<BalanceSheet>();
+        for (int y = Math.Max(2000, fromYear); y <= toYear; y++)
+        {
+            for (int q = 1; q <= 4; q++)
+            {
+                var bs = await GetBalanceSheetAsync(ticker, y, q, cancellationToken);
+                if (bs != null) list.Add(bs);
+            }
+
+            var annual = await GetBalanceSheetAsync(ticker, y, 0, cancellationToken);
+            if (annual != null) list.Add(annual);
+        }
+        return list;
+    }
+
+    public async Task<List<IncomeStatement>> GetIncomeStatementHistoryAsync(string ticker, int fromYear, int toYear, CancellationToken cancellationToken = default)
+    {
+        var list = new List<IncomeStatement>();
+        for (int y = Math.Max(2000, fromYear); y <= toYear; y++)
+        {
+            for (int q = 1; q <= 4; q++)
+            {
+                var inc = await GetIncomeStatementAsync(ticker, y, q, cancellationToken);
+                if (inc != null) list.Add(inc);
+            }
+
+            var annual = await GetIncomeStatementAsync(ticker, y, 0, cancellationToken);
+            if (annual != null) list.Add(annual);
+        }
+        return list;
+    }
+
+    public async Task<List<CashFlowStatement>> GetCashFlowHistoryAsync(string ticker, int fromYear, int toYear, CancellationToken cancellationToken = default)
+    {
+        var list = new List<CashFlowStatement>();
+        for (int y = Math.Max(2000, fromYear); y <= toYear; y++)
+        {
+            for (int q = 1; q <= 4; q++)
+            {
+                var cf = await GetCashFlowAsync(ticker, y, q, cancellationToken);
+                if (cf != null) list.Add(cf);
+            }
+
+            var annual = await GetCashFlowAsync(ticker, y, 0, cancellationToken);
+            if (annual != null) list.Add(annual);
+        }
+        return list;
+    }
+
     private static List<Company> GetStandardCompanyList()
     {
-        return
-        [
-            new Company { Ticker = "FPT", Name = "Công ty Cổ phần FPT", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Công nghệ thông tin" },
-            new Company { Ticker = "VNM", Name = "Công ty Cổ phần Sữa Việt Nam (Vinamilk)", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Thực phẩm & Đồ uống" },
-            new Company { Ticker = "HPG", Name = "Công ty Cổ phần Tập đoàn Hòa Phát", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Thép & Luyện kim" },
-            new Company { Ticker = "MWG", Name = "Công ty Cổ phần Đầu tư Thế Giới Di Động", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Bán lẻ" },
-            new Company { Ticker = "VIC", Name = "Tập đoàn Vingroup", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Bất động sản & Công nghiệp" },
-            new Company { Ticker = "VHM", Name = "Công ty Cổ phần Vinhomes", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Bất động sản" },
-            new Company { Ticker = "MSN", Name = "Công ty Cổ phần Tập đoàn Masan", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Hàng tiêu dùng" },
-            new Company { Ticker = "GAS", Name = "Tổng Công ty Khí Việt Nam", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Dầu khí" },
-            new Company { Ticker = "SSI", Name = "Công ty Cổ phần Chứng khoán SSI", Exchange = "HOSE", Industry = IndustryType.Securities, SubIndustry = "Dịch vụ tài chính" },
-            new Company { Ticker = "VCB", Name = "Ngân hàng TMCP Ngoại thương Việt Nam (Vietcombank)", Exchange = "HOSE", Industry = IndustryType.Bank, SubIndustry = "Ngân hàng" },
-            new Company { Ticker = "TCB", Name = "Ngân hàng TMCP Kỹ thương Việt Nam (Techcombank)", Exchange = "HOSE", Industry = IndustryType.Bank, SubIndustry = "Ngân hàng" },
-            new Company { Ticker = "MBB", Name = "Ngân hàng TMCP Quân đội", Exchange = "HOSE", Industry = IndustryType.Bank, SubIndustry = "Ngân hàng" },
-            new Company { Ticker = "VND", Name = "Công ty Cổ phần Chứng khoán VNDIRECT", Exchange = "HOSE", Industry = IndustryType.Securities, SubIndustry = "Dịch vụ tài chính" },
-            new Company { Ticker = "DGC", Name = "Công ty Cổ phần Tập đoàn Hóa chất Đức Giang", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Hóa chất" },
-            new Company { Ticker = "REE", Name = "Công ty Cổ phần Cơ Điện Lạnh", Exchange = "HOSE", Industry = IndustryType.NonFinancial, SubIndustry = "Cơ điện & Năng lượng" }
-        ];
+        var universe = SymbolUniverse.Load();
+        return SymbolUniverse.ToCompanies(universe.Tickers);
     }
 }
 
