@@ -91,7 +91,7 @@ public class StorageConfig
         ExtractedQuarterlyDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "bctc_quy"));
 
         DatabasePath = Path.GetFullPath(Path.Combine(ExtractedDirectory, "vnfinance_data.db"));
-        ExportsDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "exports"));
+        ExportsDirectory = ExtractedAnnualDirectory;
     }
 
     public string GetDownloadsDirectory(bool isQuarterly) =>
@@ -110,7 +110,6 @@ public class StorageConfig
         Directory.CreateDirectory(ExtractedDirectory);
         Directory.CreateDirectory(ExtractedAnnualDirectory);
         Directory.CreateDirectory(ExtractedQuarterlyDirectory);
-        Directory.CreateDirectory(ExportsDirectory);
 
         MigrateLegacyFilesIfNecessary();
     }
@@ -148,6 +147,30 @@ public class StorageConfig
                         File.Delete(pdf);
                     }
                 }
+            }
+
+            // Tự động chuyển các file từ thư mục exports cũ về bctc_nam hoặc bctc_quy và xóa folder exports
+            string legacyExportsDir = Path.Combine(ExtractedDirectory, "exports");
+            if (Directory.Exists(legacyExportsDir))
+            {
+                var exportFiles = Directory.GetFiles(legacyExportsDir, "*.*");
+                foreach (var file in exportFiles)
+                {
+                    string fn = Path.GetFileName(file).ToUpperInvariant();
+                    bool isQuarterly = System.Text.RegularExpressions.Regex.IsMatch(fn, @"Q(?:UY)?[\s._-]*[1-4]|\bQUY\b|\bQ[1-4]\b");
+                    string destDir = isQuarterly ? ExtractedQuarterlyDirectory : ExtractedAnnualDirectory;
+                    Directory.CreateDirectory(destDir);
+                    string destFile = Path.Combine(destDir, Path.GetFileName(file));
+                    if (!File.Exists(destFile))
+                    {
+                        File.Move(file, destFile);
+                    }
+                    else
+                    {
+                        File.Delete(file);
+                    }
+                }
+                try { Directory.Delete(legacyExportsDir, recursive: true); } catch { }
             }
         }
         catch

@@ -134,7 +134,10 @@ public class FinancialAccountingTests
         var db = new SqliteDatabase(testDbPath);
         await db.InitializeSchemaAsync();
 
-        var batchProcessor = new BatchPdfProcessor(new PdfFinancialParser(), db);
+        var testStorage = new StorageConfig(tempDir);
+        testStorage.EnsureDirectoriesCreated();
+
+        var batchProcessor = new BatchPdfProcessor(new PdfFinancialParser(), db, testStorage);
         var summary = await batchProcessor.ProcessFolderAsync(tempDir, maxDegreeOfParallelism: 4);
 
         Assert.Equal(3, summary.TotalFilesFound);

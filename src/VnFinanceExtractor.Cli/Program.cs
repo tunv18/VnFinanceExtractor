@@ -315,16 +315,9 @@ async Task RunFullPipelineAsync(string ticker, int year)
     string tickerExcelPath = Path.Combine(targetExtractedDir, tickerExcelFileName);
     await DataExporter.ExportTickerWorkbookAsync(ticker, year, bs, inc, cf, null, result?.AuditorOpinion, audit, tickerExcelPath);
 
-    // Lưu thêm bản sao tại exports/ để tương thích ngược
-    try
-    {
-        Directory.CreateDirectory(storage.ExportsDirectory);
-        File.Copy(tickerExcelPath, Path.Combine(storage.ExportsDirectory, $"{ticker}_BCTC_{year}.xlsx"), overwrite: true);
-    }
-    catch {}
-
     // 2. Cập nhật và xuất file Excel Tổng Hợp Toàn Thị Trường (Mỗi mã 1 dòng)
-    string marketExcelPath = Path.Combine(storage.ExportsDirectory, "BCTC_TongHop_ToanThiTruong.xlsx");
+    string marketExcelFileName = isQuarter ? $"BCTC_TongHop_ToanThiTruong_Q{result!.DetectedQuarter}_{year}.xlsx" : "BCTC_TongHop_ToanThiTruong.xlsx";
+    string marketExcelPath = Path.Combine(targetExtractedDir, marketExcelFileName);
     var marketItems = await db.GetMarketSummaryItemsAsync(year);
     if (marketItems.Count == 0 && bs != null)
     {
@@ -619,7 +612,7 @@ async Task ExportMarketSummaryCliAsync(int year)
         items = await db.GetMarketSummaryItemsAsync(year);
     }
 
-    string marketPath = Path.Combine(storage.ExportsDirectory, "BCTC_TongHop_ToanThiTruong.xlsx");
+    string marketPath = Path.Combine(storage.ExtractedAnnualDirectory, "BCTC_TongHop_ToanThiTruong.xlsx");
     await DataExporter.ExportMarketSummaryWorkbookAsync(items, marketPath);
 
     AnsiConsole.MarkupLine($"[bold green]✔ Đã xuất File Tổng Hợp Toàn Thị Trường thành công ({items.Count} doanh nghiệp, mỗi mã 1 dòng):[/]");
@@ -758,9 +751,6 @@ async Task RunComprehensiveAnalysisCliAsync(string ticker, int year)
 
 async Task ProcessExportAsync()
 {
-    string outDir = storage.ExportsDirectory;
-    Directory.CreateDirectory(outDir);
-
     string ticker = AnsiConsole.Ask<string>("[bold yellow]Nhập mã cổ phiếu xuất BCTC Excel hoàn chỉnh:[/]", "VCI").ToUpperInvariant();
     int year = AnsiConsole.Ask<int>("[bold yellow]Nhập năm tài chính:[/]", 2026);
 
@@ -769,6 +759,8 @@ async Task ProcessExportAsync()
     var cf = await client.GetCashFlowAsync(ticker, year);
     var audit = AccountingValidator.Audit(bs, inc, cf);
 
+    string outDir = storage.ExtractedAnnualDirectory;
+    Directory.CreateDirectory(outDir);
     string tickerExcelPath = Path.Combine(outDir, $"{ticker}_BCTC_{year}.xlsx");
     await DataExporter.ExportTickerWorkbookAsync(ticker, year, bs, inc, cf, null, null, audit, tickerExcelPath);
 
@@ -794,12 +786,12 @@ async Task DisplayDatabaseStatusAsync()
 
     AnsiConsole.Write(table);
 
-    // Kiểm tra số file trong thư mục tải về & xuất file
-    int dlCount = Directory.Exists(storage.DownloadsDirectory) ? Directory.GetFiles(storage.DownloadsDirectory, "*.*").Length : 0;
-    int expCount = Directory.Exists(storage.ExportsDirectory) ? Directory.GetFiles(storage.ExportsDirectory, "*.*").Length : 0;
+    // Kiểm tra số file trong thư mục tải về & bóc tách
+    int dlCount = Directory.Exists(storage.DownloadsDirectory) ? Directory.GetFiles(storage.DownloadsDirectory, "*.*", SearchOption.AllDirectories).Length : 0;
+    int expCount = Directory.Exists(storage.ExtractedDirectory) ? Directory.GetFiles(storage.ExtractedDirectory, "*.*", SearchOption.AllDirectories).Length : 0;
 
     AnsiConsole.MarkupLine($"[grey]Thư mục Tải về (Downloads):[/] [yellow]{dlCount}[/] tệp tin");
-    AnsiConsole.MarkupLine($"[grey]Thư mục Xuất khẩu (Exports):[/] [yellow]{expCount}[/] tệp tin");
+    AnsiConsole.MarkupLine($"[grey]Thư mục Bóc tách (Extracted):[/] [yellow]{expCount}[/] tệp tin");
 }
 
 
