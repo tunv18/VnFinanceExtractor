@@ -1,4 +1,5 @@
-﻿using System.Collections.ObjectModel;
+using VnFinanceExtractor.Core.Runtime;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Globalization;
@@ -104,6 +105,8 @@ public partial class MainWindow : Window
             await _database.InitializeSchemaAsync();
             Log($"Cơ sở dữ liệu SQLite: {_storage.DatabasePath}");
             LoadLogFileToUi();
+            var parallelism = ProcessingParallelism.Current;
+            Log($"[Tự cấu hình CPU] {parallelism.LogicalProcessors} luồng logic: PDF {parallelism.PdfWorkers}, OCR {parallelism.OcrWorkers}, tải {parallelism.DownloadWorkers} mã, đối chiếu {parallelism.SourceWorkers} mã đồng thời.");
 
             LoadWatchlist();
             RefreshSeasonPanel();

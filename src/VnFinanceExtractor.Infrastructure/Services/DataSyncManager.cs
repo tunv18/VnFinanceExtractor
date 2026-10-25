@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using VnFinanceExtractor.Core.Analytics;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Core.Validation;
@@ -52,7 +53,7 @@ public class DataSyncManager
         int newlyAdded = 0;
         int skipped = 0;
 
-        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : Math.Max(2, Environment.ProcessorCount);
+        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : ProcessingParallelism.Current.DownloadWorkers;
         var parallelOptions = new ParallelOptions
         {
             MaxDegreeOfParallelism = threads,
@@ -124,7 +125,7 @@ public class DataSyncManager
         int total = tickers.Count;
         int processed = 0;
 
-        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : Math.Max(2, Environment.ProcessorCount);
+        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : ProcessingParallelism.Current.DownloadWorkers;
         var parallelOptions = new ParallelOptions
         {
             MaxDegreeOfParallelism = threads,

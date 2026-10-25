@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using System.Diagnostics;
 using VnFinanceExtractor.Core.Analytics;
 using VnFinanceExtractor.Core.Domain;
@@ -216,7 +217,7 @@ public class ReportBatchDownloader
             }
         }
 
-        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : Math.Max(2, Environment.ProcessorCount);
+        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : ProcessingParallelism.Current.DownloadWorkers;
         int completed = 0, saved = 0, skippedExisting = 0, exported = 0, failed = 0, withData = 0, withoutData = 0, quarterlyCount = 0, annualCount = 0;
 
         var parallelOptions = new ParallelOptions

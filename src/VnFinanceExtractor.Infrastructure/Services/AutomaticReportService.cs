@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using System.Text.Json;
@@ -119,7 +120,7 @@ public sealed class AutomaticReportService
             var localConversion = manualPreset.HasValue
                 ? Task.Run(() => _digitalizer.ProcessAllDownloadsAsync(ct, refreshMaster: false, files: localPaths, progress: localProgress, fileProgress: localFileProgress), ct)
                 : Task.FromResult(new PdfDigitalizeResult { Message = "Lượt tự động chỉ số hóa PDF tải mới; PDF cũ dùng Quét thư mục khi cần." });
-            var consumers = Enumerable.Range(0, 2).Select(async _ =>
+            var consumers = Enumerable.Range(0, ProcessingParallelism.Current.PdfWorkers).Select(async _ =>
             {
                 await foreach (var item in queue.Reader.ReadAllAsync(ct))
                 {
@@ -175,7 +176,7 @@ public sealed class AutomaticReportService
                 try
                 {
                     await Parallel.ForEachAsync(planItems, new ParallelOptions
-                    { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (item, token) =>
+                    { MaxDegreeOfParallelism = ProcessingParallelism.Current.DownloadWorkers, CancellationToken = ct }, async (item, token) =>
                     {
                         var (ticker, missing, key) = item;
                         int currentChecked = Interlocked.Increment(ref checkedTickers);

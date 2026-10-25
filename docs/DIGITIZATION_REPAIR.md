@@ -65,3 +65,18 @@ Kiểm tra cú pháp C# bằng tree-sitter trên toàn bộ src/tests (không bi
 - Hàng đợi là đường dẫn trên đĩa, không giữ nội dung PDF. Dung lượng hàng đợi theo số kỳ trong kế hoạch, tránh OCR chặn toàn bộ tải mạng sau 8 file như trước. Giữ tối đa 6 mã tải song song, không tạo nhiều kết nối cho từng PDF kiểu IDM.
 - `.part` và metadata được giữ khi hủy/mất mạng. Lượt sau bỏ qua PDF hoàn tất, tiếp tục byte còn thiếu với Range + If-Range khi có strong ETag hoặc Last-Modified. Khi server trả 200/đổi file thì truncate riêng file đó, không append sai. Kiểm tra Content-Range, giới hạn chiều dài và header/EOF PDF trước khi đổi tên. Không nối hai mirror CDN có validator khác nhau. Không có validator đáng tin cậy thì không thể tải nối an toàn, phải tải lại riêng file dở.
 - Thêm test Range 206 và server bỏ qua Range trả 200 trên bytes PDF thật qua `VNFINANCE_TEST_RESUME_PDF`. Chưa chạy tests .NET theo yêu cầu không biên dịch.
+
+## Tự cấu hình mức song song theo CPU
+
+`ProcessingParallelism.Current` là cấu hình chung được chọn lúc khởi động, dựa trên `Environment.ProcessorCount` (số luồng logic mà tiến trình được phép dùng). Áp dụng cho quét PDF cũ, file tải mới, Windows OCR, tìm/tải PDF, đối chiếu nguồn và mặc định các lệnh CLI. Các tùy chọn CLI chỉ định số luồng tường minh vẫn được giữ.
+
+| Luồng CPU logic | PDF đồng thời | OCR đồng thời | Mã tìm/tải đồng thời | Mã đối chiếu đồng thời |
+|---|---:|---:|---:|---:|
+| 2 | 1 | 1 | 2 | 1 |
+| 4 | 2 | 2 | 4 | 1 |
+| 8 | 4 | 4 | 8 | 2 |
+| 16 trở lên | 8 | 6 | 12 | 4 |
+
+OCR là một phần trong ngân sách PDF, không cộng hai con số thành số file xử lý đồng thời. Cả PDF cũ và tải mới dùng chung gate của digitalizer. Giữ các khóa ghi SQLite, xuất master và từng kỳ để tránh ghi đè khi tăng mức song song. Có log cấu hình CPU khi mở phần mềm. Đây là chính sách giới hạn theo CPU, không phải tự đo tải CPU/RAM theo thời gian thực hay cam kết tốc độ thực tế. Chưa benchmark trên máy Windows của người dùng; không biên dịch trong lượt thay đổi này.
+
+Thêm `ProcessingParallelismTests` cho máy 1/2/4/8/16/32 luồng và giá trị CPU không hợp lệ. Kiểm tra source/XAML và cú pháp C#; unit tests .NET chưa chạy theo yêu cầu không biên dịch.

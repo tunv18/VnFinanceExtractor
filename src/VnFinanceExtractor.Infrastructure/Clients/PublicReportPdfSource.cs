@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Net;
@@ -42,7 +43,7 @@ public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressS
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> DownloadLocks = new(StringComparer.OrdinalIgnoreCase);
     private sealed record ResumeMetadata(string Url, string? ETag, DateTimeOffset? LastModified, long? Length);
     private readonly ConcurrentDictionary<string, (DateTime Expires, IReadOnlyList<ReportPdf> Reports)> _discoveryCache = new();
-    private readonly SemaphoreSlim _discoveryGate = new(6, 6);
+    private readonly SemaphoreSlim _discoveryGate = new(ProcessingParallelism.Current.DownloadWorkers, ProcessingParallelism.Current.DownloadWorkers);
 
     // API chính: danh sách BCTC có LinkFile trực tiếp
     private const string CafefBctcApi = "https://cafef.vn/du-lieu/ajax/ajaxcongbothongtin.ashx";

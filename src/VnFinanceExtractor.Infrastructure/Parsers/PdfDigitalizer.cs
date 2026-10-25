@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using VnFinanceExtractor.Core.Analytics;
@@ -50,14 +51,14 @@ public class PdfDigitalizeResult
 /// </summary>
 public class PdfDigitalizer
 {
-    private readonly int _workers = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-    private readonly SemaphoreSlim _gate = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
+    private readonly int _workers = ProcessingParallelism.Current.PdfWorkers;
+    private readonly SemaphoreSlim _gate = new(ProcessingParallelism.Current.PdfWorkers);
     private readonly SemaphoreSlim _sweepGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileGates = new(StringComparer.OrdinalIgnoreCase);
     private const string CacheVersion = "evidence-v6:";
     private readonly IPdfOcrEngine? _ocr;
     public Func<string, CancellationToken, Task<SourceCheckResult>>? CollectSourcesAsync { get; set; }
-    private readonly SemaphoreSlim _sourceGate = new(2, 2);
+    private readonly SemaphoreSlim _sourceGate = new(ProcessingParallelism.Current.SourceWorkers, ProcessingParallelism.Current.SourceWorkers);
     private readonly ConcurrentDictionary<string, Lazy<Task<SourceCheckResult>>> _sourceTasks = new(StringComparer.OrdinalIgnoreCase);
     private Task<SourceCheckResult>? BeginSources(string ticker, CancellationToken ct)
     {

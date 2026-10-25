@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -71,7 +72,7 @@ public class BatchPdfProcessor
     {
         var stopwatch = Stopwatch.StartNew();
 
-        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : Math.Max(2, Environment.ProcessorCount);
+        int threads = maxDegreeOfParallelism > 0 ? maxDegreeOfParallelism : ProcessingParallelism.Current.PdfWorkers;
         var parallelOptions = new ParallelOptions
         {
             MaxDegreeOfParallelism = threads,

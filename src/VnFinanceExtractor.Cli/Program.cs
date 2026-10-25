@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using System.Diagnostics;
 using System.Text;
 using Spectre.Console;
@@ -470,7 +471,7 @@ async Task RunFullPipelineAsync(string ticker, int year)
 
 async Task RunBatchCliAsync(string? folder, int threads)
 {
-    int deg = threads > 0 ? threads : Math.Max(2, Environment.ProcessorCount);
+    int deg = threads > 0 ? threads : ProcessingParallelism.Current.PdfWorkers;
     AnsiConsole.MarkupLine($"[cyan]Kích hoạt động cơ bóc tách ĐA LUỒNG TỐC ĐỘ CAO ({deg} luồng)...[/]");
 
     var progress = new Progress<BatchProgressInfo>(p =>

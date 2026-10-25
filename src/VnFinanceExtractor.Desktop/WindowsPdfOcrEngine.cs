@@ -1,3 +1,4 @@
+using VnFinanceExtractor.Core.Runtime;
 using System.Text;
 using Windows.Data.Pdf;
 using Windows.Globalization;
@@ -13,7 +14,7 @@ namespace VnFinanceExtractor.Desktop;
 public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcrEngine
 {
     private sealed record OcrCheckpoint(string Identity, bool Complete, List<OcrPdfPage> Pages);
-    private static readonly SemaphoreSlim Workers = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 4), Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
+    private static readonly SemaphoreSlim Workers = new(ProcessingParallelism.Current.OcrWorkers, ProcessingParallelism.Current.OcrWorkers);
 
     public Task<IReadOnlyList<OcrPdfPage>> ReadAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct)
         => ReadCoreAsync(pdfPath, progress, ct, null);
