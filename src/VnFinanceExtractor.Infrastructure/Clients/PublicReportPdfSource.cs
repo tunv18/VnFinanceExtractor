@@ -322,7 +322,7 @@ public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressS
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && attempt < 1)
             { await Task.Delay(TimeSpan.FromSeconds(1), ct); }
-            catch (IOException ex) when (ex is not InvalidDataException && attempt < 1 && !ct.IsCancellationRequested)
+            catch (IOException) when (attempt < 1 && !ct.IsCancellationRequested)
             { await Task.Delay(TimeSpan.FromSeconds(1), ct); }
             catch (HttpRequestException ex) when (attempt < 1 && !ct.IsCancellationRequested
                 && (ex.StatusCode == null || ex.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))

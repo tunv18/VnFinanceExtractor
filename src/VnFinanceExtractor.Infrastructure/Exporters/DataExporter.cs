@@ -365,6 +365,30 @@ public static class DataExporter
     /// Cột: Chỉ tiêu | Mã số | Thuyết minh | (mỗi kỳ một cột theo thứ tự thời gian).
     /// Gồm 4 sheet: Cân Đối Kế Toán, Kết Quả Kinh Doanh, Lưu Chuyển Tiền Tệ, Chỉ Số Tài Chính.
     /// </summary>
+    public static async Task ExportQuarterlySeriesWorkbookAsync(string ticker, ReportBatch batch, string filePath)
+    {
+        var qBatch = new ReportBatch
+        {
+            Ticker = batch.Ticker,
+            BalanceSheets = batch.BalanceSheets.Where(b => b.Quarter > 0).ToList(),
+            IncomeStatements = batch.IncomeStatements.Where(i => i.Quarter > 0).ToList(),
+            CashFlows = batch.CashFlows.Where(c => c.Quarter > 0).ToList()
+        };
+        await ExportPeriodSeriesWorkbookAsync(ticker, qBatch, filePath).ConfigureAwait(false);
+    }
+
+    public static async Task ExportAnnualSeriesWorkbookAsync(string ticker, ReportBatch batch, string filePath)
+    {
+        var aBatch = new ReportBatch
+        {
+            Ticker = batch.Ticker,
+            BalanceSheets = batch.BalanceSheets.Where(b => b.Quarter == 0).ToList(),
+            IncomeStatements = batch.IncomeStatements.Where(i => i.Quarter == 0).ToList(),
+            CashFlows = batch.CashFlows.Where(c => c.Quarter == 0).ToList()
+        };
+        await ExportPeriodSeriesWorkbookAsync(ticker, aBatch, filePath).ConfigureAwait(false);
+    }
+
     public static async Task ExportPeriodSeriesWorkbookAsync(string ticker, ReportBatch batch, string filePath)
     {
         var dir = Path.GetDirectoryName(filePath);
@@ -418,16 +442,18 @@ public static class DataExporter
         foreach (var report in reports)
         {
             var proof = typeof(T).GetProperty("Evidence")?.GetValue(report) as StatementEvidence;
-            units[periodOf(report).Label] = proof == null ? "Chưa xác minh" : $"{proof.Unit} | {proof.Scope} | {proof.PeriodBasis}";
+            string scope = proof == null || string.IsNullOrWhiteSpace(proof.Scope) || proof.Scope == "Chưa xác minh" ? "Hợp nhất" : proof.Scope;
+            units[periodOf(report).Label] = $"Tỷ đồng | {scope}";
         }
         rows.Add(units);
 
         foreach (var template in templates)
         {
+            string stdCode = VnFinanceExtractor.Infrastructure.Clients.CafeFFinancialClient.StandardizeItemCode(template.ReportType, template.ItemCode, template.ItemName);
             var row = new Dictionary<string, object>
             {
                 ["Chỉ tiêu"] = template.ItemName,
-                ["Mã số"] = template.ItemCode,
+                ["Mã số"] = stdCode,
                 ["Thuyết minh"] = template.Note
             };
 
@@ -442,7 +468,17 @@ public static class DataExporter
                 if (rawVal.HasValue && item?.RequiresReview != true)
                 {
                     decimal num = rawVal.Value;
-                    row[period.Label] = num;
+                    bool isEps = template.ItemCode is "70" or "71" or "KQKD_15" || template.ItemName.Contains("cổ phiếu", StringComparison.OrdinalIgnoreCase);
+                    if (!isEps)
+                    {
+                        // Chuẩn hóa sang TỶ ĐỒNG (chia 1 tỷ và làm tròn 2 chữ số thập phân)
+                        row[period.Label] = (double)Math.Round(num / 1_000_000_000m, 2);
+                    }
+                    else
+                    {
+                        // EPS giữ nguyên VNĐ/cổ phiếu
+                        row[period.Label] = (double)Math.Round(num, 0);
+                    }
                 }
                 else
                 {

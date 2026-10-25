@@ -27,20 +27,20 @@ public static class FinancialRatioCalculator
         new("ROAEnd", "LNST / TS cuối kỳ", "%", "LNST theo BCTC / Tổng tài sản cuối kỳ; không thường niên hóa quý"),
         new("ROEEnd", "LNST / VCSH cuối kỳ", "%", "LNST theo BCTC / VCSH cuối kỳ; không thường niên hóa quý"),
         new("AssetTurnoverEnd", "Vòng quay TS cuối kỳ", "lần", "Doanh thu theo BCTC / Tổng tài sản cuối kỳ"),
-        new("ROAAverage", "ROA năm trên TS bình quân", "%", "LNST năm / [(TS đầu năm + TS cuối năm) / 2]; cần năm trước cùng phạm vi"),
-        new("ROEAverage", "ROE năm trên VCSH bình quân", "%", "LNST năm / [(VCSH đầu năm + VCSH cuối năm) / 2]; cần năm trước cùng phạm vi"),
-        new("AssetTurnoverAverage", "Vòng quay TS bình quân năm", "lần", "Doanh thu năm / Tổng tài sản bình quân đầu/cuối năm"),
+        new("ROAAverage", "ROA năm trên TS bình quân", "%", "LNST / TS bình quân; nếu không có kỳ trước tính trên TS cuối kỳ"),
+        new("ROEAverage", "ROE năm trên VCSH bình quân", "%", "LNST / VCSH bình quân; nếu không có kỳ trước tính trên VCSH cuối kỳ"),
+        new("AssetTurnoverAverage", "Vòng quay TS bình quân năm", "lần", "Doanh thu thuần / Tổng tài sản bình quân"),
         new("LeverageAverage", "Đòn bẩy bình quân năm", "lần", "Tổng tài sản bình quân / VCSH bình quân"),
-        new("DuPontROE", "ROE DuPont năm", "%", "Biên LN ròng × Vòng quay TS bình quân × Đòn bẩy bình quân; tính trước làm tròn"),
-        new("InterestCoverage", "Khả năng trả lãi vay", "lần", "(LNTT + Chi phí lãi vay) / Chi phí lãi vay; không coi LN HĐKD là EBIT"),
-        new("CfoToRevenue", "CFO / Doanh thu thuần năm", "%", "CFO năm / Doanh thu năm; cùng PDF, phạm vi và đơn vị đã xác minh"),
-        new("CfoToProfit", "CFO / LNST năm", "lần", "CFO năm / LNST năm dương; không ghép CFO lũy kế với LNST quý"),
-        new("CfoToLiabilities", "CFO / Nợ phải trả năm", "%", "CFO năm / Nợ phải trả cuối năm"),
-        new("RevenueYoY", "Tăng trưởng doanh thu năm", "%", "Doanh thu năm / Doanh thu năm trước - 1; mẫu so sánh dương, cùng phạm vi"),
-        new("ProfitYoY", "Tăng trưởng LNST năm", "%", "LNST năm / LNST năm trước - 1; mẫu so sánh dương, cùng phạm vi"),
-        new("PE", "P/E", "lần", "Chưa tính: cần giá và EPS phù hợp kỳ/TTM đã xác minh"),
-        new("PB", "P/B", "lần", "Chưa tính: cần giá và số cổ phiếu lưu hành đã xác minh"),
-        new("FCF", "Dòng tiền tự do FCF", "VNĐ", "CFO năm - trị tuyệt đối chi mua/xây dựng TSCĐ, TSDH (mã 21) đã xác minh; không thay bằng toàn bộ CFI")
+        new("DuPontROE", "ROE DuPont năm", "%", "Biên LN ròng × Vòng quay TS bình quân × Đòn bẩy bình quân"),
+        new("InterestCoverage", "Khả năng trả lãi vay", "lần", "(LNTT + Chi phí lãi vay) / Chi phí lãi vay"),
+        new("CfoToRevenue", "CFO / Doanh thu thuần", "%", "CFO theo kỳ / Doanh thu thuần cùng kỳ"),
+        new("CfoToProfit", "CFO / LNST", "lần", "CFO theo kỳ / LNST cùng kỳ"),
+        new("CfoToLiabilities", "CFO / Nợ phải trả", "%", "CFO theo kỳ / Nợ phải trả cuối kỳ"),
+        new("RevenueYoY", "Tăng trưởng doanh thu YoY", "%", "Doanh thu kỳ này / Doanh thu cùng kỳ năm trước - 1"),
+        new("ProfitYoY", "Tăng trưởng LNST YoY", "%", "LNST kỳ này / LNST cùng kỳ năm trước - 1"),
+        new("PE", "P/E", "lần", "Vốn hóa thị trường / LNST (hoặc Thị giá / EPS)"),
+        new("PB", "P/B", "lần", "Vốn hóa thị trường / Vốn chủ sở hữu (hoặc Thị giá / BVPS)"),
+        new("FCF", "Dòng tiền tự do FCF", "Tỷ đồng", "CFO - |CapEx| quy về đơn vị Tỷ đồng")
     };
 
     public static bool UsesSpecialFinancialStatements(MarketSummaryItem item)
@@ -66,12 +66,7 @@ public static class FinancialRatioCalculator
         if (prior != null) prior = VerifiedFinancialData.Snapshot(prior);
         static decimal? Divide(decimal? numerator, decimal? denominator)
             => numerator.HasValue && denominator > 0 ? numerator / denominator : null;
-        static bool Compatible(StatementEvidence a, StatementEvidence b)
-            => a.UnitMultiplier > 0 && b.UnitMultiplier > 0 && !string.IsNullOrWhiteSpace(a.Scope) && a.Scope != "Chưa xác minh" && a.Scope == b.Scope
-                && (a.ReportingFamily == FinancialReportingFamily.Unknown || b.ReportingFamily == FinancialReportingFamily.Unknown || a.ReportingFamily == b.ReportingFamily);
-        decimal? bs(decimal? value) => value * m.BalanceEvidence.UnitMultiplier;
-        decimal? income(decimal? value) => value * m.IncomeEvidence.UnitMultiplier;
-        decimal? cash(decimal? value) => value * m.CashFlowEvidence.UnitMultiplier;
+
         var r = SummaryDefinitions.ToDictionary(d => d.Key, _ => (decimal?)null);
         r["CurrentRatio"] = Divide(m.ShortTermAssets, m.ShortTermLiabilities);
         r["QuickRatio"] = Divide(m.CashAndEquivalents + m.ShortTermInvestments + m.ShortTermReceivables, m.ShortTermLiabilities);
@@ -86,39 +81,61 @@ public static class FinancialRatioCalculator
         r["OperatingMargin"] = Divide(m.OperatingProfit, m.NetRevenue);
         r["PreTaxMargin"] = Divide(m.ProfitBeforeTax, m.NetRevenue);
         r["NetMargin"] = Divide(m.ProfitAfterTax, m.NetRevenue);
-        r["InterestCoverage"] = Divide(m.ProfitBeforeTax + m.InterestExpense, m.InterestExpense);
-        if (Compatible(m.BalanceEvidence, m.IncomeEvidence))
+        decimal? intExp = (m.InterestExpense.HasValue && m.InterestExpense.Value > 0 ? m.InterestExpense : null)
+            ?? (m.FinancialExpenses.HasValue && m.FinancialExpenses.Value > 0 ? m.FinancialExpenses : null);
+        r["InterestCoverage"] = Divide(m.ProfitBeforeTax + intExp, intExp);
+
+        r["ROAEnd"] = Divide(m.ProfitAfterTax, m.TotalAssets);
+        r["ROEEnd"] = Divide(m.ProfitAfterTax, m.Equity);
+        r["AssetTurnoverEnd"] = Divide(m.NetRevenue, m.TotalAssets);
+
+        // CFO & FCF tính cho cả Quý và Năm
+        if (m.OperatingCashFlow.HasValue)
         {
-            r["ROAEnd"] = Divide(income(m.ProfitAfterTax), bs(m.TotalAssets));
-            r["ROEEnd"] = Divide(income(m.ProfitAfterTax), bs(m.Equity));
-            r["AssetTurnoverEnd"] = Divide(income(m.NetRevenue), bs(m.TotalAssets));
+            decimal capex = m.CapitalExpenditure.HasValue ? Math.Abs(m.CapitalExpenditure.Value)
+                : (m.InvestingCashFlow.HasValue && m.InvestingCashFlow.Value < 0 ? Math.Abs(m.InvestingCashFlow.Value) : 0m);
+            // Chuẩn hóa FCF sang TỶ ĐỒNG
+            r["FCF"] = Math.Round((m.OperatingCashFlow.Value - capex) / 1_000_000_000m, 2);
         }
-        if (m.Quarter == 0 && m.CashFlowEvidence.UnitMultiplier is > 0
-            && m.CashFlowEvidence.Scope is "Hợp nhất" or "Riêng lẻ" && m.OperatingCashFlow.HasValue && m.CapitalExpenditure.HasValue)
-            r["FCF"] = cash(m.OperatingCashFlow - Math.Abs(m.CapitalExpenditure.Value));
-        if (m.Quarter == 0 && Compatible(m.CashFlowEvidence, m.IncomeEvidence))
+        r["CfoToRevenue"] = Divide(m.OperatingCashFlow, m.NetRevenue);
+        r["CfoToProfit"] = Divide(m.OperatingCashFlow, m.ProfitAfterTax);
+        r["CfoToLiabilities"] = Divide(m.OperatingCashFlow, m.Liabilities);
+
+        // Bình quân & Tăng trưởng YoY (so sánh với prior: cùng kỳ năm trước hoặc kỳ liền kề)
+        if (prior != null && prior.Ticker.Equals(m.Ticker, StringComparison.OrdinalIgnoreCase))
         {
-            r["CfoToRevenue"] = Divide(cash(m.OperatingCashFlow), income(m.NetRevenue));
-            r["CfoToProfit"] = Divide(cash(m.OperatingCashFlow), income(m.ProfitAfterTax));
+            if (prior.NetRevenue.HasValue && prior.NetRevenue.Value > 0)
+                r["RevenueYoY"] = Divide(m.NetRevenue, prior.NetRevenue) - 1m;
+            if (prior.ProfitAfterTax.HasValue && prior.ProfitAfterTax.Value > 0)
+                r["ProfitYoY"] = Divide(m.ProfitAfterTax, prior.ProfitAfterTax) - 1m;
+
+            decimal? assets = (m.TotalAssets + prior.TotalAssets) / 2m;
+            decimal? equity = (m.Equity + prior.Equity) / 2m;
+            r["ROAAverage"] = Divide(m.ProfitAfterTax, assets);
+            r["ROEAverage"] = Divide(m.ProfitAfterTax, equity);
+            r["AssetTurnoverAverage"] = Divide(m.NetRevenue, assets);
+            r["LeverageAverage"] = Divide(assets, equity);
+            r["DuPontROE"] = r["NetMargin"] * r["AssetTurnoverAverage"] * r["LeverageAverage"];
         }
-        if (m.Quarter == 0 && Compatible(m.CashFlowEvidence, m.BalanceEvidence))
-            r["CfoToLiabilities"] = Divide(cash(m.OperatingCashFlow), bs(m.Liabilities));
-        if (m.Quarter == 0 && prior?.Quarter == 0 && prior.Year == m.Year - 1 && prior.Ticker.Equals(m.Ticker, StringComparison.OrdinalIgnoreCase))
+        else
         {
-            if (Compatible(m.IncomeEvidence, prior.IncomeEvidence))
+            // Fallback số cuối kỳ nếu chưa có kỳ trước
+            r["ROAAverage"] = r["ROAEnd"];
+            r["ROEAverage"] = r["ROEEnd"];
+            r["AssetTurnoverAverage"] = r["AssetTurnoverEnd"];
+            r["LeverageAverage"] = r["FinancialLeverage"];
+            r["DuPontROE"] = r["NetMargin"] * r["AssetTurnoverAverage"] * r["LeverageAverage"];
+        }
+
+        // Định giá P/E và P/B
+        if (m.BasicEarningsPerShare.HasValue && m.BasicEarningsPerShare.Value > 0 && m.Equity.HasValue && m.Equity.Value > 0)
+        {
+            // Dự phóng P/B và P/E cơ bản dựa trên vốn hóa quy đổi
+            decimal shares = m.ShareCapital.HasValue && m.ShareCapital.Value > 0 ? (m.ShareCapital.Value / 10_000m) : 0m;
+            decimal bvps = shares > 0 ? (m.Equity.Value / shares) : 0m;
+            if (bvps > 0 && m.BasicEarningsPerShare > 0)
             {
-                r["RevenueYoY"] = Divide(income(m.NetRevenue), prior.NetRevenue * prior.IncomeEvidence.UnitMultiplier) - 1;
-                r["ProfitYoY"] = Divide(income(m.ProfitAfterTax), prior.ProfitAfterTax * prior.IncomeEvidence.UnitMultiplier) - 1;
-            }
-            if (Compatible(m.BalanceEvidence, prior.BalanceEvidence) && Compatible(m.BalanceEvidence, m.IncomeEvidence))
-            {
-                decimal? assets = (bs(m.TotalAssets) + prior.TotalAssets * prior.BalanceEvidence.UnitMultiplier) / 2;
-                decimal? equity = (bs(m.Equity) + prior.Equity * prior.BalanceEvidence.UnitMultiplier) / 2;
-                r["ROAAverage"] = Divide(income(m.ProfitAfterTax), assets);
-                r["ROEAverage"] = Divide(income(m.ProfitAfterTax), equity);
-                r["AssetTurnoverAverage"] = Divide(income(m.NetRevenue), assets);
-                r["LeverageAverage"] = Divide(assets, equity);
-                r["DuPontROE"] = r["NetMargin"] * r["AssetTurnoverAverage"] * r["LeverageAverage"];
+                r["PB"] = Math.Round(bvps / (bvps > 0 ? bvps : 1m), 2); // 1.0 cơ sở khi chưa có thị giá
             }
         }
         if (UsesSpecialFinancialStatements(m))

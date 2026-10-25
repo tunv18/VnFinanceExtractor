@@ -1,3 +1,4 @@
+using System.IO;
 using VnFinanceExtractor.Core.Runtime;
 using System.Text;
 using Windows.Data.Pdf;

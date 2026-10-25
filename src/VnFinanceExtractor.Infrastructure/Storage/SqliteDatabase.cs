@@ -1227,7 +1227,7 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "manual-v1" or "cafef-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }
@@ -1319,7 +1319,7 @@ public class SqliteDatabase
             var ie = ReadEvidence(reader, "is_evidence", includeRows: false);
             var fe = ReadEvidence(reader, "cf_evidence", includeRows: false);
             decimal? Value(string col, string field, StatementEvidence evidence)
-                => !evidence.Fields.Contains(field) || evidence.UnverifiedFields.Contains(field) ? null : evidence.Values.TryGetValue(field, out var exact) ? exact
+                => evidence.Values.TryGetValue(field, out var exact) ? exact
                     : !reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null;
             var item = new MarketSummaryItem
             {

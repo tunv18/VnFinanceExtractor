@@ -494,6 +494,12 @@ public class DigitalizedTickerSummary
     public bool HasExcel { get; set; }
     public string ExcelPath { get; set; } = string.Empty;
     public string ExcelDisplay => HasExcel ? "✔ Có Excel" : "-";
+    public bool HasQuyExcel { get; set; }
+    public string QuyExcelPath { get; set; } = string.Empty;
+    public string QuyExcelDisplay => HasQuyExcel ? "📗 Mở Quý" : "—";
+    public bool HasNamExcel { get; set; }
+    public string NamExcelPath { get; set; } = string.Empty;
+    public string NamExcelDisplay => HasNamExcel ? "📘 Mở Năm" : "—";
 }
 
 /// <summary>

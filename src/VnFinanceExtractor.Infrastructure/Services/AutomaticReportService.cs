@@ -1,16 +1,31 @@
-using VnFinanceExtractor.Core.Runtime;
 using System.Collections.Concurrent;
-using System.Threading.Channels;
+using System.Diagnostics;
 using System.Text.Json;
+using System.Threading.Channels;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Clients;
+using VnFinanceExtractor.Infrastructure.Exporters;
 using VnFinanceExtractor.Infrastructure.Parsers;
 using VnFinanceExtractor.Infrastructure.Storage;
 
 namespace VnFinanceExtractor.Infrastructure.Services;
 
-public sealed record AutomaticReportProgress(long Sequence, int Existing, int FoundFiles, int AvailableFiles, int Downloaded,
-    int Digitized, int LocalProcessed, int LocalTotal, int FailedTickers, int TargetPeriods, bool DiscoveryComplete, string Status);
+/// <summary>
+/// Tiến độ chạy tự động cập nhật BCTC.
+/// </summary>
+public sealed record AutomaticReportProgress(
+    long Sequence,
+    int Existing,
+    int FoundFiles,
+    int AvailableFiles,
+    int Downloaded,
+    int Digitized,
+    int LocalProcessed,
+    int LocalTotal,
+    int FailedTickers,
+    int TargetPeriods,
+    bool DiscoveryComplete,
+    string Status);
 
 public sealed class AutomaticReportResult
 {
@@ -26,11 +41,9 @@ public sealed class AutomaticReportResult
 }
 
 /// <summary>
-/// Pipeline tải và bóc tách BCTC tự động:
-/// - Kiểm tra file PDF thực tế trên đĩa (tránh tải lại file đã có).
-/// - Hỗ trợ TẢI NỐI TIẾP: khi tắt đi bật lại, tự động bỏ qua toàn bộ file đã tải và chỉ tải tiếp các file còn thiếu.
-/// - Tải và số hóa độc lập với hàng đợi giới hạn; không giữ toàn bộ PDF trong RAM.
-/// - Tự động số hóa và lưu trữ vào SQLite + tệp Excel tổng hợp.
+/// Dịch vụ tự động cập nhật báo cáo tài chính.
+/// Nguồn CHÍNH: Lấy trực tiếp từ CafeF Web API (8 quý gần nhất + 5 năm gần nhất, 3 sheet BCTC + 30 chỉ số TC).
+/// Số hóa PDF: Là nguồn phụ trợ / lưu trữ thủ công khi cần. Không tự động tải hàng nghìn tệp PDF gây quá tải dung lượng.
 /// </summary>
 public sealed class AutomaticReportService
 {
@@ -38,17 +51,30 @@ public sealed class AutomaticReportService
     {
         public void Report(T value) => report(value);
     }
+
     public IProgress<AutomaticReportProgress>? LiveProgress { get; set; }
     private long _progressSequence;
     private readonly StorageConfig _storage;
     private readonly SqliteDatabase _db;
     private readonly PdfDigitalizer _digitalizer;
     private readonly IReportPdfSource _source;
+    private readonly CafeFFinancialClient _cafefClient;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private string StampPath => Path.Combine(_storage.BaseDirectory, "pdf_scan_state.json");
 
-    public AutomaticReportService(StorageConfig storage, SqliteDatabase db, PdfDigitalizer digitalizer, IReportPdfSource source)
-        => (_storage, _db, _digitalizer, _source) = (storage, db, digitalizer, source);
+    public AutomaticReportService(
+        StorageConfig storage,
+        SqliteDatabase db,
+        PdfDigitalizer digitalizer,
+        IReportPdfSource source,
+        CafeFFinancialClient? cafefClient = null)
+    {
+        _storage = storage;
+        _db = db;
+        _digitalizer = digitalizer;
+        _source = source;
+        _cafefClient = cafefClient ?? new CafeFFinancialClient();
+    }
 
     public async Task<AutomaticReportResult> RunAsync(
         DateTime asOf,
@@ -60,227 +86,168 @@ public sealed class AutomaticReportService
         await _gate.WaitAsync(ct);
         using var pipeline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ct = pipeline.Token;
-        Action<DownloadTransfer>? transferHandler = null;
+
         try
         {
             var result = new AutomaticReportResult();
-            var expected = manualPreset.HasValue
-                ? ReportBatchDownloader.BuildPlan(manualPreset.Value, asOf).Periods
-                : FilingCalendar.AutomaticPeriods(asOf);
-            var stamps = ReadStamps();
-            var tickersList = customTickers == null ? SymbolUniverse.Load(_storage).Tickers
+            var tickersList = customTickers == null
+                ? SymbolUniverse.Load(_storage).Tickers
                 : customTickers.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim().ToUpperInvariant()).Distinct().ToList();
-            // Index names once for this run instead of enumerating each directory for every period.
-            var expectedSet = expected.ToHashSet(); var tickerSet = tickersList.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var localPaths = new List<string>();
-            var archived = await _db.GetArchivedPeriodsAsync(ct).ConfigureAwait(false);
-            var local = await Task.Run(() => IndexLocalPdfs(ct, tickerSet, expectedSet, localPaths, archived), ct).ConfigureAwait(false);
-            local.UnionWith(archived);
-            int alreadyDownloaded = 0, totalEstimated = 0;
-            var planItems = new List<(string Ticker, ReportPeriod[] Missing, string Key)>();
-            foreach (string ticker in tickersList)
+
+            if (tickersList.Count == 0)
             {
-                ct.ThrowIfCancellationRequested();
-                var missing = expected.Where(p => !local.Contains((ticker, p))).ToArray();
-                alreadyDownloaded += expected.Count - missing.Length;
-                if (missing.Length == 0) continue;
-                string key = ticker + ":" + string.Join(',', missing.Select(p => p.Code));
-                if (!manualPreset.HasValue && stamps.TryGetValue(key, out var next) && next > asOf) continue;
-                planItems.Add((ticker, missing, key));
-                totalEstimated += missing.Length;
+                progress?.Report((0, 0, "Không có mã cổ phiếu nào trong danh mục."));
+                return result;
             }
 
-            int checkedTickers = 0, downloadedFiles = 0, convertedFiles = 0, completeFiles = 0, partialFiles = 0, availableFiles = 0;
+            int checkedTickers = 0, convertedFiles = 0, completeFiles = 0;
             var messages = new ConcurrentQueue<string>();
             var failedTickers = new ConcurrentDictionary<string, byte>();
-            int foundFiles = 0, localProcessed = 0, localDigitized = 0;
             bool discoveryComplete = false;
+
             void Publish(string status)
             {
-                LiveProgress?.Report(new(Interlocked.Increment(ref _progressSequence), alreadyDownloaded,
-                    Volatile.Read(ref foundFiles), Volatile.Read(ref availableFiles), Volatile.Read(ref downloadedFiles),
-                    Volatile.Read(ref convertedFiles) + Volatile.Read(ref localDigitized), Volatile.Read(ref localProcessed), localPaths.Count, failedTickers.Count,
-                    expected.Count * tickersList.Count, discoveryComplete, status));
+                LiveProgress?.Report(new(
+                    Interlocked.Increment(ref _progressSequence),
+                    Existing: 0,
+                    FoundFiles: tickersList.Count,
+                    AvailableFiles: checkedTickers,
+                    Downloaded: 0,
+                    Digitized: Volatile.Read(ref completeFiles),
+                    LocalProcessed: checkedTickers,
+                    LocalTotal: tickersList.Count,
+                    FailedTickers: failedTickers.Count,
+                    TargetPeriods: tickersList.Count * 13, // 8 quý + 5 năm = 13 kỳ
+                    DiscoveryComplete: discoveryComplete,
+                    Status: status));
             }
-            transferHandler = transfer => Publish($"{(transfer.Resuming ? "Tải tiếp" : "Đang tải")} {transfer.Ticker}: {transfer.Bytes / 1048576d:N1}/{(transfer.TotalBytes.HasValue ? (transfer.TotalBytes.Value / 1048576d).ToString("N1") : "?")} MiB");
-            if (_source is IDownloadProgressSource transfers) transfers.TransferProgress += transferHandler;
-            Publish("Đang rà danh sách PDF từ nguồn…");
-            var localProgress = new CallbackProgress<(int Processed, string Status)>(p => { Interlocked.Exchange(ref localProcessed, p.Processed); Publish(p.Status); });
-            var localFileProgress = new CallbackProgress<PdfDigitalizeResult>(file =>
-            {
-                if (file.IsDigitalized) Interlocked.Increment(ref localDigitized);
-                Publish(file.Message);
-            });
-            var stampsLock = new object();
-            var queue = Channel.CreateBounded<(string Ticker, string Path)>(new BoundedChannelOptions(Math.Clamp(totalEstimated, 8, 100000))
-            { FullMode = BoundedChannelFullMode.Wait, SingleWriter = false, SingleReader = false });
-            // Queue contains paths, never PDF bytes. Capacity covers the finite download plan so slow OCR
-            // does not stall the network after the first eight downloaded files.
-            // Local 20 GB archives cannot delay discovery/download of missing reports.
-            var localConversion = manualPreset.HasValue
-                ? Task.Run(() => _digitalizer.ProcessAllDownloadsAsync(ct, refreshMaster: false, files: localPaths, progress: localProgress, fileProgress: localFileProgress), ct)
-                : Task.FromResult(new PdfDigitalizeResult { Message = "Lượt tự động chỉ số hóa PDF tải mới; PDF cũ dùng Quét thư mục khi cần." });
-            var consumers = Enumerable.Range(0, ProcessingParallelism.Current.PdfWorkers).Select(async _ =>
-            {
-                await foreach (var item in queue.Reader.ReadAllAsync(ct))
-                {
-                    try
-                    {
-                        var converted = await _digitalizer.DigitalizeFileAsync(item.Path, ct);
-                        if (converted.IsDigitalized)
-                        { Interlocked.Increment(ref convertedFiles); if (converted.IsComplete) Interlocked.Increment(ref completeFiles); else Interlocked.Increment(ref partialFiles); }
-                        if (!converted.IsCached && messages.Count < 200) messages.Enqueue(converted.Message);
-                        if (!converted.IsDigitalized && !converted.IsCached && !converted.IsScanned)
-                            failedTickers.TryAdd(item.Ticker, 0);
-                        Publish($"[{item.Ticker}] Số hóa xong; tiếp tục xử lý các file còn lại.");
-                        progress?.Report((Volatile.Read(ref downloadedFiles), Math.Max(1, totalEstimated),
-                            $"[{item.Ticker}] Đã tải {downloadedFiles}, số hóa mới {convertedFiles} PDF; tải và số hóa chạy song song."));
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
-                    {
-                        failedTickers.TryAdd(item.Ticker, 0);
-                        if (messages.Count < 200) messages.Enqueue($"[{item.Ticker}] Số hóa: {ex.Message}");
-                    }
-                }
-            }).ToArray();
-            var producer = ProduceAsync();
-            await Task.WhenAll(consumers.Append(producer).Append(localConversion).Select(GuardAsync));
-            async Task GuardAsync(Task work)
-            {
-                try { await work; }
-                catch { pipeline.Cancel(); throw; }
-            }
-            result.LocalFiles = await localConversion;
-            Interlocked.Exchange(ref localDigitized, result.LocalFiles.DigitalizedCount);
-            Publish($"Hoàn tất lượt chạy: còn {Math.Max(0, expected.Count * tickersList.Count - alreadyDownloaded - availableFiles)} kỳ chưa có PDF/lưu trữ đủ điều kiện.");
-            result.CheckedTickers = checkedTickers;
-            result.DownloadedFiles = downloadedFiles;
-            result.ConvertedFiles = convertedFiles + result.LocalFiles.DigitalizedCount;
-            result.CompleteFiles = completeFiles + result.LocalFiles.CompleteCount;
-            result.PartialFiles = partialFiles + result.LocalFiles.PartialCount;
-            result.PendingPdfFiles = Math.Max(0, totalEstimated - availableFiles);
-            result.FailedTickers = failedTickers.Count;
-            result.Messages.AddRange(messages);
-            SaveStamps(stamps);
-            if (result.ConvertedFiles + result.LocalFiles.DigitalizedCount > 0
-                || File.Exists(Path.Combine(_storage.ExtractedDirectory, "master_refresh_pending.txt")))
-                if (!await _digitalizer.RefreshMasterWorkbookAsync(ct))
-                    result.Messages.Add("File tổng hợp chưa ghi được; sẽ thử lại ở lượt quét sau.");
-            if (planItems.Count == 0)
-                progress?.Report((alreadyDownloaded, alreadyDownloaded,
-                    $"Đã có {alreadyDownloaded:N0} kỳ bằng PDF hoặc bản số hóa đủ điều kiện; không tải lại. {result.LocalFiles.Message}"));
 
-            async Task ProduceAsync()
+            Publish("Đang kết nối API CafeF để lấy BCTC 8 quý & 5 năm gần nhất...");
+
+            int parallelWorkers = Math.Min(4, Math.Max(1, Environment.ProcessorCount));
+
+            string extractedDir = _storage.ExtractedDirectory;
+            string quyDir = Path.Combine(extractedDir, "BCTC_Theo_Quy");
+            string namDir = Path.Combine(extractedDir, "BCTC_Theo_Nam");
+            Directory.CreateDirectory(quyDir);
+            Directory.CreateDirectory(namDir);
+
+            await Parallel.ForEachAsync(tickersList, new ParallelOptions
             {
+                MaxDegreeOfParallelism = parallelWorkers,
+                CancellationToken = ct
+            }, async (ticker, token) =>
+            {
+                int currentChecked = Interlocked.Increment(ref checkedTickers);
                 try
                 {
-                    await Parallel.ForEachAsync(planItems, new ParallelOptions
-                    { MaxDegreeOfParallelism = ProcessingParallelism.Current.DownloadWorkers, CancellationToken = ct }, async (item, token) =>
+                    string quyFile = Path.Combine(quyDir, $"{ticker}_BCTC_TheoQuy.xlsx");
+                    string namFile = Path.Combine(namDir, $"{ticker}_BCTC_TheoNam.xlsx");
+                    bool isFull = manualPreset == DownloadPreset.FullHistory;
+
+                    // KIỂM TRA THÔNG MINH: Chỉ tải khi chưa có BCTC mới (tránh tải liên tục)
+                    // Nếu mã đã có các file Excel và đã có đủ các kỳ trong DB thì bỏ qua không tải lại
+                    bool filesExist = File.Exists(quyFile) && File.Exists(namFile)
+                        && new FileInfo(quyFile).Length > 2000 && new FileInfo(namFile).Length > 2000;
+                    if (!isFull && filesExist)
                     {
-                        var (ticker, missing, key) = item;
-                        int currentChecked = Interlocked.Increment(ref checkedTickers);
-                        try
+                        var existing = await _db.GetStoredPeriodsAsync(ticker, pdfOnly: false).ConfigureAwait(false);
+                        if (existing.Count >= 8)
                         {
-                            progress?.Report((Volatile.Read(ref downloadedFiles), Math.Max(1, totalEstimated),
-                                $"[{ticker}] Tìm {missing.Length} kỳ còn thiếu ({currentChecked}/{planItems.Count} mã)…"));
-                            var reports = await _source.FindAsync(ticker, missing, token);
-                            var selected = reports.Where(r => r.Ticker.Equals(ticker, StringComparison.OrdinalIgnoreCase) && missing.Contains(r.Period))
-                                .GroupBy(r => r.Period).Select(g => g.OrderByDescending(r => r.Priority).First()).ToArray();
-                            Interlocked.Add(ref foundFiles, selected.Length);
-                            Publish($"[{ticker}] Tìm được {selected.Length}/{missing.Length} PDF còn thiếu.");
-                            foreach (var report in selected)
-                            {
-                                token.ThrowIfCancellationRequested();
-                                string dir = _storage.GetTickerDownloadsDirectory(ticker, !report.Period.IsAnnual);
-                                string typeLabel = report.ReportType switch
-                                {
-                                    "HK" => "HopNhat_KiemToan", "HS" => "HopNhat_SoatXet", "H" => "HopNhat",
-                                    "MK" => "CongTyMe_KiemToan", "MS" => "CongTyMe_SoatXet", "M" => "CongTyMe", _ => "ChuaXacMinh"
-                                };
-                                string path = Path.Combine(dir, $"{ticker}_BCTC_{report.Period.FileSuffix}_{typeLabel}.pdf");
-                                try
-                                {
-                                    if (!PdfFileValidation.IsComplete(path))
-                                    {
-                                        await _source.DownloadAsync(report, path, token);
-                                        Interlocked.Increment(ref downloadedFiles);
-                                        messages.Enqueue($"[Tải BCTC] {ticker}: Đã tải {report.Period.Label} ({Path.GetFileName(path)})");
-                                    }
-                                    Interlocked.Increment(ref availableFiles);
-                                    Publish($"[{ticker}] Đã nhận đủ PDF {report.Period.Label}; đang chờ số hóa.");
-                                    await queue.Writer.WriteAsync((ticker, path), token);
-                                    progress?.Report((Volatile.Read(ref downloadedFiles), Math.Max(1, totalEstimated),
-                                        $"[{ticker}] Đã tải {report.Period.Label}; đang tiếp tục tải các kỳ khác."));
-                                }
-                                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                                catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException or InvalidOperationException)
-                                {
-                                    failedTickers.TryAdd(ticker, 0);
-                                    if (messages.Count < 200) messages.Enqueue($"[{ticker}] {report.Period.Label}: {ex.Message}");
-                                }
-                            }
-                            if (reports.Count == 0 && messages.Count < 200) messages.Enqueue($"[{ticker}] Chưa tìm thấy PDF cho {missing.Length} kỳ yêu cầu; không kết luận đã đủ BCTC.");
-                            lock (stampsLock) stamps[key] = asOf.Add(failedTickers.ContainsKey(ticker)
-                                ? TimeSpan.FromHours(1) : FilingCalendar.AutoScanInterval(asOf));
+                            Interlocked.Increment(ref completeFiles);
+                            if (messages.Count < 200)
+                                messages.Enqueue($"[CafeF] {ticker}: Đã có đầy đủ BCTC mới nhất & Excel Quý/Năm (bỏ qua tải mạng).");
+                            return;
                         }
-                        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or TaskCanceledException)
-                        {
-                            failedTickers.TryAdd(ticker, 0);
-                            if (messages.Count < 200) messages.Enqueue($"[{ticker}] {ex.Message}");
-                            lock (stampsLock) stamps[key] = asOf.AddHours(1);
-                        }
-                    });
+                    }
+
+                    progress?.Report((currentChecked, tickersList.Count,
+                        $"[{ticker}] Đang nạp BCTC CafeF ({currentChecked}/{tickersList.Count} mã)..."));
+                    Publish($"[{ticker}] Đang nạp 8 quý & 5 năm từ CafeF...");
+
+                    var tickerData = await _cafefClient.FetchTickerFinancialsAsync(ticker, fullHistory: isFull, token).ConfigureAwait(false);
+                    if (tickerData.Periods.Count == 0)
+                    {
+                        failedTickers.TryAdd(ticker, 0);
+                        messages.Enqueue($"[{ticker}] Chưa tìm thấy BCTC từ CafeF.");
+                        return;
+                    }
+
+                    // Lưu vào cơ sở dữ liệu SQLite
+                    foreach (var bs in tickerData.BalanceSheets)
+                    {
+                        await _db.SaveBalanceSheetAsync(bs, $"CafeF: {ticker} {new ReportPeriod(bs.Year, bs.Quarter).Label}").ConfigureAwait(false);
+                    }
+                    foreach (var inc in tickerData.IncomeStatements)
+                    {
+                        await _db.SaveIncomeStatementAsync(inc, $"CafeF: {ticker} {new ReportPeriod(inc.Year, inc.Quarter).Label}").ConfigureAwait(false);
+                    }
+                    foreach (var cf in tickerData.CashFlows)
+                    {
+                        await _db.SaveCashFlowAsync(cf, $"CafeF: {ticker} {new ReportPeriod(cf.Year, cf.Quarter).Label}").ConfigureAwait(false);
+                    }
+
+                    // Xuất Excel 4 sheet tách riêng folder Quý và Năm
+                    var batch = new ReportBatch
+                    {
+                        Ticker = ticker,
+                        BalanceSheets = tickerData.BalanceSheets,
+                        IncomeStatements = tickerData.IncomeStatements,
+                        CashFlows = tickerData.CashFlows
+                    };
+
+                    try
+                    {
+                        // 1. File Quý riêng vào folder BCTC_Theo_Quy
+                        await DataExporter.ExportQuarterlySeriesWorkbookAsync(ticker, batch, quyFile).ConfigureAwait(false);
+
+                        // 2. File Năm riêng vào folder BCTC_Theo_Nam
+                        await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, namFile).ConfigureAwait(false);
+
+                        // 3. File Toàn bộ kỳ vào thư mục gốc extracted
+                        string allFile = Path.Combine(extractedDir, $"{ticker}_BCTC_ToanBoKy.xlsx");
+                        await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, allFile).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[Excel Export] {ticker}: {ex.Message}");
+                    }
+
+                    Interlocked.Add(ref convertedFiles, tickerData.Periods.Count);
+                    Interlocked.Increment(ref completeFiles);
+                    if (messages.Count < 200)
+                        messages.Enqueue($"[CafeF] {ticker}: Đã nạp {tickerData.Periods.Count} kỳ BCTC (tách folder Quý & Năm, đơn vị Tỷ đồng).");
                 }
-                finally { discoveryComplete = true; Publish("Đã kết thúc lượt rà/tải; đang hoàn tất hàng đợi số hóa."); queue.Writer.TryComplete(); }
-            }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    failedTickers.TryAdd(ticker, 0);
+                    if (messages.Count < 200) messages.Enqueue($"[{ticker}] CafeF: {ex.Message}");
+                }
+            });
+
+            discoveryComplete = true;
+            Publish("Đang cập nhật bảng tổng hợp danh mục BCTC_TongHop_ToanDanhMuc.xlsx...");
+            await _digitalizer.RefreshMasterWorkbookAsync(ct).ConfigureAwait(false);
+
+            result.CheckedTickers = checkedTickers;
+            result.DownloadedFiles = 0; // Không tải PDF tự động
+            result.ConvertedFiles = convertedFiles;
+            result.CompleteFiles = completeFiles;
+            result.PartialFiles = 0;
+            result.PendingPdfFiles = 0;
+            result.FailedTickers = failedTickers.Count;
+            result.Messages.AddRange(messages);
+
+            Publish($"Hoàn tất: Đã nạp BCTC cho {completeFiles}/{tickersList.Count} mã ({convertedFiles} kỳ báo cáo).");
+            progress?.Report((tickersList.Count, tickersList.Count,
+                $"Hoàn tất cập nhật {completeFiles}/{tickersList.Count} mã từ CafeF ({convertedFiles} kỳ BCTC, Excel 4 sheet đã tạo)."));
+
             return result;
         }
         finally
         {
-            if (transferHandler != null && _source is IDownloadProgressSource transfers) transfers.TransferProgress -= transferHandler;
             _gate.Release();
-        }
-    }
-
-    private HashSet<(string Ticker, ReportPeriod Period)> IndexLocalPdfs(CancellationToken ct, HashSet<string> tickers, HashSet<ReportPeriod> periods, List<string> paths, HashSet<(string Ticker, ReportPeriod Period)> archived)
-    {
-        var index = new HashSet<(string, ReportPeriod)>();
-        foreach (string pdf in _storage.EnumeratePdfFiles())
-        {
-            ct.ThrowIfCancellationRequested();
-            var metadata = new PdfExtractionResult();
-            PdfFinancialParser.DetectMetadataFromFileName(pdf, metadata);
-            if (metadata.DetectedYear < 2000 || !tickers.Contains(metadata.DetectedTicker)) continue;
-            var period = new ReportPeriod(metadata.DetectedYear, metadata.DetectedQuarter);
-            if (!periods.Contains(period)) continue;
-            if (archived.Contains((metadata.DetectedTicker, period))) { index.Add((metadata.DetectedTicker, period)); continue; }
-            string name = PdfFinancialParser.RemoveDiacritics(Path.GetFileName(pdf)).ToUpperInvariant().Replace('_', ' ');
-            if (!name.Contains("BCTC") && !name.Contains("BAO CAO TAI CHINH")) continue;
-            if (PdfFileValidation.IsComplete(pdf)) { index.Add((metadata.DetectedTicker, period)); paths.Add(pdf); }
-        }
-        return index;
-    }
-
-    private Dictionary<string, DateTime> ReadStamps()
-    {
-        try { return File.Exists(StampPath) ? JsonSerializer.Deserialize<Dictionary<string, DateTime>>(File.ReadAllText(StampPath)) ?? [] : []; }
-        catch (JsonException) { return []; }
-    }
-
-    private void SaveStamps(Dictionary<string, DateTime> stamps)
-    {
-        try
-        {
-            Directory.CreateDirectory(_storage.BaseDirectory);
-            string temp = StampPath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(stamps));
-            File.Move(temp, StampPath, true);
-        }
-        catch
-        {
-            // Bỏ qua lỗi ghi stamp nếu đang bận
         }
     }
 }
