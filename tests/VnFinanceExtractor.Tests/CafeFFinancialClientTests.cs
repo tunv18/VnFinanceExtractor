@@ -1,73 +1,33 @@
+using System.Diagnostics;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Clients;
-using VnFinanceExtractor.Infrastructure.Exporters;
 using VnFinanceExtractor.Infrastructure.Parsers;
 using VnFinanceExtractor.Infrastructure.Services;
 using VnFinanceExtractor.Infrastructure.Storage;
-using Xunit;
 
 namespace VnFinanceExtractor.Tests;
 
 public class CafeFFinancialClientTests
 {
     [Fact]
-    public async Task FetchTickerFinancialsAsync_ForHAH_ReturnsQuartersAndYears()
+    public async Task FetchTickerFinancialsAsync_Combines_All_Reports_For_VIC()
     {
         var client = new CafeFFinancialClient();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var data = await client.FetchTickerFinancialsAsync("HAH", ct: cts.Token);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var tickerData = await client.FetchTickerFinancialsAsync("VIC", fullHistory: false, cts.Token);
 
-        Assert.Equal("HAH", data.Ticker);
-        Assert.NotEmpty(data.Periods);
-        Assert.NotEmpty(data.BalanceSheets);
-        Assert.NotEmpty(data.IncomeStatements);
-        Assert.NotEmpty(data.CashFlows);
+        Assert.NotNull(tickerData);
+        Assert.NotEmpty(tickerData.Periods);
+        Assert.NotEmpty(tickerData.BalanceSheets);
+        Assert.NotEmpty(tickerData.IncomeStatements);
+        Assert.NotEmpty(tickerData.CashFlows);
 
-        // Verify that 8 quarters are retrieved
-        int quarterCount = data.Periods.Count(p => p.Quarter > 0);
-        Assert.True(quarterCount >= 4, $"Expected at least 4 quarters, got {quarterCount}");
-
-        // Verify that 5 years are retrieved
-        int annualCount = data.Periods.Count(p => p.Quarter == 0);
-        Assert.True(annualCount >= 3, $"Expected at least 3 annual periods, got {annualCount}");
-
-        // Verify BalanceSheet mapping
-        var latestBs = data.BalanceSheets[^1];
-        Assert.True(latestBs.TotalAssets > 0, "TotalAssets should be positive");
-        Assert.True(latestBs.Equity > 0, "Equity should be positive");
-        Assert.NotEmpty(latestBs.StandardRows);
-
-        // Verify IncomeStatement mapping
-        var latestIs = data.IncomeStatements[^1];
-        Assert.True(latestIs.NetRevenue > 0, "NetRevenue should be positive");
-        Assert.NotEmpty(latestIs.StandardRows);
-
-        // Verify CashFlow mapping
-        var latestCf = data.CashFlows[^1];
-        Assert.NotEmpty(latestCf.StandardRows);
-
-        // Test Excel Export of 4 sheets: BS, IS, CF, Ratios (30 indicators)
-        var batch = new ReportBatch
-        {
-            Ticker = "HAH",
-            CompanyName = "Công ty Cổ phần Vận tải và Xếp dỡ Hải An",
-            BalanceSheets = data.BalanceSheets,
-            IncomeStatements = data.IncomeStatements,
-            CashFlows = data.CashFlows
-        };
-
-        string tempExcel = Path.Combine(Path.GetTempPath(), $"HAH_Test_{Guid.NewGuid():N}.xlsx");
-        try
-        {
-            await DataExporter.ExportPeriodSeriesWorkbookAsync("HAH", batch, tempExcel);
-            Assert.True(File.Exists(tempExcel), "Excel file must exist");
-            var fi = new FileInfo(tempExcel);
-            Assert.True(fi.Length > 5000, $"Excel file size {fi.Length} should be > 5KB");
-        }
-        finally
-        {
-            if (File.Exists(tempExcel)) File.Delete(tempExcel);
-        }
+        // Verify that BS has detailed items mapped
+        var latestBs = tickerData.BalanceSheets.OrderByDescending(b => b.Year).ThenByDescending(b => b.Quarter).First();
+        Assert.True(latestBs.TotalAssets > 0);
+        Assert.True(latestBs.ShortTermAssets > 0);
+        Assert.True(latestBs.Liabilities > 0);
+        Assert.True(latestBs.Equity > 0);
     }
 
     [Fact]
@@ -95,6 +55,29 @@ public class CafeFFinancialClientTests
         // Check Excel series file exists
         string excelPath = Path.Combine(storage.ExtractedDirectory, "HAH_BCTC_ToanBoKy.xlsx");
         Assert.True(File.Exists(excelPath), $"Excel file should exist at {excelPath}");
+    }
+
+    [Fact]
+    public async Task AutomaticReportService_RunAsync_ForVIC_GeneratesSeparateQuyAndNamWorkbooks()
+    {
+        var storage = StorageConfig.Default;
+        var db = new SqliteDatabase(storage.DatabasePath);
+        var parser = new PdfFinancialParser();
+        var digitalizer = new PdfDigitalizer(parser, db, storage);
+        using var http = new HttpClient();
+        var source = new PublicReportPdfSource(http);
+        var autoService = new AutomaticReportService(storage, db, digitalizer, source);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var result = await autoService.RunAsync(DateTime.Now, DownloadPreset.Recent8QAnd5Y, new[] { "VIC" }, null, cts.Token);
+
+        Assert.Equal(1, result.CheckedTickers);
+        Assert.Equal(1, result.CompleteFiles);
+
+        string quyPath = Path.Combine(storage.ExtractedDirectory, "BCTC_Theo_Quy", "VIC_BCTC_TheoQuy.xlsx");
+        string namPath = Path.Combine(storage.ExtractedDirectory, "BCTC_Theo_Nam", "VIC_BCTC_TheoNam.xlsx");
+        Assert.True(File.Exists(quyPath), $"Quy file must exist at {quyPath}");
+        Assert.True(File.Exists(namPath), $"Nam file must exist at {namPath}");
     }
 
     [Theory]

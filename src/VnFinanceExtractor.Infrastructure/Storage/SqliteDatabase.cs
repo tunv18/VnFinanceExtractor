@@ -1320,7 +1320,9 @@ public class SqliteDatabase
             var fe = ReadEvidence(reader, "cf_evidence", includeRows: false);
             decimal? Value(string col, string field, StatementEvidence evidence)
                 => evidence.Values.TryGetValue(field, out var exact) ? exact
-                    : !reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null;
+                    : (evidence.ExtractionVersion == "cafef-v1" || (evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field))) && !reader.IsDBNull(reader.GetOrdinal(col))
+                        ? ReadDecimal(reader, col)
+                        : null;
             var item = new MarketSummaryItem
             {
                 Ticker = Text("ticker"), Year = reader.GetInt32(reader.GetOrdinal("year")), Quarter = reader.GetInt32(reader.GetOrdinal("quarter")),

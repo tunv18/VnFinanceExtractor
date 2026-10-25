@@ -154,6 +154,7 @@ public sealed class AutomaticReportService
                         var existing = await _db.GetStoredPeriodsAsync(ticker, pdfOnly: false).ConfigureAwait(false);
                         if (existing.Count >= 8)
                         {
+                            Interlocked.Add(ref convertedFiles, existing.Count);
                             Interlocked.Increment(ref completeFiles);
                             if (messages.Count < 200)
                                 messages.Enqueue($"[CafeF] {ticker}: Đã có đầy đủ BCTC mới nhất & Excel Quý/Năm (bỏ qua tải mạng).");
