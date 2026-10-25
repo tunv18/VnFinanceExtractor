@@ -1,4 +1,5 @@
 using System.Globalization;
+using VnFinanceExtractor.Core.Analytics;
 using System.Text.Json;
 using MiniExcelLibs;
 using VnFinanceExtractor.Infrastructure.Exporters;
@@ -7,7 +8,10 @@ using VnFinanceExtractor.Infrastructure.Storage;
 namespace VnFinanceExtractor.Infrastructure.Clients;
 
 public sealed record SourceReference(string Provider, string Period, string Field, string ReportedValue, string Source, string Assessment);
-public sealed record SourceCheckResult(string WorkbookPath, IReadOnlyList<SourceReference> References, IReadOnlyList<string> Messages);
+public sealed record SourceCheckResult(string WorkbookPath, IReadOnlyList<SourceReference> References, IReadOnlyList<string> Messages)
+{
+    public IReadOnlyList<FinancialSupplement> VerifiedValues { get; init; } = [];
+}
 
 /// <summary>
 /// Collects source evidence for reconciliation. Provider figures without verified scope/units/period basis
@@ -15,7 +19,16 @@ public sealed record SourceCheckResult(string WorkbookPath, IReadOnlyList<Source
 /// </summary>
 public sealed class SupplementalSourceClient(HttpClient http, StorageConfig storage)
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Gates = new();
     public async Task<SourceCheckResult> CollectAsync(string ticker, CancellationToken ct = default)
+    {
+        var gate = Gates.GetOrAdd(Path.Combine(storage.ExtractedDirectory, ticker), _ => new(1, 1));
+        await gate.WaitAsync(ct);
+        try { return await CollectCoreAsync(ticker, ct); }
+        finally { gate.Release(); }
+    }
+
+    private async Task<SourceCheckResult> CollectCoreAsync(string ticker, CancellationToken ct)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(ticker, "^[A-Z0-9]{2,10}$")) throw new ArgumentException("Mã không hợp lệ.");
         string directory = Path.Combine(storage.ExtractedDirectory, "sources", ticker); Directory.CreateDirectory(directory);
@@ -23,8 +36,11 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
         {
             (Name: "SSI", Url: $"https://iboard-api.ssi.com.vn/statistics/company/ssmi/finance-indicator?symbol={ticker}&page=1&pageSize=100"),
             (Name: "VCI", Url: $"https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/{ticker}/financial-statement?section=BALANCE_SHEET"),
+            (Name: "VCI_INCOME", Url: $"https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/{ticker}/financial-statement?section=INCOME_STATEMENT"),
+            (Name: "VCI_CASHFLOW", Url: $"https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/{ticker}/financial-statement?section=CASH_FLOW"),
             (Name: "VNDIRECT", Url: $"https://api-finfo.vndirect.com.vn/v4/financial_statements?sort=fiscalDate&size=100&q=code:{ticker}")
         };
+        var verified = new System.Collections.Concurrent.ConcurrentBag<FinancialSupplement>();
         var results = await Task.WhenAll(providers.Select(async provider =>
         {
             var references = new List<SourceReference>();
@@ -53,6 +69,7 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
                     string temporary = path + ".tmp"; await File.WriteAllTextAsync(temporary, json, ct); File.Move(temporary, path, true);
                 }
                 using var document = JsonDocument.Parse(json);
+                foreach (var candidate in VerifiedSourceAdapter.Read(document.RootElement, ticker, provider.Name, provider.Url)) verified.Add(candidate);
                 if (provider.Name == "SSI" && document.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
                     foreach (var row in data.EnumerateArray())
                     {
@@ -85,6 +102,38 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
             ["Trang thai ket noi"] = messages.Select(message => new Dictionary<string, object> { ["Trạng thái"] = message }).ToArray()
         }, overwriteFile: true);
         DataExporter.PreserveExcelPrecision(workbook);
-        return new(workbook, rows, messages);
+        return new(workbook, rows, messages) { VerifiedValues = verified.ToArray() };
     }
+    public async Task<SourceCheckResult> ReconcileAsync(string ticker, SqliteDatabase database, CancellationToken ct = default)
+    {
+        var result = await CollectAsync(ticker, ct);
+        var messages = result.Messages.ToList();
+        int applied = 0;
+        var current = await database.GetMarketSummaryItemsAsync(ticker: ticker);
+        foreach (var candidate in result.VerifiedValues)
+        {
+            ct.ThrowIfCancellationRequested();
+            var target = current.FirstOrDefault(x => x.Year == candidate.Year && x.Quarter == candidate.Quarter);
+            if (target == null)
+            {
+                var expected = VnFinanceExtractor.Infrastructure.Services.ReportBatchDownloader.BuildPlan(
+                    VnFinanceExtractor.Core.Domain.DownloadPreset.Recent8QAnd5Y, VnFinanceExtractor.Infrastructure.Services.FilingCalendar.VietnamNow).Periods;
+                if (!expected.Contains(new(candidate.Year, candidate.Quarter))) continue;
+                target = new() { Ticker = ticker, Year = candidate.Year, Quarter = candidate.Quarter };
+                current.Add(target);
+            }
+            var property = typeof(VnFinanceExtractor.Core.Domain.MarketSummaryItem).GetProperty(candidate.Field)!;
+            if (property.GetValue(target) != null) continue;
+            try
+            {
+                await database.SaveSupplementsAsync([candidate]);
+                FinancialSupplementMerger.Apply(target, candidate);
+                applied++;
+            }
+            catch (ArgumentException ex) { messages.Add($"{candidate.Provider}/{candidate.Field}: {ex.Message}"); }
+        }
+        messages.Add($"Đã bù {applied} ô có đủ metadata. Số nguồn thiếu ánh xạ/đơn vị/phạm vi/kỳ vẫn là tham chiếu, không coi là đã bù.");
+        return result with { Messages = messages };
+    }
+
 }

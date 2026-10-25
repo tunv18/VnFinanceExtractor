@@ -77,8 +77,9 @@ public partial class MainWindow : Window
         _storage = StorageConfig.Default;
         _database = new SqliteDatabase(_storage.DatabasePath);
         _pdfParser = new PdfFinancialParser();
-        _digitalizer = new PdfDigitalizer(_pdfParser, _database, _storage, new WindowsPdfOcrEngine());
-        _digitalizer.OcrProgress = new Progress<string>(message => { if (Dispatcher.CheckAccess()) SetStatus(message); else Dispatcher.BeginInvoke(() => SetStatus(message)); });
+        _digitalizer = new PdfDigitalizer(_pdfParser, _database, _storage, new WindowsPdfOcrEngine(Path.Combine(_storage.ExtractedDirectory, ".ocr-cache")));
+        _digitalizer.CollectSourcesAsync = (ticker, ct) => new SupplementalSourceClient(_reportHttp, _storage).CollectAsync(ticker, ct);
+        _digitalizer.OcrProgress = new Progress<string>(message => { if (Dispatcher.CheckAccess()) { SetStatus(message); _ = RefreshDigitizationProgressAsync(); } else Dispatcher.BeginInvoke(() => { SetStatus(message); _ = RefreshDigitizationProgressAsync(); }); });
         _reportHttp.Timeout = TimeSpan.FromSeconds(30);
         _reportHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         _reportHttp.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "*/*");
@@ -969,7 +970,7 @@ public partial class MainWindow : Window
         BuildFixedSeriesColumns(GridIncomeStatement, 330);
         BuildFixedSeriesColumns(GridCashFlow, 330);
 
-        if (bs != null || inc != null)
+        if (bs != null || inc != null || cf != null)
         {
             var summaryItem = _currentSummaryRows.FirstOrDefault(m => m.Year == value.Year && m.Quarter == value.Quarter);
             var priorSummaryItem = _currentSummaryRows.FirstOrDefault(m => m.Year == value.Year - 1 && m.Quarter == value.Quarter);
@@ -1092,7 +1093,7 @@ public partial class MainWindow : Window
     private static (string Value, string Unit) Headline(decimal? value, StatementEvidence evidence)
     {
         if (!value.HasValue) return ("—", "Chưa có số liệu được xác minh");
-        if (evidence.UnitMultiplier is not > 0) return (Money(value), $"ĐVT: {evidence.Unit}");
+        if (evidence.UnitMultiplier is not > 0) return ("—", "Chưa xác minh đơn vị; xem bảng chi tiết");
         decimal vnd = value.Value * evidence.UnitMultiplier.Value;
         decimal magnitude = Math.Abs(vnd);
         return magnitude >= 1_000_000_000m
@@ -1212,6 +1213,15 @@ public partial class MainWindow : Window
             var metaCompanies = SymbolUniverse.ToCompanies(tickers, _storage).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
 
             var output = new List<DigitalizedTickerSummary>();
+            var known = items.Select(x => x.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            items.AddRange(tickers.Where(t => !known.Contains(t)).Select(t => new MarketSummaryItem { Ticker = t }));
+            var expected = ReportBatchDownloader.BuildPlan(DownloadPreset.Recent8QAnd5Y, FilingCalendar.VietnamNow).Periods;
+            var localPeriods = new HashSet<(string, ReportPeriod)>();
+            foreach (var path in _storage.EnumeratePdfFiles())
+            {
+                var metadata = new PdfExtractionResult(); PdfFinancialParser.DetectMetadataFromFileName(path, metadata);
+                if (metadata.DetectedYear >= 2000) localPeriods.Add((metadata.DetectedTicker, new(metadata.DetectedYear, metadata.DetectedQuarter)));
+            }
             var groups = items.GroupBy(i => i.Ticker, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key).ToList();
 
             int idx = 1;
@@ -1254,11 +1264,13 @@ public partial class MainWindow : Window
                     CompanyName = compName,
                     Exchange = exchange,
                     Industry = industry,
-                    PeriodCount = g.Count(),
+                    PeriodCount = g.Count(x => x.Year >= 2000),
                     VerifiedPeriodCount = g.Count(x => archived.Contains((ticker, new ReportPeriod(x.Year, x.Quarter)))),
-                    QuarterCount = g.Count(x => x.Quarter > 0),
-                    AnnualCount = g.Count(x => x.Quarter == 0),
-                    LatestPeriod = latest.PeriodLabel,
+                    QuarterCount = g.Count(x => x.Year >= 2000 && x.Quarter > 0),
+                    AnnualCount = g.Count(x => x.Year >= 2000 && x.Quarter == 0),
+                    LatestPeriod = latest.Year >= 2000 ? latest.PeriodLabel : "Chưa số hóa",
+                    StatementCoverage = $"CĐKT {latest.BalanceEvidence.Fields.Count}/24; KQKD {latest.IncomeEvidence.Fields.Count}/19; LCTT {latest.CashFlowEvidence.Fields.Count}/7; chờ xác minh {latest.BalanceEvidence.UnverifiedFields.Count + latest.IncomeEvidence.UnverifiedFields.Count + latest.CashFlowEvidence.UnverifiedFields.Count} ô",
+                    DownloadCoverage = $"Có PDF/lưu trữ {expected.Count(p => localPeriods.Contains((ticker, p)) || archived.Contains((ticker, p)))}/{expected.Count} kỳ mục tiêu (chưa xác nhận nguồn có bản mới hơn)",
                     LatestRevenue = latest.NetRevenue * latest.IncomeEvidence.UnitMultiplier,
                     LatestProfit = latest.ProfitAfterTax * latest.IncomeEvidence.UnitMultiplier,
                     LatestAssets = latest.TotalAssets * latest.BalanceEvidence.UnitMultiplier,
@@ -1278,7 +1290,7 @@ public partial class MainWindow : Window
             {
                 int totalPeriods = _allDigitalizedTickers.Sum(x => x.PeriodCount);
                 int totalPdfs = _allDigitalizedTickers.Sum(x => x.PdfCount);
-                TxtDigitalizedStats.Text = $"Đã lưu {_allDigitalizedTickers.Count:N0} mã / {totalPeriods:N0} kỳ; {_allDigitalizedTickers.Sum(x => x.VerifiedPeriodCount):N0} kỳ đủ điều kiện lưu trữ. Còn {totalPdfs:N0} PDF gốc";
+                TxtDigitalizedStats.Text = $"Theo dõi {_allDigitalizedTickers.Count:N0} mã; {_allDigitalizedTickers.Count(x => x.PeriodCount > 0):N0} mã có dữ liệu / {totalPeriods:N0} kỳ; {_allDigitalizedTickers.Sum(x => x.VerifiedPeriodCount):N0} kỳ đủ điều kiện lưu trữ. Còn {totalPdfs:N0} PDF gốc";
             }
         }
         catch (Exception ex)
@@ -1323,6 +1335,8 @@ public partial class MainWindow : Window
         bool quarterly = RecordsQuarter?.IsChecked == true;
         bool annual = RecordsYear?.IsChecked == true;
         int pageSize = RecordPageSize.SelectedItem is ComboBoxItem option && int.TryParse(option.Tag?.ToString(), out int size) ? size : 20;
+        if ((RecordPageSize.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "all")
+            pageSize = Math.Max(1, Math.Max(_allDigitalizedTickers.Count, Math.Max(_lateRows.Count, _periodRows.Count)));
         bool Match(string text) => query.Length == 0 || text.Contains(query, StringComparison.OrdinalIgnoreCase);
         int total;
 
@@ -1502,7 +1516,7 @@ public partial class MainWindow : Window
         _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         try
         {
-            var progress = new Progress<(int Processed, string Status)>(p => { TxtFolderScanSummary.Text = p.Status; SetStatus(p.Status); });
+            var progress = new Progress<(int Processed, string Status)>(p => { TxtFolderScanSummary.Text = p.Status; SetStatus(p.Status); _ = RefreshDigitizationProgressAsync(); });
             var result = await Task.Run(() => _digitalizer.ProcessAllDownloadsAsync(_downloadCts.Token, progress: progress));
             Log($"[Số hóa thư mục] {result.Message}");
             foreach (string warning in result.Warnings.Take(10)) Log(warning);
@@ -1515,38 +1529,67 @@ public partial class MainWindow : Window
         finally { _downloadCts.Dispose(); _downloadCts = null; _isBusy = false; SetBusy(false); }
     }
 
+    private DateTime _lastProgressRefresh;
+    private bool _progressRefreshBusy;
+    private async Task RefreshDigitizationProgressAsync()
+    {
+        if (_progressRefreshBusy || DateTime.UtcNow - _lastProgressRefresh < TimeSpan.FromSeconds(20)) return;
+        _progressRefreshBusy = true; _lastProgressRefresh = DateTime.UtcNow;
+        try
+        {
+            string ticker = SelectedTicker;
+            string? period = CboPeriod.SelectedItem as string;
+            await LoadDigitalizedTickersSummaryAsync();
+            if (!string.IsNullOrEmpty(ticker) && ticker == SelectedTicker)
+            {
+                await LoadTickerAsync(ticker);
+                if (ticker == SelectedTicker && period != null && CboPeriod.Items.Contains(period)) CboPeriod.SelectedItem = period;
+            }
+        }
+        catch (Exception ex) { Log("[Cập nhật tiến độ] " + ex.Message); }
+        finally { _progressRefreshBusy = false; }
+    }
+
     private async Task RefreshAfterDigitalizeAsync(string ticker)
     {
         _growthLoaded = false;
         await RefreshWatchlistStatsAsync();
+        await LoadDigitalizedTickersSummaryAsync();
         if (!string.IsNullOrEmpty(ticker)) await LoadTickerAsync(ticker);
         await RefreshResearchIfVisibleAsync();
     }
 
+    private readonly HashSet<string> _referenceWindows = new(StringComparer.OrdinalIgnoreCase);
     private async void ReferenceSources_Click(object sender, RoutedEventArgs e)
     {
+        UtilitiesToggle.IsChecked = false;
         string ticker = SelectedTicker;
-        if (ticker.Length == 0 || _isBusy || _pdfSweepBusy) return;
-        _isBusy = true; SetBusy(true);
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _downloadCts = cancel;
+        if (ticker.Length == 0) { SetStatus("Chọn mã trước khi đối chiếu nguồn."); return; }
+        if (!_referenceWindows.Add(ticker)) { SetStatus($"Cửa sổ đối chiếu {ticker} đã mở."); return; }
+        var cancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var panel = new DockPanel { Margin = new(16) };
+        var note = new TextBlock { Text = $"Đang kết nối SSI / VCI / VNDIRECT cho {ticker}… OCR tiếp tục chạy độc lập.",
+            TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 14) };
+        DockPanel.SetDock(note, Dock.Top); panel.Children.Add(note);
+        var grid = new DataGrid { AutoGenerateColumns = true, IsReadOnly = true, CanUserAddRows = false };
+        panel.Children.Add(grid);
+        var window = new Window { Owner = this, Title = ticker + " — Nguồn đối chiếu", Width = 1150, Height = 700,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
+        window.Closed += (_, _) => { cancel.Cancel(); cancel.Dispose(); _referenceWindows.Remove(ticker); };
+        window.Show();
         try
         {
-            SetStatus($"Đang lấy nguồn đối chiếu cho {ticker}; không ghi đè số liệu PDF…");
-            var result = await Task.Run(() => new SupplementalSourceClient(_reportHttp, _storage).CollectAsync(ticker, cancel.Token));
+            var result = await Task.Run(() => new SupplementalSourceClient(_reportHttp, _storage).ReconcileAsync(ticker, _database, cancel.Token));
+            if (cancel.IsCancellationRequested) return;
             foreach (string message in result.Messages) Log(message);
-            var panel = new DockPanel { Margin = new(16) };
-            var note = new TextBlock { Text = "Dữ liệu tham chiếu chưa đủ đơn vị/phạm vi/kỳ sẽ không tự bù. Dùng Bổ sung BCTC bằng tay sau khi đối chiếu tài liệu gốc.\n" + result.WorkbookPath,
-                TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 14) };
-            DockPanel.SetDock(note, Dock.Top); panel.Children.Add(note);
-            panel.Children.Add(new DataGrid { ItemsSource = result.References, AutoGenerateColumns = true, IsReadOnly = true, CanUserAddRows = false });
-            new Window { Owner = this, Title = ticker + " — Nguồn đối chiếu", Width = 1150, Height = 700,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel }.ShowDialog();
-            SetStatus($"Đã lưu nguồn đối chiếu: {result.WorkbookPath}");
+            note.Text = string.Join("\n", result.Messages) + "\n" + result.WorkbookPath;
+            grid.ItemsSource = result.References;
+            await _digitalizer.RefreshSupplementedPeriodExportsAsync(ticker, cancel.Token);
+            await _digitalizer.RefreshMasterWorkbookAsync(cancel.Token);
+            await RefreshAfterDigitalizeAsync(ticker);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-        catch (Exception ex) { Log($"[Nguồn đối chiếu] {ex.Message}"); }
-        finally { _downloadCts = null; _isBusy = false; SetBusy(false); }
+        catch (Exception ex) { note.Text = "Không hoàn tất đối chiếu: " + ex.Message; Log(note.Text); }
     }
 
     private async void ManualEntry_Click(object sender, RoutedEventArgs e)

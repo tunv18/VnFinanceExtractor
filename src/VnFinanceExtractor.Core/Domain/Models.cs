@@ -6,6 +6,7 @@ namespace VnFinanceExtractor.Core.Domain;
 public sealed class StatementEvidence
 {
     public string ExtractionVersion { get; set; } = "legacy";
+    public Dictionary<string, string> FieldCodes { get; set; } = [];
     public HashSet<string> Fields { get; set; } = [];
     public HashSet<string> UnverifiedFields { get; set; } = [];
     public Dictionary<string, decimal> Values { get; set; } = [];
@@ -444,9 +445,12 @@ public class ReportBatch
     public List<IncomeStatement> IncomeStatements { get; set; } = [];
     public List<CashFlowStatement> CashFlows { get; set; } = [];
 
-    public int PeriodCount => BalanceSheets.Count;
+    public int PeriodCount => Periods.Count;
 
-    public List<ReportPeriod> Periods => BalanceSheets.Select(b => new ReportPeriod(b.Year, b.Quarter)).ToList();
+    public List<ReportPeriod> Periods => BalanceSheets.Select(b => new ReportPeriod(b.Year, b.Quarter))
+        .Concat(IncomeStatements.Select(i => new ReportPeriod(i.Year, i.Quarter)))
+        .Concat(CashFlows.Select(c => new ReportPeriod(c.Year, c.Quarter)))
+        .Distinct().OrderBy(p => p.SortKey).ToList();
 
     public ReportPeriod? LatestPeriod => Periods.Count > 0 ? Periods[^1] : null;
 }
@@ -465,7 +469,9 @@ public class DigitalizedTickerSummary
     public int QuarterCount { get; set; }
     public int AnnualCount { get; set; }
     public int VerifiedPeriodCount { get; set; }
-    public string QualityDisplay => $"{VerifiedPeriodCount} kỳ đủ điều kiện; {Math.Max(0, PeriodCount - VerifiedPeriodCount)} kỳ cần đối chiếu";
+    public string DownloadCoverage { get; set; } = "Chưa rà soát";
+    public string StatementCoverage { get; set; } = "";
+    public string QualityDisplay => $"{VerifiedPeriodCount} kỳ đủ điều kiện; {Math.Max(0, PeriodCount - VerifiedPeriodCount)} kỳ cần đối chiếu · {StatementCoverage}";
     public string PeriodCountDisplay => $"{PeriodCount} kỳ ({QuarterCount}Q, {AnnualCount}Y)";
     public string LatestPeriod { get; set; } = string.Empty;
     public decimal? LatestRevenue { get; set; }

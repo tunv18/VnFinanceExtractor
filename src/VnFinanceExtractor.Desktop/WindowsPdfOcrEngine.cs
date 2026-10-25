@@ -10,8 +10,9 @@ using VnFinanceExtractor.Infrastructure.Parsers;
 namespace VnFinanceExtractor.Desktop;
 
 /// <summary>Windows 10/11 native PDF renderer and OCR; no external executables or generated financial values.</summary>
-public sealed class WindowsPdfOcrEngine : IPdfOcrEngine
+public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcrEngine
 {
+    private sealed record OcrCheckpoint(string Identity, bool Complete, List<OcrPdfPage> Pages);
     private static readonly SemaphoreSlim Workers = new(2, 2);
 
     public async Task<IReadOnlyList<OcrPdfPage>> ReadAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct)
@@ -25,8 +26,34 @@ public sealed class WindowsPdfOcrEngine : IPdfOcrEngine
             if (engine == null) throw new InvalidOperationException("Windows chưa có ngôn ngữ OCR hỗ trợ. Cài gói OCR/ngôn ngữ Windows rồi số hóa lại; không tạo số liệu thay thế.");
             var file = await StorageFile.GetFileFromPathAsync(System.IO.Path.GetFullPath(pdfPath)).AsTask(ct);
             var document = await PdfDocument.LoadFromFileAsync(file).AsTask(ct);
+            var info = new FileInfo(pdfPath);
+            string identity = $"ocr-capture-v2:{info.FullName}:{info.Length}:{info.LastWriteTimeUtc.Ticks}:{engine.RecognizerLanguage.LanguageTag}";
+            string? cacheFile = cacheDirectory == null ? null : System.IO.Path.Combine(cacheDirectory,
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(identity))) + ".json");
             var pages = new List<OcrPdfPage>();
-            for (uint i = 0; i < document.PageCount; i++)
+            if (cacheFile != null && File.Exists(cacheFile))
+                try
+                {
+                    var saved = System.Text.Json.JsonSerializer.Deserialize<OcrCheckpoint>(await File.ReadAllTextAsync(cacheFile, ct));
+                    if (saved?.Identity == identity)
+                    {
+                        pages = saved.Pages.Select(p => p.Words.Count > 0
+                            ? p with { Lines = TableLineLayout.Read(p.Words) } : p).ToList();
+                        if (saved.Complete) return pages;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { /* Re-read damaged cache. */ }
+            async Task Checkpoint(bool complete)
+            {
+                if (cacheFile == null) return;
+                Directory.CreateDirectory(cacheDirectory!);
+                string temporary = cacheFile + ".tmp";
+                await File.WriteAllTextAsync(temporary, System.Text.Json.JsonSerializer.Serialize(new OcrCheckpoint(identity, complete, pages)), ct);
+                File.Move(temporary, cacheFile, true);
+            }
+            var parser = new PdfFinancialParser();
+            bool tablesComplete = parser.HasPrimaryStatements(pdfPath, pages);
+            for (uint i = (uint)pages.Count; i < document.PageCount; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 progress?.Report($"OCR {System.IO.Path.GetFileName(pdfPath)}: trang {i + 1}/{document.PageCount}; số đọc được cần đối chiếu.");
@@ -37,23 +64,41 @@ public sealed class WindowsPdfOcrEngine : IPdfOcrEngine
                 { DestinationWidth = (uint)Math.Max(1, page.Size.Width * scale), DestinationHeight = (uint)Math.Max(1, page.Size.Height * scale) }).AsTask(ct);
                 stream.Seek(0);
                 var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct);
-                using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied).AsTask(ct);
-                var result = await engine.RecognizeAsync(bitmap).AsTask(ct);
-                // OCR may return the label and numeric columns as separate lines. Rejoin by page coordinates.
-                var words = result.Lines.SelectMany(x => x.Words).ToArray();
-                var lines = words.GroupBy(w => Math.Round((w.BoundingRect.Y + w.BoundingRect.Height / 2) / 12) * 12)
-                    .OrderBy(g => g.Key).Select(g =>
+                async Task<TableWord[]> Recognize(BitmapRotation rotation)
+                {
+                    using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                        new BitmapTransform { Rotation = rotation }, ExifOrientationMode.IgnoreExifOrientation,
+                        ColorManagementMode.DoNotColorManage).AsTask(ct);
+                    var recognition = await engine.RecognizeAsync(bitmap).AsTask(ct);
+                    return recognition.Lines.SelectMany(x => x.Words).Select(w => new TableWord(w.Text,
+                        w.BoundingRect.X, w.BoundingRect.Y, w.BoundingRect.Width, w.BoundingRect.Height)).ToArray();
+                }
+                var words = await Recognize(BitmapRotation.None);
+                var lines = TableLineLayout.Read(words);
+                int score = PdfFinancialParser.OrientationScore(lines);
+                if (score < 20)
+                    foreach (var rotation in new[] { BitmapRotation.Clockwise90Degrees, BitmapRotation.Clockwise270Degrees, BitmapRotation.Clockwise180Degrees })
                     {
-                        var ordered = g.OrderBy(w => w.BoundingRect.X).ToArray();
-                        var text = new StringBuilder();
-                        for (int n = 0; n < ordered.Length; n++)
-                        {
-                            if (n > 0) text.Append(ordered[n].BoundingRect.X - ordered[n - 1].BoundingRect.Right > 25 ? "  " : " ");
-                            text.Append(ordered[n].Text);
-                        }
-                        return text.ToString();
-                    }).ToArray();
-                pages.Add(new((int)i + 1, lines));
+                        var candidate = await Recognize(rotation);
+                        var candidateLines = TableLineLayout.Read(candidate);
+                        int candidateScore = PdfFinancialParser.OrientationScore(candidateLines);
+                        if (candidateScore > score) { words = candidate; lines = candidateLines; score = candidateScore; }
+                        if (score >= 30) break;
+                    }
+                pages.Add(new((int)i + 1, lines) { Words = words });
+                string header = PdfFinancialParser.NormalizeHeader(string.Join(" ", lines.Take(25)));
+                // Only stop at the notes boundary, never at an arbitrary page limit or first balance sheet.
+                if (tablesComplete && (header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL")
+                    || System.Text.RegularExpressions.Regex.IsMatch(header, @"\bB[.\s]*09[A-Z]?\s*[-–_]\s*DN")))
+                {
+                    progress?.Report($"OCR {System.IO.Path.GetFileName(pdfPath)}: đã đọc đủ ba bảng chính; bỏ qua phần thuyết minh.");
+                    await Checkpoint(true);
+                    break;
+                }
+                if (!tablesComplete && (header.Contains("CUOI KY") || header.Contains("CASH")
+                    || header.Contains("LUU CHUYEN") || header.Contains("THUYET MINH BAO CAO")))
+                    tablesComplete = parser.HasPrimaryStatements(pdfPath, pages);
+                await Checkpoint(i + 1 == document.PageCount);
             }
             return pages;
         }

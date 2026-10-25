@@ -5,6 +5,7 @@ using VnFinanceExtractor.Core.Validation;
 using VnFinanceExtractor.Infrastructure.Exporters;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Storage;
+using VnFinanceExtractor.Infrastructure.Clients;
 
 namespace VnFinanceExtractor.Infrastructure.Parsers;
 
@@ -53,8 +54,21 @@ public class PdfDigitalizer
     private readonly SemaphoreSlim _gate = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
     private readonly SemaphoreSlim _sweepGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileGates = new(StringComparer.OrdinalIgnoreCase);
-    private const string CacheVersion = "evidence-v5:";
+    private const string CacheVersion = "evidence-v6:";
     private readonly IPdfOcrEngine? _ocr;
+    public Func<string, CancellationToken, Task<SourceCheckResult>>? CollectSourcesAsync { get; set; }
+    private readonly SemaphoreSlim _sourceGate = new(2, 2);
+    private readonly ConcurrentDictionary<string, Lazy<Task<SourceCheckResult>>> _sourceTasks = new(StringComparer.OrdinalIgnoreCase);
+    private Task<SourceCheckResult>? BeginSources(string ticker, CancellationToken ct)
+    {
+        if (CollectSourcesAsync == null || !System.Text.RegularExpressions.Regex.IsMatch(ticker, "^[A-Z0-9]{2,10}$")) return null;
+        return _sourceTasks.GetOrAdd(ticker, key => new Lazy<Task<SourceCheckResult>>(async () =>
+        {
+            await _sourceGate.WaitAsync(ct);
+            try { return await CollectSourcesAsync(key, ct).ConfigureAwait(false); }
+            finally { _sourceGate.Release(); }
+        })).Value;
+    }
     public IProgress<string>? OcrProgress { get; set; }
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _periodGates = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _masterGate = new(1, 1);
@@ -83,6 +97,31 @@ public class PdfDigitalizer
         _parser = parser ?? new PdfFinancialParser();
         _database = database ?? new SqliteDatabase(_storageConfig.DatabasePath);
         _databaseIdentity = new(() => _database.GetDatabaseIdentityAsync());
+    }
+
+    public async Task RefreshSupplementedPeriodExportsAsync(string ticker, CancellationToken ct = default)
+    {
+        var batch = await _database.GetReportBatchAsync(ticker);
+        var summaries = await _database.GetMarketSummaryItemsAsync(ticker: ticker);
+        foreach (var period in batch.Periods)
+        {
+            var summary = summaries.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
+            if (summary == null || summary.BalanceEvidence.SupplementarySources.Count + summary.IncomeEvidence.SupplementarySources.Count + summary.CashFlowEvidence.SupplementarySources.Count == 0) continue;
+            using var lease = await LockPeriodAsync(ticker, period, ct);
+            ct.ThrowIfCancellationRequested();
+            var bs = batch.BalanceSheets.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
+            var income = batch.IncomeStatements.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
+            var cash = batch.CashFlows.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
+            string directory = _storageConfig.GetTickerExportsDirectory(ticker, !period.IsAnnual);
+            Directory.CreateDirectory(directory);
+            string prefix = Path.Combine(directory, $"{ticker}_BCTC_{period.FileSuffix}");
+            await DataExporter.ExportTickerWorkbookAsync(ticker, period.Year, bs, income, cash, null, null, null, prefix + ".xlsx",
+                summary, summaries.FirstOrDefault(x => x.Year == period.Year - 1 && x.Quarter == period.Quarter));
+            string temporary = prefix + ".bosung.json.tmp";
+            await File.WriteAllTextAsync(temporary, System.Text.Json.JsonSerializer.Serialize(new { BalanceSheet = bs, IncomeStatement = income, CashFlow = cash,
+                Sources = (await _database.GetSupplementsAsync(ticker)).Where(x => x.Year == period.Year && x.Quarter == period.Quarter) }, FinancialJsonOptions.Snapshot), ct);
+            File.Move(temporary, prefix + ".bosung.json", true);
+        }
     }
 
     public async Task<IDisposable> LockPeriodAsync(string ticker, ReportPeriod period, CancellationToken ct = default)
@@ -198,11 +237,24 @@ public class PdfDigitalizer
             stream.Seek(0, SeekOrigin.Begin);
             sourceSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
         }
+        var nameMetadata = new PdfExtractionResult(); PdfFinancialParser.DetectMetadataFromFileName(pdfPath, nameMetadata);
+        var sourceTask = BeginSources(nameMetadata.DetectedTicker, cancellationToken);
         var parsed = await Task.Run(() => _parser.Parse(pdfPath, cancellationToken), cancellationToken).ConfigureAwait(false);
-        if (parsed.IsScannedPdf && _ocr != null)
+        if (_ocr != null && (parsed.IsScannedPdf || parsed.BalanceSheet?.Evidence.Fields.Contains(nameof(BalanceSheet.TotalAssets)) != true
+            || parsed.IncomeStatement?.Evidence.Fields.Contains(nameof(IncomeStatement.ProfitAfterTax)) != true
+            || parsed.CashFlowStatement?.Evidence.Fields.Contains(nameof(CashFlowStatement.EndingCash)) != true))
         {
             var pages = await _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken).ConfigureAwait(false);
-            parsed = _parser.ParseOcrPages(pdfPath, pages);
+            var recognized = _parser.ParseOcrPages(pdfPath, pages);
+            // A mixed PDF can have a digital balance sheet and scanned IS/CF. Keep verified digital cells.
+            if (parsed.BalanceSheet?.Evidence.UnitMultiplier > 0 && parsed.BalanceSheet.Evidence.Fields.Count >= 12
+                && parsed.BalanceSheet.Evidence.Fields.Contains(nameof(BalanceSheet.TotalAssets)) && parsed.BalanceSheet.Evidence.Fields.Contains(nameof(BalanceSheet.TotalResources))) recognized.BalanceSheet = parsed.BalanceSheet;
+            if (parsed.IncomeStatement?.Evidence.UnitMultiplier > 0 && parsed.IncomeStatement.Evidence.Fields.Count >= 10
+                && parsed.IncomeStatement.Evidence.Fields.Contains(nameof(IncomeStatement.NetRevenue)) && parsed.IncomeStatement.Evidence.Fields.Contains(nameof(IncomeStatement.ProfitAfterTax))) recognized.IncomeStatement = parsed.IncomeStatement;
+            if (parsed.CashFlowStatement?.Evidence.UnitMultiplier > 0 && parsed.CashFlowStatement.Evidence.Fields.Count >= 5
+                && parsed.CashFlowStatement.Evidence.Fields.Contains(nameof(CashFlowStatement.EndingCash))) recognized.CashFlowStatement = parsed.CashFlowStatement;
+            recognized.TotalPages = parsed.TotalPages;
+            parsed = recognized;
         }
         var result = new PdfDigitalizeResult
         {
@@ -223,7 +275,7 @@ public class PdfDigitalizer
             return result;
         }
 
-        if (parsed.BalanceSheet == null && parsed.IncomeStatement == null && parsed.CashFlowStatement == null)
+        if (parsed.BalanceSheet == null && parsed.IncomeStatement == null && parsed.CashFlowStatement == null && parsed.SourcePages.Count == 0)
         {
             result.Message = $"Không tìm thấy bảng BCTC trong tệp: {Path.GetFileName(pdfPath)}";
             return result;
@@ -237,6 +289,12 @@ public class PdfDigitalizer
             return result;
         }
 
+        SourceCheckResult? sourceResult = null;
+        string? sourceError = null;
+        if (sourceTask != null)
+            try { sourceResult = await sourceTask.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { _sourceTasks.TryRemove(nameMetadata.DetectedTicker, out _); throw; }
+            catch (Exception ex) { _sourceTasks.TryRemove(nameMetadata.DetectedTicker, out _); sourceError = ex.Message; }
         string sourceFile = Path.GetFullPath(pdfPath);
         var periodGate = _periodGates.GetOrAdd(result.Ticker + ":" + result.Period.Code, _ => new SemaphoreSlim(1, 1));
         await periodGate.WaitAsync(cancellationToken);
@@ -250,6 +308,7 @@ public class PdfDigitalizer
                 && (incomingVerified > existing.FieldCount
                     || incomingVerified == existing.FieldCount && string.Compare(sourceFile, existing.Source, StringComparison.OrdinalIgnoreCase) >= 0);
             if (existing.FieldCount > 0 && incomingVerified == 0) preferred = false;
+            if (existing.Source.Equals(sourceFile, StringComparison.OrdinalIgnoreCase)) preferred = true;
             if (preferred)
             {
                 if (parsed.BalanceSheet != null) await _database.SaveBalanceSheetAsync(parsed.BalanceSheet, sourceFile);
@@ -268,6 +327,43 @@ public class PdfDigitalizer
                     isNew: true);
 
             }
+            // A PDF containing only IS/CF must still be saved when the preferred balance PDF lacks those tables.
+            if (!preferred && incomingScope == existing.Scope && incomingScope is "Hợp nhất" or "Riêng lẻ")
+            {
+                var saved = await _database.GetReportBatchAsync(result.Ticker);
+                if (parsed.IncomeStatement?.Evidence.Fields.Count > 0 && !saved.IncomeStatements.Any(x => x.Year == result.Period.Year && x.Quarter == result.Period.Quarter && x.Evidence.Fields.Count > 0))
+                    await _database.SaveIncomeStatementAsync(parsed.IncomeStatement, sourceFile);
+                if (parsed.CashFlowStatement?.Evidence.Fields.Count > 0 && !saved.CashFlows.Any(x => x.Year == result.Period.Year && x.Quarter == result.Period.Quarter && x.Evidence.Fields.Count > 0))
+                    await _database.SaveCashFlowAsync(parsed.CashFlowStatement, sourceFile);
+            }
+            var accepted = new List<FinancialSupplement>();
+            var sourceContext = FinancialStatementSnapshot.Create(result.Ticker, result.Period.Year, result.Period.Quarter,
+                parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement, sourceFile);
+            // Validation must not mutate the PDF's evidence before the database accepts the supplement.
+            sourceContext.BalanceEvidence = System.Text.Json.JsonSerializer.Deserialize<StatementEvidence>(System.Text.Json.JsonSerializer.Serialize(sourceContext.BalanceEvidence))!;
+            sourceContext.IncomeEvidence = System.Text.Json.JsonSerializer.Deserialize<StatementEvidence>(System.Text.Json.JsonSerializer.Serialize(sourceContext.IncomeEvidence))!;
+            sourceContext.CashFlowEvidence = System.Text.Json.JsonSerializer.Deserialize<StatementEvidence>(System.Text.Json.JsonSerializer.Serialize(sourceContext.CashFlowEvidence))!;
+            if (sourceResult != null)
+                foreach (var candidate in sourceResult.VerifiedValues.Where(x => x.Ticker.Equals(result.Ticker, StringComparison.OrdinalIgnoreCase)
+                    && x.Year == result.Period.Year && x.Quarter == result.Period.Quarter))
+                {
+                    if (FinancialSupplementMerger.Apply(sourceContext, candidate) != null) continue;
+                    if (preferred)
+                        try { await _database.SaveSupplementsAsync([candidate]); }
+                        catch (ArgumentException) { continue; } // Conflict with another already verified source.
+                    accepted.Add(candidate);
+                }
+            // Persisted manual confirmations also survive re-mapping the original PDF.
+            accepted.AddRange((await _database.GetSupplementsAsync(result.Ticker)).Where(x => x.Year == result.Period.Year && x.Quarter == result.Period.Quarter));
+            var merged = new ReportBatch { Ticker = result.Ticker };
+            if (parsed.BalanceSheet != null) merged.BalanceSheets.Add(parsed.BalanceSheet);
+            if (parsed.IncomeStatement != null) merged.IncomeStatements.Add(parsed.IncomeStatement);
+            if (parsed.CashFlowStatement != null) merged.CashFlows.Add(parsed.CashFlowStatement);
+            FinancialSupplementMerger.ApplyToBatch(merged, accepted);
+            parsed.BalanceSheet = merged.BalanceSheets.FirstOrDefault();
+            parsed.IncomeStatement = merged.IncomeStatements.FirstOrDefault();
+            parsed.CashFlowStatement = merged.CashFlows.FirstOrDefault();
+            result.BalanceSheet = parsed.BalanceSheet; result.IncomeStatement = parsed.IncomeStatement; result.CashFlowStatement = parsed.CashFlowStatement;
             var exportDir = _storageConfig.GetTickerExportsDirectory(result.Ticker, !result.Period.IsAnnual);
             Directory.CreateDirectory(exportDir);
             string excelPath = Path.Combine(exportDir, Path.GetFileNameWithoutExtension(pdfPath) + ".xlsx");
@@ -277,7 +373,7 @@ public class PdfDigitalizer
                 .FirstOrDefault(m => m.Quarter == result.Period.Quarter);
             await DataExporter.ExportTickerWorkbookAsync(result.Ticker, result.Period.Year,
                 parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement, null,
-                parsed.AuditorOpinion, parsed.AuditReport, excelPath, financialContext, priorContext);
+                parsed.AuditorOpinion, parsed.AuditReport, excelPath, financialContext, priorContext, parsed.SourcePages);
 
             if (preferred)
             {
@@ -293,12 +389,14 @@ public class PdfDigitalizer
             await File.WriteAllTextAsync(temporary, System.Text.Json.JsonSerializer.Serialize(new
             {
                 ParserVersion = CacheVersion, SourcePdf = sourceFile, SourceSha256 = sourceSha256, ExtractedAtUtc = DateTime.UtcNow,
-                Completeness = result.Completeness, Data = parsed
+                Completeness = result.Completeness, SourceChecks = sourceResult?.Messages, SourceError = sourceError, Data = parsed
             }, FinancialJsonOptions.Snapshot), cancellationToken);
             File.Move(temporary, snapshot, true);
             await _database.SaveDigitalizationArchiveAsync(sourceFile, result.Ticker, result.Period, result.IsComplete, excelPath, snapshot, CacheVersion);
             result.IsDigitalized = true;
             result.Message = $"Đã số hóa {result.Ticker} {result.Period.Label} từ {sourceFile}. {result.Completeness.Status}.";
+            if (sourceResult != null) result.Message += $" Đối chiếu song song: {accepted.Count} ô bổ sung/xác nhận; " + string.Join("; ", sourceResult.Messages);
+            if (sourceError != null) result.Message += " Nguồn ngoài chưa hoàn tất: " + sourceError;
             if (!preferred) result.Message += " Đã giữ nguồn ưu tiên trong dữ liệu tổng hợp; bản này lưu riêng để đối chiếu.";
             return result;
         }

@@ -14,6 +14,7 @@ public class PdfExtractionResult
     public string DetectedTicker { get; set; } = string.Empty;
     public int DetectedYear { get; set; }
     public int DetectedQuarter { get; set; }
+    public List<OcrPdfPage> SourcePages { get; set; } = [];
     public int TotalPages { get; set; }
     public bool IsOcrDerived { get; set; }
     public bool IsScannedPdf { get; set; }
@@ -32,7 +33,7 @@ public class PdfExtractionResult
 /// </summary>
 public class PdfFinancialParser
 {
-    private static readonly Regex RowCode = new(@"(?<![\d.])(?<code>\d{2,3}(?:\.\d+)?)(?![\d.])", RegexOptions.Compiled);
+    private static readonly Regex RowCode = new(@"(?<![\d.])(?<code>\d{1,3}(?:\.\d+)?)(?![\d.])", RegexOptions.Compiled);
     private static readonly Regex NumericCell = new(@"^(?:\(?[−-]?\d+(?:[.,]\d+)*\)?|[-–—])$", RegexOptions.Compiled);
 
     public PdfExtractionResult Parse(string pdfPath, CancellationToken cancellationToken = default)
@@ -70,6 +71,7 @@ public class PdfFinancialParser
                 string pageText = string.Join("\n", lines);
                 string normalizedText = RemoveDiacritics(pageText).ToUpperInvariant();
                 allPageTexts.Add((i, pageText, normalizedText, lines));
+                result.SourcePages.Add(new(i, lines));
             }
 
             DetectMetadataFromFileName(pdfPath, result);
@@ -89,11 +91,13 @@ public class PdfFinancialParser
             result.BalanceSheet = ExtractBalanceSheet(allPageTexts, result);
             result.IncomeStatement = ExtractIncomeStatement(allPageTexts, result);
             result.CashFlowStatement = ExtractCashFlowStatement(allPageTexts, result);
+            InheritDocumentEvidence(result, allPageTexts);
+            result.SourcePages = ExtractionSourcePages(result.SourcePages).ToList();
 
             result.AuditReport = AccountingValidator.Audit(result.BalanceSheet, result.IncomeStatement, result.CashFlowStatement);
             if (result.AuditReport != null)
             {
-                result.AuditReport.AuditorOpinion = result.AuditorOpinion;
+                if (result.AuditReport != null) result.AuditReport.AuditorOpinion = result.AuditorOpinion;
             }
             result.ExtractionLogs.Add($"[HOÀN TẤT] Bóc tách thành công {result.TotalPages} trang. Trạng thái: {result.AuditReport?.Status}");
         }
@@ -108,14 +112,18 @@ public class PdfFinancialParser
 
     public PdfExtractionResult ParseOcrPages(string pdfPath, IReadOnlyList<OcrPdfPage> pages)
     {
-        var result = new PdfExtractionResult { FilePath = pdfPath, TotalPages = pages.Count, IsOcrDerived = true };
+        var result = new PdfExtractionResult { FilePath = pdfPath, TotalPages = pages.Count, SourcePages = pages.ToList(), IsOcrDerived = true };
         DetectMetadataFromFileName(pdfPath, result);
         var text = pages.Select(p => (p.PageNumber, Text: string.Join("\n", p.Lines),
             NormalizedText: RemoveDiacritics(string.Join("\n", p.Lines)).ToUpperInvariant(), Lines: p.Lines.ToList())).ToList();
         DetectMetadata(text, result);
+        result.AuditorOpinion = ExtractAuditorOpinion(text, result);
+        if (result.AuditorOpinion != null) result.AuditorOpinion.OpinionTitle += " — OCR cần đối chiếu";
         result.BalanceSheet = ExtractBalanceSheet(text, result);
         result.IncomeStatement = ExtractIncomeStatement(text, result);
         result.CashFlowStatement = ExtractCashFlowStatement(text, result);
+        InheritDocumentEvidence(result, text);
+        result.SourcePages = ExtractionSourcePages(result.SourcePages).ToList();
         void Pending(StatementEvidence? evidence, List<BctcStandardRow>? rows)
         {
             if (evidence == null || rows == null) return;
@@ -126,6 +134,7 @@ public class PdfFinancialParser
         Pending(result.IncomeStatement?.Evidence, result.IncomeStatement?.StandardRows);
         Pending(result.CashFlowStatement?.Evidence, result.CashFlowStatement?.StandardRows);
         result.AuditReport = AccountingValidator.Audit(result.BalanceSheet, result.IncomeStatement, result.CashFlowStatement);
+        if (result.AuditReport != null) result.AuditReport.AuditorOpinion = result.AuditorOpinion;
         result.ExtractionLogs.Add("OCR: đã lưu số nhận dạng để đối chiếu; chưa dùng số OCR chưa xác minh để tính chỉ số hoặc xác nhận xóa PDF.");
         return result;
     }
@@ -149,19 +158,8 @@ public class PdfFinancialParser
 
     private static List<string> GroupWordsIntoLines(IEnumerable<Word> words)
     {
-        // Preserve wide horizontal gaps so row codes, notes and monetary columns remain separable.
-        return words.GroupBy(w => Math.Round(w.BoundingBox.Bottom / 4.0) * 4.0).OrderByDescending(g => g.Key)
-            .Select(group =>
-            {
-                var ordered = group.OrderBy(w => w.BoundingBox.Left).ToArray();
-                var text = new StringBuilder();
-                for (int i = 0; i < ordered.Length; i++)
-                {
-                    if (i > 0) text.Append(ordered[i].BoundingBox.Left - ordered[i - 1].BoundingBox.Right > 14 ? "  " : " ");
-                    text.Append(ordered[i].Text);
-                }
-                return text.ToString();
-            }).ToList();
+        return TableLineLayout.Read(words.Select(w => new TableWord(w.Text, w.BoundingBox.Left,
+            -w.BoundingBox.Top, w.BoundingBox.Width, w.BoundingBox.Height)));
     }
 
     public static void DetectMetadataFromFileName(string filePath, PdfExtractionResult result)
@@ -264,6 +262,22 @@ public class PdfFinancialParser
             ["421"] = nameof(BalanceSheet.UndistributedEarnings),
             ["440"] = nameof(BalanceSheet.TotalResources)
         };
+        // Revised issuer form in the supplied AAA Q1/2026 report: 280 total assets, 270 other long-term assets.
+        bool revised = selected.SelectMany(p => p.Lines.Select(l => ReadTableRow(l, p.PageNumber, "BS")))
+            .Any(r => r?.ItemCode == "280" && NormalizeHeader(r.ItemName).Replace(" ", "").Contains("TONG"));
+        if (revised)
+        {
+            foreach (string old in new[] { "150", "240", "250", "260", "270", "319", "338", "421" }) fields.Remove(old);
+            fields["160"] = nameof(BalanceSheet.OtherShortTermAssets);
+            fields["250"] = nameof(BalanceSheet.LongTermInProgressAssets);
+            fields["260"] = nameof(BalanceSheet.LongTermInvestments);
+            fields["270"] = nameof(BalanceSheet.OtherLongTermAssets);
+            fields["280"] = nameof(BalanceSheet.TotalAssets);
+            fields["321"] = nameof(BalanceSheet.ShortTermDebt);
+            fields["339"] = nameof(BalanceSheet.LongTermDebt);
+            fields["420"] = nameof(BalanceSheet.UndistributedEarnings);
+        }
+        foreach (var mapping in fields) model.Evidence.FieldCodes[mapping.Value] = mapping.Key;
         foreach (var page in selected)
             foreach (string line in page.Lines)
             {
@@ -271,9 +285,10 @@ public class PdfFinancialParser
                 if (row == null) continue;
                 row.RowIndex = model.StandardRows.Count + 1;
                 model.StandardRows.Add(row);
-                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field)) continue;
+                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field) || !PlausibleLabel(row, field)) continue;
                 typeof(BalanceSheet).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
                 model.Evidence.Fields.Add(field);
+                model.Evidence.FieldCodes[field] = row.ItemCode;
             }
         result.ExtractionLogs.Add($"[BS] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
         return model;
@@ -281,7 +296,7 @@ public class PdfFinancialParser
 
     private static IncomeStatement? ExtractIncomeStatement(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)
     {
-        var selected = SelectStatementPages(pages, ["KET QUA HOAT DONG KINH DOANH", "INCOME STATEMENT", "COMPREHENSIVE INCOME"]);
+        var selected = SelectStatementPages(pages, ["KET QUA HOAT DONG KINH DOANH", "KET QUA KINH DOANH", "KET QUA HOAT DONG", "INCOME STATEMENT", "COMPREHENSIVE INCOME", "STATEMENT OF PROFIT"]);
         if (selected.Count == 0) return null;
         var model = new IncomeStatement { Ticker = result.DetectedTicker, Year = result.DetectedYear, Quarter = result.DetectedQuarter,
             Evidence = ReadEvidence(selected) };
@@ -310,6 +325,14 @@ public class PdfFinancialParser
             ["60"] = nameof(IncomeStatement.ProfitAfterTax),
             ["70"] = nameof(IncomeStatement.BasicEarningsPerShare)
         };
+        if (selected.SelectMany(p => p.Lines.Select(l => ReadTableRow(l, p.PageNumber, "IS")))
+            .Any(r => r?.ItemCode == "24" && NormalizeHeader(r.ItemName).Contains("LAI VAY")))
+        {
+            fields["22"] = nameof(IncomeStatement.FinancialIncome);
+            fields["23"] = nameof(IncomeStatement.FinancialExpenses);
+            fields["24"] = nameof(IncomeStatement.InterestExpense);
+        }
+        foreach (var mapping in fields) model.Evidence.FieldCodes[mapping.Value] = mapping.Key;
         foreach (var page in selected)
             foreach (string line in page.Lines)
             {
@@ -317,9 +340,10 @@ public class PdfFinancialParser
                 if (row == null) continue;
                 row.RowIndex = model.StandardRows.Count + 1;
                 model.StandardRows.Add(row);
-                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field)) continue;
+                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field) || !PlausibleLabel(row, field)) continue;
                 typeof(IncomeStatement).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
                 model.Evidence.Fields.Add(field);
+                model.Evidence.FieldCodes[field] = row.ItemCode;
             }
         result.ExtractionLogs.Add($"[IS] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
         return model;
@@ -344,6 +368,7 @@ public class PdfFinancialParser
             ["60"] = nameof(CashFlowStatement.BeginningCash),
             ["70"] = nameof(CashFlowStatement.EndingCash)
         };
+        foreach (var mapping in fields) model.Evidence.FieldCodes[mapping.Value] = mapping.Key;
         foreach (var page in selected)
             foreach (string line in page.Lines)
             {
@@ -351,7 +376,7 @@ public class PdfFinancialParser
                 if (row == null) continue;
                 row.RowIndex = model.StandardRows.Count + 1;
                 model.StandardRows.Add(row);
-                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field)) continue;
+                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field) || !PlausibleLabel(row, field)) continue;
                 if (field == nameof(CashFlowStatement.CapitalExpenditure))
                 {
                     string label = RemoveDiacritics(row.ItemName).ToUpperInvariant();
@@ -359,9 +384,82 @@ public class PdfFinancialParser
                 }
                 typeof(CashFlowStatement).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
                 model.Evidence.Fields.Add(field);
+                model.Evidence.FieldCodes[field] = row.ItemCode;
             }
         result.ExtractionLogs.Add($"[CF] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
         return model;
+    }
+
+    private static bool PlausibleLabel(BctcStandardRow row, string? mappedField = null)
+    {
+        var definition = FinancialFieldCatalog.Fields.FirstOrDefault(x => x.Statement == row.ReportType && (mappedField != null ? x.Field == mappedField : x.Code == row.ItemCode));
+        if (definition == null) return false;
+        var expected = Regex.Matches(NormalizeHeader(definition.Label), @"[A-Z]+")
+            .Select(x => x.Value).Where(x => x.Length > 1).Distinct().ToArray();
+        var actual = Regex.Matches(NormalizeHeader(row.ItemName), @"[A-Z]+").Select(x => x.Value).ToHashSet();
+        return expected.Count(actual.Contains) >= Math.Max(2, (int)Math.Ceiling(expected.Length * .5));
+    }
+
+    public static string NormalizeHeader(string text)
+        => Regex.Replace(RemoveDiacritics(text).ToUpperInvariant(), @"\s+", " ").Trim();
+
+    private static void InheritDocumentEvidence(PdfExtractionResult result,
+        List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
+    {
+        // Cover metadata may supply scope, but currency must come from a statement header.
+        string cover = NormalizeHeader(string.Join(" ", pages.Take(4).SelectMany(p => p.Lines)));
+        string filename = NormalizeHeader(Path.GetFileNameWithoutExtension(result.FilePath).Replace('_', ' '));
+        bool consolidated = cover.Contains("TAI CHINH HOP NHAT") || filename.Contains("HOPNHAT") || filename.Contains("HOP NHAT");
+        bool separate = cover.Contains("TAI CHINH RIENG") || filename.Contains("RIENGLE") || filename.Contains("RIENG LE");
+        foreach (var evidence in new[] { result.BalanceSheet?.Evidence, result.IncomeStatement?.Evidence, result.CashFlowStatement?.Evidence })
+            if (evidence != null && evidence.Scope == "Chưa xác minh" && consolidated != separate)
+                evidence.Scope = consolidated ? "Hợp nhất" : "Riêng lẻ";
+    }
+
+    public static IReadOnlyList<OcrPdfPage> PrimaryTablePages(IReadOnlyList<OcrPdfPage> source)
+    {
+        var pages = source.Select(p => (p.PageNumber, Text: string.Join("\n", p.Lines),
+            NormalizedText: NormalizeHeader(string.Join(" ", p.Lines)), Lines: p.Lines.ToList())).ToList();
+        var keep = SelectStatementPages(pages, ["BANG CAN DOI KE TOAN", "TINH HINH TAI CHINH", "BALANCE SHEET", "STATEMENT OF FINANCIAL POSITION"])
+            .Concat(SelectStatementPages(pages, ["KET QUA HOAT DONG KINH DOANH", "KET QUA KINH DOANH", "KET QUA HOAT DONG", "INCOME STATEMENT", "COMPREHENSIVE INCOME", "STATEMENT OF PROFIT"]))
+            .Concat(SelectStatementPages(pages, ["LUU CHUYEN TIEN TE", "CASH FLOW", "STATEMENT OF CASH FLOWS"]))
+            .Select(p => p.PageNumber).ToHashSet();
+        return source.Where(p => keep.Contains(p.PageNumber)).ToArray();
+    }
+
+    public static IReadOnlyList<OcrPdfPage> ExtractionSourcePages(IReadOnlyList<OcrPdfPage> source)
+    {
+        var keep = PrimaryTablePages(source).Select(p => p.PageNumber).ToHashSet();
+        bool audit = false;
+        foreach (var page in source)
+        {
+            string header = NormalizeHeader(string.Join(" ", page.Lines.Take(25)));
+            if (keep.Contains(page.PageNumber) || header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL")) audit = false;
+            else if (!header.Contains("MUC LUC") && !header.Contains("TABLE OF CONTENTS") &&
+                (header.Contains("BAO CAO KIEM TOAN") || header.Contains("BAO CAO SOAT XET") || header.Contains("INDEPENDENT AUDITOR") || header.Contains("INDEPENDENT REVIEW"))) audit = true;
+            if (audit) keep.Add(page.PageNumber);
+        }
+        return source.Where(p => keep.Contains(p.PageNumber)).ToArray();
+    }
+
+    public static int OrientationScore(IReadOnlyList<string> lines)
+    {
+        string text = NormalizeHeader(string.Join(" ", lines));
+        int score = new[] { "TAI SAN", "NGUON VON", "KET QUA", "LUU CHUYEN", "DOANH THU", "LOI NHUAN", "THUYET MINH", "BAO CAO" }
+            .Count(text.Contains) * 5;
+        score += lines.Count(l => ReadTableRow(l, 1, "IS") != null) * 3;
+        return score;
+    }
+
+    /// <summary>Detect all primary tables; the OCR engine then stops at the subsequent notes boundary.</summary>
+    public bool HasPrimaryStatements(string path, IReadOnlyList<OcrPdfPage> pages)
+    {
+        var result = ParseOcrPages(path, pages);
+        // Stop only at the subsequent notes boundary in the OCR engine. Semantic mapping is not a prerequisite
+        // for preserving a table (new forms/OCR labels can be unmapped while all original cells are present).
+        return result.BalanceSheet?.StandardRows.Count > 0
+            && result.IncomeStatement?.StandardRows.Count > 0
+            && result.CashFlowStatement?.StandardRows.Count > 0;
     }
 
     private static List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> SelectStatementPages(
@@ -371,14 +469,16 @@ public class PdfFinancialParser
         bool continuing = false;
         foreach (var page in pages)
         {
-            string header = RemoveDiacritics(string.Join(" ", page.Lines.Take(12))).ToUpperInvariant();
-            bool ownTitle = titles.Any(header.Contains);
-            bool notes = header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL");
+            string header = NormalizeHeader(string.Join(" ", page.Lines.Take(25)));
+            string form = titles[0].Contains("CAN DOI") ? "01" : titles[0].Contains("KET QUA") ? "02" : "03";
+            bool ownTitle = titles.Any(header.Contains) || Regex.IsMatch(header, @"\bB[.\s]*" + form + @"[A-Z]?\s*[-–_]\s*DN(?:\b|/|A)");
+            bool notes = header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL")
+                || Regex.IsMatch(header, @"\bB[.\s]*09[A-Z]?\s*[-–_]\s*DN");
             bool otherTitle = new[] { "BANG CAN DOI KE TOAN", "KET QUA HOAT DONG KINH DOANH", "LUU CHUYEN TIEN TE",
-                "STATEMENT OF FINANCIAL POSITION", "INCOME STATEMENT", "CASH FLOW" }.Any(header.Contains) && !ownTitle;
+                "TINH HINH TAI CHINH", "KET QUA KINH DOANH", "STATEMENT OF FINANCIAL POSITION", "INCOME STATEMENT", "COMPREHENSIVE INCOME", "STATEMENT OF PROFIT", "CASH FLOW" }.Any(header.Contains) && !ownTitle;
             if (notes || otherTitle) continuing = false;
             if (!notes && ownTitle && !header.Contains("MUC LUC") && !header.Contains("TABLE OF CONTENTS")) continuing = true;
-            if (continuing && page.Lines.Any(l => ReadTableRow(l, page.PageNumber, "") != null)) selected.Add(page);
+            if (continuing && (ownTitle || page.Lines.Any(l => ReadTableRow(l, page.PageNumber, "") != null))) selected.Add(page);
             else if (!ownTitle) continuing = false;
         }
         return selected;
@@ -386,10 +486,12 @@ public class PdfFinancialParser
 
     private static BctcStandardRow? ReadTableRow(string line, int page, string report)
     {
-        string cleaned = line.Trim().Trim('|', ':', '!', '\'', '“', '”').Trim();
+        string cleaned = line.Replace('|', ' ').Trim().Trim('|', ':', '!', '\'', '“', '”').Trim();
+        cleaned = Regex.Replace(cleaned, @"^\d\s+(?=\d{2,3}\s)", "");
         const string number = @"(?:\(?[−-]?\d+(?:[.,]\d+)*\)?|[-–—])";
         foreach (Match code in RowCode.Matches(cleaned))
         {
+            if (code.Index > 0 && "=+-(/".Contains(cleaned[code.Index - 1])) continue;
             string before = cleaned[..code.Index].Trim();
             string tail = cleaned[(code.Index + code.Length)..].Trim();
             var data = Regex.Match(tail, @"(?<cells>" + number + @"(?:\s+" + number + @"){1,4})\s*$");
@@ -400,22 +502,24 @@ public class PdfFinancialParser
             if (before.Count(char.IsLetter) >= 3)
             {
                 label = before;
-                if (middle.Length > 0 && !Regex.IsMatch(middle, @"^(?:[IVX]+[.\dA-Za-z()]*|\d{1,2}[a-z]?(?:\([a-z]\))?)$", RegexOptions.IgnoreCase)) continue;
+                if (middle.Length > 0 && !Regex.IsMatch(middle, @"^(?:[IVX]+[.\dA-Za-z()]*|\d{1,2}(?:\.\d+)*[a-z]?(?:\([a-z]\))?)$", RegexOptions.IgnoreCase)) continue;
                 note = middle;
             }
             else
             {
                 label = middle;
-                var reference = Regex.Match(label, @"\s+(?<note>\d{1,2}[a-z]?(?:\([a-z]\))?|[IVX]+[.\dA-Za-z()]*)$", RegexOptions.IgnoreCase);
+                var reference = Regex.Match(label, @"\s+(?<note>\d{1,2}(?:\.\d+)*[a-z]?(?:\([a-z]\))?|[IVX]+[.\dA-Za-z()]*)$", RegexOptions.IgnoreCase);
                 if (reference.Success) { note = reference.Groups["note"].Value; label = label[..reference.Index].Trim(); }
             }
             if (label.Length < 3 || !label.Any(char.IsLetter)) continue;
+            string normalizedLabel = NormalizeHeader(label);
+            if (Regex.IsMatch(normalizedLabel, @"^(?:MA SO|THUYET MINH|NAM NAY|NAM TRUOC|QUY NAY|QUY TRUOC|CHI TIEU|DON VI)\b")) continue;
             string[] cells = Regex.Split(data.Groups["cells"].Value, @"\s+");
-            if (cells.Length is 3 or 5 && Regex.IsMatch(cells[0], @"^\d{1,2}$"))
+            if (cells.Length is 3 or 5 && Regex.IsMatch(cells[0], @"^\d{1,2}(?:\.\d+)*$"))
             { note = cells[0]; cells = cells.Skip(1).ToArray(); }
             if (cells.Length is not (2 or 4) || cells.Any(c => !NumericCell.IsMatch(c))) continue;
             var values = cells.Select(ParseAmount).ToList();
-            return new BctcStandardRow { ItemCode = code.Groups["code"].Value, ItemName = label, Note = note,
+            return new BctcStandardRow { ItemCode = report is "IS" or "CF" ? code.Groups["code"].Value.PadLeft(2, '0') : code.Groups["code"].Value, ItemName = label, Note = note,
                 CurrentPeriod = values[0], PreviousPeriod = values[1], SourceColumns = values,
                 SourcePage = page, SourceText = line, ReportType = report };
         }
@@ -442,10 +546,12 @@ public class PdfFinancialParser
 
     private static StatementEvidence ReadEvidence(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
     {
-        string header = string.Join("\n", pages.Select(p => p.NormalizedText));
-        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v5" };
-        string unitHeader = string.Join("\n", pages.SelectMany(p => p.Lines.Take(12))).ToUpperInvariant();
-        unitHeader = RemoveDiacritics(unitHeader);
+        string header = NormalizeHeader(string.Join(" ", pages.SelectMany(p => p.Lines)));
+        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v6" };
+        string unitHeader = string.Join("\n", pages.SelectMany(p => p.Lines.Take(30))).ToUpperInvariant();
+        unitHeader = NormalizeHeader(unitHeader);
+        // "hoạt động" is not a declaration of the currency đồng.
+        unitHeader = unitHeader.Replace("HOAT DONG", "HOATDONG");
         var units = Regex.Matches(unitHeader, @"(?:(?:NGHIN|NGAN|TRIEU|TY)\s*(?:DONG|VND)|\b(?:DONG|VND)\b)")
             .Select(m => m.Value.Trim()).Distinct().ToArray();
         if (units.Length > 0)
@@ -462,11 +568,10 @@ public class PdfFinancialParser
 
     private static AuditorOpinion? ExtractAuditorOpinion(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, PdfExtractionResult result)
     {
-        var auditPages = pages.Where(p =>
-            p.NormalizedText.Contains("BAO CAO KIEM TOAN") ||
-            p.NormalizedText.Contains("KIEM TOAN VIEN") ||
-            p.NormalizedText.Contains("AUDITOR") ||
-            p.NormalizedText.Contains("Y KIEN CUA KIEM TOAN")).ToList();
+        var raw = pages.Select(p => new OcrPdfPage(p.PageNumber, p.Lines)).ToArray();
+        var tableNumbers = PrimaryTablePages(raw).Select(p => p.PageNumber).ToHashSet();
+        var auditNumbers = ExtractionSourcePages(raw).Where(p => !tableNumbers.Contains(p.PageNumber)).Select(p => p.PageNumber).ToHashSet();
+        var auditPages = pages.Where(p => auditNumbers.Contains(p.PageNumber)).ToList();
 
         if (auditPages.Count == 0) return null;
 
@@ -502,38 +607,21 @@ public class PdfFinancialParser
         // 2. Tìm đoạn "Ý KIẾN CỦA KIỂM TOÁN VIÊN" (Auditor's Opinion)
         bool foundOpinionSection = false;
         var opinionLines = new List<string>();
-
-        foreach (var page in auditPages)
+        foreach (string line in auditPages.SelectMany(p => p.Lines))
         {
-            for (int i = 0; i < page.Lines.Count; i++)
-            {
-                string line = page.Lines[i];
-                string norm = RemoveDiacritics(line).ToUpperInvariant();
-
-                if (norm.Contains("Y KIEN CUA KIEM TOAN VIEN") || norm.Contains("Y KIEN KIEM TOAN") || norm.Contains("AUDITOR'S OPINION") || norm.Contains("OPINION"))
-                {
-                    foundOpinionSection = true;
-                    for (int j = i + 1; j < Math.Min(page.Lines.Count, i + 8); j++)
-                    {
-                        string nextNorm = RemoveDiacritics(page.Lines[j]).ToUpperInvariant();
-                        if (nextNorm.Contains("CO SO CUA Y KIEN") || nextNorm.Contains("VAN DE CAN NHAN MANH") || 
-                            nextNorm.Contains("TRACH NHIEM") || nextNorm.Contains("BAO CAO VE") || nextNorm.Contains("VAN DE KHAC"))
-                        {
-                            break;
-                        }
-                        opinionLines.Add(page.Lines[j].Trim());
-                    }
-                    break;
-                }
-            }
-            if (foundOpinionSection) break;
+            string norm = NormalizeHeader(line);
+            bool heading = Regex.IsMatch(norm, @"^(?:Y KIEN(?: CUA)?|AUDITOR.?S OPINION|OPINION|KET LUAN|CONCLUSION)\b");
+            if (!foundOpinionSection && heading) { foundOpinionSection = true; continue; }
+            if (!foundOpinionSection) continue;
+            if (Regex.IsMatch(norm, @"^(?:CO SO CUA|BASIS FOR|VAN DE CAN NHAN MANH|EMPHASIS OF MATTER|TRACH NHIEM|RESPONSIBILITIES|BAO CAO VE|VAN DE KHAC|OTHER MATTER)\b")) break;
+            opinionLines.Add(line.Trim());
         }
 
         string opinionFullText = opinionLines.Count > 0 ? string.Join(" ", opinionLines) : string.Empty;
         string normOpinion = RemoveDiacritics(opinionFullText).ToUpperInvariant();
 
         // 3. Phân loại loại ý kiến (VSA 700 / 705)
-        if (normOpinion.Contains("NGOAI TRU") || normOpinion.Contains("QUALIFIED") || normOpinion.Contains("EXCEPT FOR") || normCombined.Contains("Y KIEN NGOAI TRU"))
+        if (normOpinion.Contains("NGOAI TRU") || Regex.IsMatch(normOpinion, @"\bQUALIFIED\b") || normOpinion.Contains("EXCEPT FOR") || normCombined.Contains("Y KIEN NGOAI TRU"))
         {
             opinion.OpinionType = AuditorOpinionType.Qualified;
             opinion.OpinionTitle = "Ý kiến ngoại trừ (Qualified Opinion)";
@@ -554,7 +642,13 @@ public class PdfFinancialParser
             opinion.OpinionTitle = "Chấp nhận toàn phần (Clean Opinion)";
         }
 
-        opinion.OpinionExcerpt = opinionFullText;
+        bool review = normCombined.Contains("BAO CAO SOAT XET") || normCombined.Contains("INDEPENDENT REVIEW");
+        if (review)
+        {
+            opinion.OpinionType = AuditorOpinionType.Unknown;
+            opinion.OpinionTitle = "Kết luận soát xét — xem nguyên văn; không phân loại thành ý kiến kiểm toán";
+        }
+        opinion.OpinionExcerpt = opinionFullText.Length > 0 ? opinionFullText : string.Join("\n", auditPages.Select(p => p.Text));
 
         // 4. Kiểm tra Vấn đề cần nhấn mạnh (Emphasis of Matter)
         if (normCombined.Contains("VAN DE CAN NHAN MANH") || normCombined.Contains("EMPHASIS OF MATTER"))
@@ -567,7 +661,10 @@ public class PdfFinancialParser
                     string norm = RemoveDiacritics(page.Lines[i]).ToUpperInvariant();
                     if (norm.Contains("VAN DE CAN NHAN MANH") || norm.Contains("EMPHASIS OF MATTER"))
                     {
-                        var empLines = page.Lines.Skip(i + 1).Take(4).Select(l => l.Trim());
+                        var empLines = auditPages.Where(p => p.PageNumber >= page.PageNumber)
+                            .SelectMany(p => p.PageNumber == page.PageNumber ? p.Lines.Skip(i + 1) : p.Lines)
+                            .TakeWhile(l => !Regex.IsMatch(NormalizeHeader(l), @"^(?:TRACH NHIEM|RESPONSIBILITIES|VAN DE KHAC|OTHER MATTER|CO SO CUA)\b"))
+                            .Select(l => l.Trim());
                         opinion.EmphasisOfMatterText = string.Join(" ", empLines);
                         break;
                     }

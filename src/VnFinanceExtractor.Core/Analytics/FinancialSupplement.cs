@@ -53,8 +53,9 @@ public static class FinancialSupplementMerger
                     var amount = (decimal?)typeof(MarketSummaryItem).GetProperty(field.Field)!.GetValue(summary);
                     if (!amount.HasValue) continue;
                     typeof(T).GetProperty(field.Field)!.SetValue(statement, amount.Value);
-                    var row = rows.FirstOrDefault(x => x.ItemCode == field.Code);
-                    if (row == null) { row = new() { RowIndex = rows.Count + 1, ItemCode = field.Code, ItemName = field.Label, ReportType = type }; rows.Add(row); }
+                    string sourceCode = evidence.FieldCodes.GetValueOrDefault(field.Field, field.Code);
+                    var row = rows.FirstOrDefault(x => x.ItemCode == sourceCode);
+                    if (row == null) { row = new() { RowIndex = rows.Count + 1, ItemCode = sourceCode, ItemName = field.Label, ReportType = type }; rows.Add(row); }
                     if (!row.CurrentPeriod.HasValue || row.RequiresReview) { row.RequiresReview = false; row.CurrentPeriod = amount; row.SourceText = evidence.SupplementarySources[field.Field]; }
                 }
             }

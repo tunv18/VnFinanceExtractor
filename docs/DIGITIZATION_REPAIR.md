@@ -1,0 +1,38 @@
+# Số hóa bảng gốc và sửa thiếu dữ liệu
+
+## Phạm vi cuối cùng theo yêu cầu
+
+- CĐKT / báo cáo tình hình tài chính, KQKD, LCTT: giữ nguyên dòng, tiêu đề và tất cả cột số.
+- Ý kiến kiểm toán và vấn đề nhấn mạnh; kết luận soát xét được ghi riêng, không coi là ý kiến kiểm toán.
+- Bỏ thuyết minh khỏi đầu ra số hóa. OCR có thể đọc một trang ranh giới để xác định đã sang thuyết minh.
+- Không build, chạy test .NET hoặc tạo EXE trong lượt sửa này.
+
+## Nguyên nhân đã xác định
+
+Ghép dòng PDF/OCR bằng bucket tọa độ cố định có thể tách tên/mã khỏi số. Bộ đọc chỉ nhận ít tiêu đề trong 12 dòng đầu; PDF hỗn hợp/scan có lớp chữ lỗi có thể bỏ sót IS/CF. Danh sách kỳ chỉ lấy CĐKT; query tổng hợp cũng bỏ IS/CF có source_file khác. OCR chưa xác minh bị loại khỏi tổng hợp/chỉ số — không sửa bằng cách xác minh hàng loạt. OCR cũ đọc cả thuyết minh, không có checkpoint trang. Nút nguồn thoát im lặng khi chương trình bận. Bảng tổng hợp không tự làm mới theo tiến độ và chỉ cho tới 100 dòng/trang.
+
+PDF AAA thực tế: `AAA_BCTC_Q1_2026_HopNhat.pdf`, 7.070.420 byte, 39 trang. pdftotext cho thấy text layer sai nhiều. Trang vật lý 6–7 là KQKD nằm ngang 90° trong trang A4 dọc. Đã render/xem trang 6, xoay về hướng đọc và OCR thử trang 3–10 bằng Tesseract tiếng Việt để kiểm tra nguồn thật; không đóng gói Tesseract. Có bốn cột số: quý hiện tại, cùng kỳ, lũy kế hiện tại, lũy kế cùng kỳ.
+
+Mẫu AAA thay mã: 280 tổng tài sản, 270 tài sản dài hạn khác; 160/250/260/321/339/420 khác mẫu cũ. IS dùng 22 doanh thu tài chính, 23 chi phí tài chính, 24 lãi vay. Nhận dạng theo dòng nguồn, không dựa vào mỗi năm 2026. FieldCodes giữ mã từng mẫu để bổ sung tay không ghi nhầm dòng.
+
+## Pipeline mới
+
+1. Khi có mã từ tên PDF, bắt đầu lấy nguồn SSI/VCI/VNDIRECT song song với đọc/OCR PDF. Một task nguồn được dùng chung cho các kỳ cùng mã trong phiên; tối đa hai mã lấy nguồn cùng lúc.
+2. Ghép dòng theo chiều cao chữ. Với hướng ban đầu không nhận được cấu trúc, thử 90/270/180°, chọn hướng có score tiêu đề/dòng bảng tốt hơn. PDF gốc không bị chỉnh sửa.
+3. Lưu checkpoint chữ/tọa độ từng trang trong `data/extracted/.ocr-cache`. Khóa gồm đường dẫn, dung lượng, mtime, ngôn ngữ và phiên bản capture. Lượt tiếp theo dùng trang đã lưu; remap từ tọa độ mà không nhận dạng ảnh lại. Snapshot `.trichxuat.json` giữ SourcePages gồm bảng chính và báo cáo kiểm toán/soát xét.
+4. Sau khi thấy cả ba loại bảng, dừng ở ranh giới thuyết minh. Không cần ánh xạ đủ 50 trường mới dừng. Không đặt giới hạn số trang khiến mất bảng ở cuối file.
+5. Chờ kết quả nguồn trước khi xuất. Chỉ bù ô có ánh xạ, đơn vị, tiền tệ, phạm vi, kỳ và cơ sở quý/lũy kế rõ ràng; giữ provenance và nhập tay trước đó. Xuất workbook/JSON kỳ một lần. Master/Desktop được cập nhật theo batch. Lỗi nguồn được ghi trong snapshot, không buộc OCR lại PDF.
+
+Workbook có sheet `PDF trang NNN`, giữ từng chuỗi chữ/số và cột nguồn kể cả dòng chưa ánh xạ. Đây là bảo toàn đầu ra nhận dạng, không cam kết OCR đúng tuyệt đối hay tái tạo merge/border giống PDF. Các sheet chuẩn/chỉ số vẫn cần dữ liệu xác minh. Sheet không nhận được bảng có trạng thái thiếu bảng, không xuất bảng trắng không giải thích.
+
+Kỳ/query lấy hợp cả ba bảng, giữ nguồn từng bảng. Tính chỉ số ghép bảng vẫn kiểm tra đơn vị/phạm vi. Bảng tổng hợp tự làm mới theo tiến độ tối đa một lượt/20 giây và sau hoàn tất; mặc định Tất cả, vẫn có 20/50/100. Hiện cả mã chưa có dữ liệu, số trường ba bảng, ô chờ xác minh và số kỳ có PDF/lưu trữ trong 8 quý/5 năm. Số kỳ có trên đĩa chưa xác nhận nguồn có bản sửa đổi mới hơn.
+
+Nút đối chiếu thủ công mở cửa sổ ngay, chạy độc lập OCR, hiển thị tiến độ/lỗi; đóng cửa sổ hủy yêu cầu. Dùng nút này để cập nhật lại nguồn khi cần; workbook bổ sung/JSON và master/Desktop được cập nhật từ dữ liệu đã lưu, không OCR lại.
+
+## Giới hạn và kiểm chứng
+
+Phản hồi SSI thực tế hiện có revenue/profit/asset/lengthReport nhưng thiếu đơn vị/phạm vi/cơ sở quý-lũy kế. Adapter không suy đoán những metadata đó. VCI/VNDIRECT phụ thuộc quyền truy cập và schema; adapter chỉ chấp nhận canonical fields cùng metadata tường minh, chưa khẳng định API thực tế cấp đủ schema này. Vì vậy tự gọi song song không đồng nghĩa tự bù được mọi ô. Nguồn lỗi, tham chiếu hay đã bù được ghi rõ. KBSV chưa có endpoint được xác minh.
+
+Bump parser sang evidence-v6 để không bỏ qua dữ liệu sai vĩnh viễn. Giữ các archive v5 đầy đủ. Bản cũ chưa lưu chữ/trang thì phải đọc bổ sung một lần, không thể tái tạo số bị bỏ qua từ XLSX rỗng. Không xóa DB/PDF để làm lại. Không tự xóa PDF; OCR/partial chưa xác minh không đủ điều kiện lưu trữ miễn tải lại.
+
+Đã kiểm tra tĩnh XAML, diff và thực thi SQL tổng hợp trên production schema rỗng; đã xem PDF AAA và OCR thử các trang thật. Đã bổ sung regression tests cho kỳ IS/CF độc lập, ghép dòng, provenance khác file, nguồn thiếu metadata, replay OCR thật và ba bảng AAA/bốn cột. Tests .NET chưa chạy theo yêu cầu không biên dịch. Chưa kiểm chứng tương tác Windows OCR, toàn bộ số liệu AAA bằng Windows, hoặc benchmark bộ 20 GB.

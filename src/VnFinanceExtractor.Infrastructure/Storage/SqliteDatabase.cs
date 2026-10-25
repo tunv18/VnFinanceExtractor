@@ -1149,7 +1149,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.ticker,p.year,p.quarter,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " AS current_stamp FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
         using var reader = await command.ExecuteReaderAsync(ct);
         var periods = new HashSet<(string, ReportPeriod)>();
         while (await reader.ReadAsync(ct))
@@ -1204,7 +1204,7 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }
@@ -1214,12 +1214,12 @@ public class SqliteDatabase
     {
         using var connection = await CreateOpenConnectionAsync();
         string sql = @"
-            SELECT b.ticker, b.year, b.quarter,
-                COALESCE(c.name, b.ticker) AS company_name,
+            SELECT p.ticker, p.year, p.quarter,
+                COALESCE(c.name, p.ticker) AS company_name,
                 COALESCE(c.exchange, 'Chưa xác minh') AS exchange,
                 COALESCE(c.sub_industry, 'Chưa xác minh') AS industry,
                 b.source_file AS bs_source, i.source_file AS is_source, f.source_file AS cf_source,
-                b.updated_at, b.evidence_json AS bs_evidence, i.evidence_json AS is_evidence, f.evidence_json AS cf_evidence,
+                COALESCE(b.updated_at,i.updated_at,f.updated_at,'') AS updated_at, b.evidence_json AS bs_evidence, i.evidence_json AS is_evidence, f.evidence_json AS cf_evidence,
                 COALESCE(op.audit_firm, 'Chưa xác định') AS audit_firm,
                 COALESCE(op.opinion_title, 'Chưa xác định') AS opinion,
                 b.short_term_assets AS b_short_term_assets,
@@ -1271,16 +1271,19 @@ public class SqliteDatabase
                 f.net_cf AS f_net_cf,
                 f.beginning_cash AS f_beginning_cash,
                 f.ending_cash AS f_ending_cash
-            FROM balance_sheets b
-            LEFT JOIN companies c ON c.ticker = b.ticker
-            LEFT JOIN income_statements i ON i.ticker = b.ticker AND i.year = b.year AND i.quarter = b.quarter AND i.source_file = b.source_file
-            LEFT JOIN cash_flows f ON f.ticker = b.ticker AND f.year = b.year AND f.quarter = b.quarter AND f.source_file = b.source_file
-            LEFT JOIN auditor_opinions op ON op.ticker = b.ticker AND op.year = b.year AND op.quarter = b.quarter
+            FROM (SELECT ticker,year,quarter FROM balance_sheets
+                UNION SELECT ticker,year,quarter FROM income_statements
+                UNION SELECT ticker,year,quarter FROM cash_flows) p
+            LEFT JOIN balance_sheets b ON b.ticker=p.ticker AND b.year=p.year AND b.quarter=p.quarter
+            LEFT JOIN companies c ON c.ticker = p.ticker
+            LEFT JOIN income_statements i ON i.ticker = p.ticker AND i.year = p.year AND i.quarter = p.quarter
+            LEFT JOIN cash_flows f ON f.ticker = p.ticker AND f.year = p.year AND f.quarter = p.quarter
+            LEFT JOIN auditor_opinions op ON op.ticker = p.ticker AND op.year = p.year AND op.quarter = p.quarter
             WHERE 1=1";
-        if (pdfOnly) sql += " AND b.source_file IS NOT NULL AND b.source_file <> ''";
-        if (year.HasValue) sql += " AND b.year = $year";
-        if (!string.IsNullOrWhiteSpace(ticker)) sql += " AND b.ticker = $ticker";
-        sql += " ORDER BY b.ticker COLLATE NOCASE, b.year, CASE WHEN b.quarter = 0 THEN 5 ELSE b.quarter END";
+        if (pdfOnly) sql += " AND (COALESCE(b.source_file,'') <> '' OR COALESCE(i.source_file,'') <> '' OR COALESCE(f.source_file,'') <> '')";
+        if (year.HasValue) sql += " AND p.year = $year";
+        if (!string.IsNullOrWhiteSpace(ticker)) sql += " AND p.ticker = $ticker";
+        sql += " ORDER BY p.ticker COLLATE NOCASE, p.year, CASE WHEN p.quarter = 0 THEN 5 ELSE p.quarter END";
         using var command = new SqliteCommand(sql, connection);
         if (year.HasValue) command.Parameters.AddWithValue("$year", year.Value);
         if (!string.IsNullOrWhiteSpace(ticker)) command.Parameters.AddWithValue("$ticker", ticker.Trim().ToUpperInvariant());
@@ -1358,8 +1361,8 @@ public class SqliteDatabase
                 item.BalanceStatus = item.BalanceDiscrepancy == 0 ? "CÂN ĐỐI" : "Có chênh lệch — đối chiếu PDF";
             var notes = new List<string>();
             if (be.Fields.Count == 0 || be.ExtractionVersion == "legacy") notes.Add("Bộ đọc cũ/chưa có bằng chứng phiên bản hiện tại; cần số hóa lại PDF hoặc xác minh nhập tay");
-            if (item.IncomeStatementSource.Length == 0) notes.Add("Thiếu KQKD cùng PDF/kỳ");
-            if (item.CashFlowSource.Length == 0) notes.Add("Thiếu LCTT cùng PDF/kỳ");
+            if (item.IncomeStatementSource.Length == 0) notes.Add("Chưa nhận dạng được KQKD của kỳ");
+            if (item.CashFlowSource.Length == 0) notes.Add("Chưa nhận dạng được LCTT của kỳ");
             if (item.Quarter > 0) notes.Add("KQKD/LCTT quý hay lũy kế chưa xác minh; không thường niên hóa");
             if (be.UnitMultiplier == null || ie.UnitMultiplier == null || fe.UnitMultiplier == null) notes.Add("Có đơn vị tiền chưa xác minh");
             if (be.Scope == "Chưa xác minh") notes.Add("Phạm vi hợp nhất/riêng lẻ chưa xác minh");

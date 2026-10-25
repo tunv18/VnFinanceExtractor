@@ -48,7 +48,8 @@ public static class DataExporter
         AuditorOpinion? opinion,
         AuditReport? audit,
         string filePath,
-        MarketSummaryItem? financialContext = null, MarketSummaryItem? priorContext = null)
+        MarketSummaryItem? financialContext = null, MarketSummaryItem? priorContext = null,
+        IReadOnlyList<VnFinanceExtractor.Infrastructure.Parsers.OcrPdfPage>? sourcePages = null)
     {
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
@@ -125,6 +126,17 @@ public static class DataExporter
             }
         }
 
+        // A failed extraction must never look like a successfully digitized empty worksheet.
+        void EnsureStatus(List<Dictionary<string, object>> rows, StatementEvidence? evidence, string name)
+        {
+            if (rows.Count == 0) rows.Add(new() { ["Chỉ tiêu"] = $"CHƯA TRÍCH XUẤT ĐƯỢC {name}; chưa hoàn tất số hóa. Giữ PDF để đọc bổ sung.", ["Kiểm định ô"] = "Thiếu bảng nguồn" });
+            rows.Insert(0, new() { ["Chỉ tiêu"] = $"ĐVT: {evidence?.Unit ?? "Chưa xác minh"} | {evidence?.Scope ?? "Chưa xác minh"} | {evidence?.PeriodBasis ?? "Chưa xác minh"}",
+                ["Kiểm định ô"] = $"{evidence?.Fields.Count ?? 0} trường nhận dạng; {evidence?.UnverifiedFields.Count ?? 0} trường cần đối chiếu" });
+        }
+        EnsureStatus(bsRows, bs?.Evidence, "CÂN ĐỐI KẾ TOÁN");
+        EnsureStatus(incRows, inc?.Evidence, "KẾT QUẢ KINH DOANH");
+        EnsureStatus(cfRows, cf?.Evidence, "LƯU CHUYỂN TIỀN TỆ");
+
         // Sheet 4: Ý Kiến Của Kiểm Toán Viên Độc Lập & Kiểm Định Cân Đối
         var auditRows = new List<Dictionary<string, object>>();
         void AddAudit(string section, string content)
@@ -177,6 +189,22 @@ public static class DataExporter
             ["Ý Kiến Kiểm Toán"] = auditRows,
             ["Chỉ Số Tài Chính"] = ratioRows
         };
+
+        // Table-first, lossless text output. Keep every source line/cell even when no financial code is mapped.
+        if (sourcePages != null)
+            foreach (var page in sourcePages)
+            {
+                var cells = page.Lines.Select(line => System.Text.RegularExpressions.Regex.Split(line.Trim(), @"\s{2,}|\t")).ToArray();
+                int width = Math.Max(1, cells.Select(row => row.Length).DefaultIfEmpty(1).Max());
+                var originals = new List<Dictionary<string, object>>();
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    var row = new Dictionary<string, object> { ["Trang PDF"] = page.PageNumber, ["Dòng"] = i + 1, ["Dòng gốc"] = page.Lines[i] };
+                    for (int col = 0; col < width; col++) row[$"Cột gốc {col + 1}"] = col < cells[i].Length ? cells[i][col] : "";
+                    originals.Add(row);
+                }
+                sheets[$"PDF trang {page.PageNumber:000}"] = originals;
+            }
 
         string stagingFile = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
         try
