@@ -156,4 +156,32 @@ public class MarketSummaryWorkbookTests
             await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, filePath);
         }
     }
+
+    [Fact]
+    public async Task Export_All_Tickers_To_Quy_And_Nam_Folders()
+    {
+        var storage = VnFinanceExtractor.Infrastructure.Storage.StorageConfig.Default;
+        var db = new VnFinanceExtractor.Infrastructure.Storage.SqliteDatabase(storage.DatabasePath);
+        string quyDir = Path.Combine(storage.ExtractedDirectory, "BCTC_Theo_Quy");
+        string namDir = Path.Combine(storage.ExtractedDirectory, "BCTC_Theo_Nam");
+        Directory.CreateDirectory(quyDir);
+        Directory.CreateDirectory(namDir);
+
+        var symbols = VnFinanceExtractor.Infrastructure.Storage.SymbolUniverse.Load(storage).Tickers;
+        await Parallel.ForEachAsync(symbols, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (ticker, ct) =>
+        {
+            var batch = await db.GetReportBatchAsync(ticker, pdfOnly: false);
+            if (batch.PeriodCount == 0) return;
+
+            string quyFile = Path.Combine(quyDir, $"{ticker}_BCTC_TheoQuy.xlsx");
+            string namFile = Path.Combine(namDir, $"{ticker}_BCTC_TheoNam.xlsx");
+
+            try
+            {
+                await DataExporter.ExportQuarterlySeriesWorkbookAsync(ticker, batch, quyFile);
+                await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, namFile);
+            }
+            catch { }
+        });
+    }
 }
