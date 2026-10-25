@@ -1010,16 +1010,21 @@ public partial class MainWindow : Window
 
     private void CboPeriod_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (!IsLoaded) return;
         RenderMultiPeriodStatements();
     }
 
     private void RbBctcView_Checked(object sender, RoutedEventArgs e)
     {
+        if (!IsLoaded) return;
         RenderMultiPeriodStatements();
     }
 
     private void RenderMultiPeriodStatements()
     {
+        if (GridBalanceSheet == null || GridIncomeStatement == null || GridCashFlow == null || GridStatementRatios == null)
+            return;
+
         if (_currentBatch == null)
         {
             GridBalanceSheet.ItemsSource = null;
