@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 
 namespace VnFinanceExtractor.Core.Domain;
 
@@ -7,11 +7,15 @@ public sealed class StatementEvidence
 {
     public FinancialReportingFamily ReportingFamily { get; set; } = FinancialReportingFamily.Unknown;
     public string ExtractionVersion { get; set; } = "legacy";
+    public string SourcePath { get; set; } = "";
     public Dictionary<string, string> FieldCodes { get; set; } = [];
     public HashSet<string> Fields { get; set; } = [];
     public HashSet<string> UnverifiedFields { get; set; } = [];
     public Dictionary<string, decimal> Values { get; set; } = [];
     public Dictionary<string, string> SupplementarySources { get; set; } = [];
+    public List<string> SourceColumnHeaders { get; set; } = [];
+    public int? CanonicalColumnIndex { get; set; }
+    public string ColumnMappingStatus { get; set; } = "Chưa xác minh tiêu đề cột nguồn";
     public string PeriodBasis { get; set; } = "Chưa xác minh";
     public List<BctcStandardRow> Rows { get; set; } = [];
     public string Unit { get; set; } = "Chưa xác minh";
@@ -47,16 +51,22 @@ public record FinancialItem
 /// <summary>
 /// Dòng bảng Báo Cáo Tài Chính số hóa chuẩn mực theo đúng biểu mẫu BCTC:
 /// Cột: Chỉ tiêu | Mã số | Thuyết minh | Số cuối kỳ | Số đầu năm
-/// Vị trí hàng và mã số được chuẩn hóa cố định cho mọi cổ phiếu để phục vụ tính toán downstream.
+/// Giữ thứ tự và mã dòng của nguồn; dòng chưa ánh xạ vẫn được lưu độc lập.
 /// </summary>
 public class BctcStandardRow
 {
+    /// <summary>Original source line retained even when it cannot be interpreted as numeric cells.</summary>
+    public decimal? ConfirmedValue { get; set; }
+    public string ConfirmationSource { get; set; } = "";
+    public bool IsSourceOnly { get; set; }
+    public int SourceLineNumber { get; set; }
+    public List<string> SourceCells { get; set; } = [];
     public bool HasOcrSource { get; set; }
     public bool RequiresReview { get; set; }
     public int SourcePage { get; set; }
     public string SourceText { get; set; } = "";
     public List<decimal?> SourceColumns { get; set; } = [];
-    public int RowIndex { get; set; }                          // Thứ tự dòng chuẩn hóa cố định
+    public int RowIndex { get; set; }                          // Thứ tự dòng trong bảng nguồn
     public string ItemName { get; set; } = string.Empty;      // Chỉ tiêu
     public string ItemCode { get; set; } = string.Empty;      // Mã số (100, 110, 111, 111.1...)
     public string Note { get; set; } = string.Empty;          // Thuyết minh (3, 4, 11a...)

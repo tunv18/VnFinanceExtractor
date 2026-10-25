@@ -118,3 +118,8 @@ Master hiện có **7 sheet**, thêm `Phan tich chuyen nganh`. Mỗi chỉ tiêu
 Cửa sổ nhập tay có lựa chọn loại hình và danh sách chỉ tiêu tương ứng. Có thể xác nhận/bổ sung sector facts với nguồn rõ ràng; không ép ngân hàng nhập tồn kho/giá vốn. Các bổ sung được lưu SQLite có lịch sử, áp dụng lên báo cáo, JSON, master/Desktop. Adapter nguồn chuẩn hóa nhận cả canonical sector keys nếu có metadata đủ; API SSI/VCI/VNDIRECT thực tế thiếu metadata vẫn chỉ tham chiếu như đã ghi, không tự bù bằng suy đoán.
 
 Kiểm tra cuối: 67 event bindings, cú pháp toàn bộ C# và SQL trên schema rỗng; bổ sung tests nhận dạng loại hình, thiếu dữ liệu không thành kết luận an toàn, loại OCR chưa xác minh, danh mục ngành/nhập tay và header 7 sheet. Tests .NET và chạy thực tế Windows chưa thực hiện vì yêu cầu không biên dịch. Chưa có PDF ngân hàng/chứng khoán/bảo hiểm thật trong lượt này để nghiệm thu toàn bộ ánh xạ; cần đối chiếu các mẫu thật trước khi coi các mapper đã bao phủ mọi biểu mẫu.
+
+
+## Bổ sung v8: dữ liệu bảng và trợ lý tài chính
+
+Xem [FINANCIAL_ASSISTANT_WORKSPACE.md](FINANCIAL_ASSISTANT_WORKSPACE.md) cho luồng dữ liệu bảng trước/PDF bù thiếu, ánh xạ tên và cột chính xác, giữ dòng chưa tách được, định giá theo ngành, trợ lý và giới hạn kiểm thử. Chỉ thay source, không build EXE.

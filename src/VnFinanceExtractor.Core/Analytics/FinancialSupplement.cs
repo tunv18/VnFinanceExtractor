@@ -30,7 +30,7 @@ public static class FinancialSupplementMerger
         if (incomingFamily != FinancialReportingFamily.Unknown && evidence.ReportingFamily != FinancialReportingFamily.Unknown && evidence.ReportingFamily != incomingFamily)
             return "Chỉ tiêu khác loại hình báo cáo; không ghép ngân hàng/chứng khoán/bảo hiểm";
         var property = typeof(MarketSummaryItem).GetProperty(input.Field);
-        decimal factor = evidence.UnitMultiplier is > 0 ? evidence.UnitMultiplier.Value : input.UnitMultiplier;
+        decimal factor = input.Field == "BasicEarningsPerShare" ? 1m : evidence.UnitMultiplier is > 0 ? evidence.UnitMultiplier.Value : input.UnitMultiplier;
         decimal normalized = input.Value * input.UnitMultiplier / factor;
         decimal? existing = property != null ? (decimal?)property.GetValue(target)
             : VerifiedFinancialData.Has(evidence, input.Field) && evidence.Values.TryGetValue(input.Field, out var amount) ? amount : null;
@@ -38,7 +38,7 @@ public static class FinancialSupplementMerger
             return present == normalized ? null : "Xung đột với số đã xác minh; giữ nguyên dữ liệu gốc";
         property?.SetValue(target, normalized);
         if (incomingFamily != FinancialReportingFamily.Unknown) evidence.ReportingFamily = incomingFamily;
-        if (evidence.UnitMultiplier is not > 0) { evidence.UnitMultiplier = input.UnitMultiplier; evidence.Unit = input.Unit; }
+        if (input.Field != "BasicEarningsPerShare" && evidence.UnitMultiplier is not > 0) { evidence.UnitMultiplier = input.UnitMultiplier; evidence.Unit = input.Unit; }
         evidence.Scope = input.Scope; evidence.PeriodBasis = expectedBasis;
         if (evidence.ExtractionVersion == "legacy") evidence.ExtractionVersion = "manual-v1";
         evidence.Fields.Add(input.Field); evidence.UnverifiedFields.Remove(input.Field); evidence.Values[input.Field] = normalized;
@@ -64,11 +64,18 @@ public static class FinancialSupplementMerger
                     var amount = property != null ? (decimal?)property.GetValue(summary) : evidence.Values.TryGetValue(field.Field, out var raw) ? raw : (decimal?)null;
                     if (!amount.HasValue) continue;
                     typeof(T).GetProperty(field.Field)?.SetValue(statement, amount.Value);
-                    string sourceCode = evidence.FieldCodes.GetValueOrDefault(field.Field, field.Code);
-                    var row = rows.FirstOrDefault(x => sourceCode.Length > 0 ? x.ItemCode == sourceCode
-                        : SectorFinancialCatalog.NormalizeLabel(x.ItemName) == SectorFinancialCatalog.NormalizeLabel(field.Label));
-                    if (row == null) { row = new() { RowIndex = rows.Count + 1, ItemCode = sourceCode, ItemName = field.Label, ReportType = type }; rows.Add(row); }
-                    if (!row.CurrentPeriod.HasValue || row.RequiresReview) { row.RequiresReview = false; row.CurrentPeriod = amount; row.SourceText = evidence.SupplementarySources[field.Field]; }
+                    bool knownCode = evidence.FieldCodes.TryGetValue(field.Field, out string? sourceCode);
+                    var candidates = rows.Where(x => (!knownCode || x.ItemCode == sourceCode)
+                        && FinancialStatementMapping.Find(type, x.ItemName, evidence.ReportingFamily)?.Field == field.Field).ToArray();
+                    var row = rows.FirstOrDefault(x => x.ItemCode == "MANUAL:" + field.Field) ?? (candidates.Length == 1 ? candidates[0] : null);
+                    if (row == null)
+                    {
+                        row = new() { RowIndex = rows.Count + 1, ItemCode = "MANUAL:" + field.Field, ItemName = field.Label, ReportType = type,
+                            CurrentPeriod = amount, SourceText = evidence.SupplementarySources[field.Field] };
+                        rows.Add(row);
+                    }
+                    // Preserve immutable source values/text. The confirmed canonical value has its own column.
+                    row.ConfirmedValue = amount; row.ConfirmationSource = evidence.SupplementarySources[field.Field];
                 }
             }
             if (summary.BalanceEvidence.Fields.Count > 0)

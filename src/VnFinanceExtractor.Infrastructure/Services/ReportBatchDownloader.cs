@@ -368,7 +368,8 @@ public class ReportBatchDownloader
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
-        var service = new AutomaticReportService(_storageConfig, _database, _digitalizer, new PublicReportPdfSource(http));
+        var service = new AutomaticReportService(_storageConfig, _database, _digitalizer, new PublicReportPdfSource(http))
+        { StructuredStatements = new StructuredStatementService(new VndirectStatementSource(http, _storageConfig), _database, _storageConfig, _digitalizer) };
         var result = await service.RunAsync(asOf, ct: cancellationToken);
         var summary = new BatchDownloadSummary { TotalTickers = result.CheckedTickers, FailedTickers = result.FailedTickers };
         summary.Errors.AddRange(result.Messages);

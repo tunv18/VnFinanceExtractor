@@ -131,7 +131,7 @@ public class PdfFinancialParser
         {
             if (evidence == null || rows == null) return;
             evidence.UnverifiedFields.UnionWith(evidence.Fields);
-            foreach (var row in rows) { row.HasOcrSource = true; row.RequiresReview = true; row.SourceText = "OCR chưa xác minh: " + row.SourceText; }
+            foreach (var row in rows) { row.HasOcrSource = true; row.RequiresReview = true; }
         }
         Pending(result.BalanceSheet?.Evidence, result.BalanceSheet?.StandardRows);
         Pending(result.IncomeStatement?.Evidence, result.IncomeStatement?.StandardRows);
@@ -239,59 +239,17 @@ public class PdfFinancialParser
         model.Evidence.ReportingFamily = result.ReportingFamily;
         bool specialized = FinancialReportingClassifier.IsSpecialized(result.ReportingFamily);
         if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
-        var fields = new Dictionary<string, string>
-        {
-            ["100"] = nameof(BalanceSheet.ShortTermAssets),
-            ["110"] = nameof(BalanceSheet.CashAndEquivalents),
-            ["120"] = nameof(BalanceSheet.ShortTermInvestments),
-            ["130"] = nameof(BalanceSheet.ShortTermReceivables),
-            ["140"] = nameof(BalanceSheet.Inventories),
-            ["150"] = nameof(BalanceSheet.OtherShortTermAssets),
-            ["200"] = nameof(BalanceSheet.LongTermAssets),
-            ["210"] = nameof(BalanceSheet.LongTermReceivables),
-            ["220"] = nameof(BalanceSheet.FixedAssets),
-            ["230"] = nameof(BalanceSheet.InvestmentProperty),
-            ["240"] = nameof(BalanceSheet.LongTermInProgressAssets),
-            ["250"] = nameof(BalanceSheet.LongTermInvestments),
-            ["260"] = nameof(BalanceSheet.OtherLongTermAssets),
-            ["270"] = nameof(BalanceSheet.TotalAssets),
-            ["300"] = nameof(BalanceSheet.Liabilities),
-            ["310"] = nameof(BalanceSheet.ShortTermLiabilities),
-            ["319"] = nameof(BalanceSheet.ShortTermDebt),
-            ["330"] = nameof(BalanceSheet.LongTermLiabilities),
-            ["338"] = nameof(BalanceSheet.LongTermDebt),
-            ["400"] = nameof(BalanceSheet.Equity),
-            ["411"] = nameof(BalanceSheet.ShareCapital),
-            ["412"] = nameof(BalanceSheet.SharePremium),
-            ["421"] = nameof(BalanceSheet.UndistributedEarnings),
-            ["440"] = nameof(BalanceSheet.TotalResources)
-        };
-        // Revised issuer form in the supplied AAA Q1/2026 report: 280 total assets, 270 other long-term assets.
-        bool revised = selected.SelectMany(p => p.Lines.Select(l => ReadTableRow(l, p.PageNumber, "BS")))
-            .Any(r => r?.ItemCode == "280" && NormalizeHeader(r.ItemName).Replace(" ", "").Contains("TONG"));
-        if (revised)
-        {
-            foreach (string old in new[] { "150", "240", "250", "260", "270", "319", "338", "421" }) fields.Remove(old);
-            fields["160"] = nameof(BalanceSheet.OtherShortTermAssets);
-            fields["250"] = nameof(BalanceSheet.LongTermInProgressAssets);
-            fields["260"] = nameof(BalanceSheet.LongTermInvestments);
-            fields["270"] = nameof(BalanceSheet.OtherLongTermAssets);
-            fields["280"] = nameof(BalanceSheet.TotalAssets);
-            fields["321"] = nameof(BalanceSheet.ShortTermDebt);
-            fields["339"] = nameof(BalanceSheet.LongTermDebt);
-            fields["420"] = nameof(BalanceSheet.UndistributedEarnings);
-        }
-        foreach (var mapping in fields) model.Evidence.FieldCodes[mapping.Value] = mapping.Key;
-        foreach (var page in selected)
-            foreach (string line in page.Lines)
+        model.StandardRows = PreserveStatementLines(selected, "BS");
+        ReadColumnLayout(model.Evidence, selected, model.StandardRows, "BS", result.DetectedYear, result.DetectedQuarter);
+        foreach (var row in model.StandardRows)
             {
-                var row = ReadTableRow(line, page.PageNumber, "BS");
-                if (row == null) continue;
-                row.RowIndex = model.StandardRows.Count + 1;
-                model.StandardRows.Add(row);
-                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field) || !PlausibleLabel(row, field)) continue;
-                typeof(BalanceSheet).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
+                string? field = FinancialStatementMapping.Find("BS", row.ItemName, result.ReportingFamily)?.Field;
+                if (!row.CurrentPeriod.HasValue || field == null || typeof(BalanceSheet).GetProperty(field) == null || model.Evidence.Fields.Contains(field)) continue;
+                decimal? value = model.Evidence.CanonicalColumnIndex is int index && row.SourceColumns.Count > index ? row.SourceColumns[index] : row.CurrentPeriod;
+                if (!value.HasValue) continue;
+                typeof(BalanceSheet).GetProperty(field)!.SetValue(model, value.Value);
                 model.Evidence.Fields.Add(field);
+                if (model.Evidence.CanonicalColumnIndex == null || field == "BasicEarningsPerShare") { model.Evidence.UnverifiedFields.Add(field); row.RequiresReview = true; }
                 model.Evidence.FieldCodes[field] = row.ItemCode;
             }
         CaptureSectorFields(model, model.Evidence, model.StandardRows, "BS");
@@ -309,46 +267,17 @@ public class PdfFinancialParser
         model.Evidence.ReportingFamily = result.ReportingFamily;
         bool specialized = FinancialReportingClassifier.IsSpecialized(result.ReportingFamily);
         if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
-        var fields = new Dictionary<string, string>
-        {
-            ["01"] = nameof(IncomeStatement.GrossRevenue),
-            ["02"] = nameof(IncomeStatement.RevenueDeductions),
-            ["10"] = nameof(IncomeStatement.NetRevenue),
-            ["11"] = nameof(IncomeStatement.CostOfGoodsSold),
-            ["20"] = nameof(IncomeStatement.GrossProfit),
-            ["21"] = nameof(IncomeStatement.FinancialIncome),
-            ["22"] = nameof(IncomeStatement.FinancialExpenses),
-            ["23"] = nameof(IncomeStatement.InterestExpense),
-            ["25"] = nameof(IncomeStatement.SellingExpenses),
-            ["26"] = nameof(IncomeStatement.GeneralAdminExpenses),
-            ["30"] = nameof(IncomeStatement.OperatingProfit),
-            ["31"] = nameof(IncomeStatement.OtherIncome),
-            ["32"] = nameof(IncomeStatement.OtherExpenses),
-            ["40"] = nameof(IncomeStatement.OtherProfit),
-            ["50"] = nameof(IncomeStatement.ProfitBeforeTax),
-            ["51"] = nameof(IncomeStatement.CurrentTaxExpense),
-            ["52"] = nameof(IncomeStatement.DeferredTaxExpense),
-            ["60"] = nameof(IncomeStatement.ProfitAfterTax),
-            ["70"] = nameof(IncomeStatement.BasicEarningsPerShare)
-        };
-        if (selected.SelectMany(p => p.Lines.Select(l => ReadTableRow(l, p.PageNumber, "IS")))
-            .Any(r => r?.ItemCode == "24" && NormalizeHeader(r.ItemName).Contains("LAI VAY")))
-        {
-            fields["22"] = nameof(IncomeStatement.FinancialIncome);
-            fields["23"] = nameof(IncomeStatement.FinancialExpenses);
-            fields["24"] = nameof(IncomeStatement.InterestExpense);
-        }
-        foreach (var mapping in fields) model.Evidence.FieldCodes[mapping.Value] = mapping.Key;
-        foreach (var page in selected)
-            foreach (string line in page.Lines)
+        model.StandardRows = PreserveStatementLines(selected, "IS");
+        ReadColumnLayout(model.Evidence, selected, model.StandardRows, "IS", result.DetectedYear, result.DetectedQuarter);
+        foreach (var row in model.StandardRows)
             {
-                var row = ReadTableRow(line, page.PageNumber, "IS");
-                if (row == null) continue;
-                row.RowIndex = model.StandardRows.Count + 1;
-                model.StandardRows.Add(row);
-                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field) || !PlausibleLabel(row, field)) continue;
-                typeof(IncomeStatement).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
+                string? field = FinancialStatementMapping.Find("IS", row.ItemName, result.ReportingFamily)?.Field;
+                if (!row.CurrentPeriod.HasValue || field == null || typeof(IncomeStatement).GetProperty(field) == null || model.Evidence.Fields.Contains(field)) continue;
+                decimal? value = model.Evidence.CanonicalColumnIndex is int index && row.SourceColumns.Count > index ? row.SourceColumns[index] : row.CurrentPeriod;
+                if (!value.HasValue) continue;
+                typeof(IncomeStatement).GetProperty(field)!.SetValue(model, value.Value);
                 model.Evidence.Fields.Add(field);
+                if (model.Evidence.CanonicalColumnIndex == null || field == "BasicEarningsPerShare") { model.Evidence.UnverifiedFields.Add(field); row.RequiresReview = true; }
                 model.Evidence.FieldCodes[field] = row.ItemCode;
             }
         CaptureSectorFields(model, model.Evidence, model.StandardRows, "IS");
@@ -366,32 +295,22 @@ public class PdfFinancialParser
         model.Evidence.ReportingFamily = result.ReportingFamily;
         bool specialized = FinancialReportingClassifier.IsSpecialized(result.ReportingFamily);
         if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
-        var fields = new Dictionary<string, string>
-        {
-            ["21"] = nameof(CashFlowStatement.CapitalExpenditure),
-            ["20"] = nameof(CashFlowStatement.OperatingCashFlow),
-            ["30"] = nameof(CashFlowStatement.InvestingCashFlow),
-            ["40"] = nameof(CashFlowStatement.FinancingCashFlow),
-            ["50"] = nameof(CashFlowStatement.NetCashFlow),
-            ["60"] = nameof(CashFlowStatement.BeginningCash),
-            ["70"] = nameof(CashFlowStatement.EndingCash)
-        };
-        foreach (var mapping in fields) model.Evidence.FieldCodes[mapping.Value] = mapping.Key;
-        foreach (var page in selected)
-            foreach (string line in page.Lines)
+        model.StandardRows = PreserveStatementLines(selected, "CF");
+        ReadColumnLayout(model.Evidence, selected, model.StandardRows, "CF", result.DetectedYear, result.DetectedQuarter);
+        foreach (var row in model.StandardRows)
             {
-                var row = ReadTableRow(line, page.PageNumber, "CF");
-                if (row == null) continue;
-                row.RowIndex = model.StandardRows.Count + 1;
-                model.StandardRows.Add(row);
-                if (specialized || !row.CurrentPeriod.HasValue || !fields.TryGetValue(row.ItemCode, out string? field) || model.Evidence.Fields.Contains(field) || !PlausibleLabel(row, field)) continue;
+                string? field = FinancialStatementMapping.Find("CF", row.ItemName, result.ReportingFamily)?.Field;
+                if (!row.CurrentPeriod.HasValue || field == null || typeof(CashFlowStatement).GetProperty(field) == null || model.Evidence.Fields.Contains(field)) continue;
                 if (field == nameof(CashFlowStatement.CapitalExpenditure))
                 {
                     string label = RemoveDiacritics(row.ItemName).ToUpperInvariant();
                     if (!label.Contains("CHI") || !label.Contains("MUA") && !label.Contains("XAY DUNG")) continue;
                 }
-                typeof(CashFlowStatement).GetProperty(field)!.SetValue(model, row.CurrentPeriod.Value);
+                decimal? value = model.Evidence.CanonicalColumnIndex is int index && row.SourceColumns.Count > index ? row.SourceColumns[index] : row.CurrentPeriod;
+                if (!value.HasValue) continue;
+                typeof(CashFlowStatement).GetProperty(field)!.SetValue(model, value.Value);
                 model.Evidence.Fields.Add(field);
+                if (model.Evidence.CanonicalColumnIndex == null || field == "BasicEarningsPerShare") { model.Evidence.UnverifiedFields.Add(field); row.RequiresReview = true; }
                 model.Evidence.FieldCodes[field] = row.ItemCode;
             }
         CaptureSectorFields(model, model.Evidence, model.StandardRows, "CF");
@@ -402,33 +321,15 @@ public class PdfFinancialParser
     private static void CaptureSectorFields<T>(T model, StatementEvidence evidence, List<BctcStandardRow> rows, string statement)
     {
         if (!FinancialReportingClassifier.IsSpecialized(evidence.ReportingFamily)) return;
-        var common = FinancialFieldCatalog.Fields.Where(f => f.Statement == statement && new[]
-        { "TotalAssets", "TotalResources", "Liabilities", "Equity", "CashAndEquivalents", "ProfitBeforeTax", "ProfitAfterTax",
-          "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "BeginningCash", "EndingCash" }.Contains(f.Field));
-        foreach (var field in common)
-        {
-            var aliases = new[] { field.Label, field.Field == "TotalAssets" ? "Tổng tài sản" : field.Label };
-            var row = rows.FirstOrDefault(r => r.CurrentPeriod.HasValue && aliases.Any(a => SectorFinancialCatalog.NormalizeLabel(a) == SectorFinancialCatalog.NormalizeLabel(r.ItemName)));
-            if (row == null) continue;
-            typeof(T).GetProperty(field.Field)!.SetValue(model, row.CurrentPeriod!.Value);
-            evidence.Fields.Add(field.Field); evidence.Values[field.Field] = row.CurrentPeriod.Value; evidence.FieldCodes[field.Field] = row.ItemCode;
-        }
         foreach (var field in SectorFinancialCatalog.Fields.Where(f => f.Family == evidence.ReportingFamily && f.Statement == statement))
         {
             var row = rows.FirstOrDefault(r => r.CurrentPeriod.HasValue && field.SourceLabels.Any(a => SectorFinancialCatalog.NormalizeLabel(a) == SectorFinancialCatalog.NormalizeLabel(r.ItemName)));
             if (row == null) continue;
-            evidence.Fields.Add(field.Key); evidence.Values[field.Key] = row.CurrentPeriod!.Value; evidence.FieldCodes[field.Key] = row.ItemCode;
+            decimal? value = evidence.CanonicalColumnIndex is int index && row.SourceColumns.Count > index ? row.SourceColumns[index] : row.CurrentPeriod;
+            if (!value.HasValue) continue;
+            evidence.Fields.Add(field.Key); evidence.Values[field.Key] = value.Value; evidence.FieldCodes[field.Key] = row.ItemCode;
+            if (evidence.CanonicalColumnIndex == null) { evidence.UnverifiedFields.Add(field.Key); row.RequiresReview = true; }
         }
-    }
-
-    private static bool PlausibleLabel(BctcStandardRow row, string? mappedField = null)
-    {
-        var definition = FinancialFieldCatalog.Fields.FirstOrDefault(x => x.Statement == row.ReportType && (mappedField != null ? x.Field == mappedField : x.Code == row.ItemCode));
-        if (definition == null) return false;
-        var expected = Regex.Matches(NormalizeHeader(definition.Label), @"[A-Z]+")
-            .Select(x => x.Value).Where(x => x.Length > 1).Distinct().ToArray();
-        var actual = Regex.Matches(NormalizeHeader(row.ItemName), @"[A-Z]+").Select(x => x.Value).ToHashSet();
-        return expected.Count(actual.Contains) >= Math.Max(2, (int)Math.Ceiling(expected.Length * .5));
     }
 
     public static string NormalizeHeader(string text)
@@ -488,9 +389,9 @@ public class PdfFinancialParser
         var result = ParseOcrPages(path, pages);
         // Stop only at the subsequent notes boundary in the OCR engine. Semantic mapping is not a prerequisite
         // for preserving a table (new forms/OCR labels can be unmapped while all original cells are present).
-        return result.BalanceSheet?.StandardRows.Count > 0
-            && result.IncomeStatement?.StandardRows.Count > 0
-            && result.CashFlowStatement?.StandardRows.Count > 0;
+        return result.BalanceSheet?.StandardRows.Any(r => !r.IsSourceOnly) == true
+            && result.IncomeStatement?.StandardRows.Any(r => !r.IsSourceOnly) == true
+            && result.CashFlowStatement?.StandardRows.Any(r => !r.IsSourceOnly) == true;
     }
 
     private static List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> SelectStatementPages(
@@ -514,6 +415,66 @@ public class PdfFinancialParser
             else if (!ownTitle) continuing = false;
         }
         return selected;
+    }
+
+    private static void ReadColumnLayout(StatementEvidence proof,
+        List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, List<BctcStandardRow> rows,
+        string report, int year, int quarter)
+    {
+        int width = rows.Where(r => !r.IsSourceOnly).GroupBy(r => r.SourceColumns.Count).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? 0;
+        foreach (var row in rows) row.RequiresReview = true;
+        proof.SourceColumnHeaders = Enumerable.Range(1, width).Select(i => $"Cột {i} theo nguồn — chưa xác minh tiêu đề").ToList();
+        if (width is not (2 or 4)) return;
+        foreach (var page in pages)
+        {
+            int firstData = rows.Where(r => r.SourcePage == page.PageNumber && !r.IsSourceOnly).Select(r => r.SourceLineNumber).DefaultIfEmpty(31).Min();
+            foreach (string line in page.Lines.Take(Math.Min(30, Math.Max(0, firstData - 1))))
+            {
+                var cells = Regex.Split(line.Trim(), @"\s{2,}|\t|\|").Select(c => c.Trim()).Where(c => c.Length > 0).ToArray();
+                bool Header(string cell) => Regex.IsMatch(NormalizeHeader(cell), @"\b(?:20\d{2}|SO CUOI KY|SO DAU NAM|SO CUOI NAM|NAM NAY|NAM TRUOC|LUY KE|QUY\s+(?:[1-4]|I{1,3}|IV))\b");
+                var headers = cells.Where(Header).ToArray();
+                if (headers.Length != width) continue;
+                var current = headers.Select((text, index) => (text, index)).Where(h =>
+                {
+                    string htext = NormalizeHeader(h.text);
+                    return report == "BS" ? ((htext.Contains("CUOI KY") || quarter == 0 && htext.Contains("CUOI NAM")) && (!Regex.IsMatch(htext, @"20\d{2}") || htext.Contains(year.ToString()))) ||
+                        Regex.IsMatch(htext, (quarter == 0 ? "31[/.]12[/.]" : $"{new ReportPeriod(year, quarter).EndOfPeriodDate.Day:00}[/.]{quarter * 3:00}[/.]") + year + @"\b")
+                        : htext.Contains("NAM NAY") && (!Regex.IsMatch(htext, @"20\d{2}") || htext.Contains(year.ToString())) || htext.Contains(year.ToString()) && (quarter == 0 || Regex.IsMatch(htext, @"\bQUY\s*(?:" + quarter + "|" + (quarter == 1 ? "I" : quarter == 2 ? "II" : quarter == 3 ? "III" : "IV") + @")\b") || htext.Contains("LUY KE"));
+                }).ToArray();
+                if (current.Length != 1) continue;
+                foreach (var row in rows) row.RequiresReview = false;
+                proof.SourceColumnHeaders = headers.ToList(); proof.CanonicalColumnIndex = current[0].index;
+                proof.ColumnMappingStatus = $"Chỉ tiêu chuẩn lấy cột {current[0].index + 1}: {current[0].text}; đã đối chiếu tiêu đề với kỳ {year}/Q{quarter}";
+                string basisText = NormalizeHeader(current[0].text);
+                proof.PeriodBasis = report == "BS" ? "Cuối kỳ" : quarter == 0 ? "Năm" : basisText.Contains("LUY KE") ? "Lũy kế"
+                    : Regex.IsMatch(basisText, @"\bQUY\b") ? "Quý đơn lẻ" : "Chưa xác minh";
+                return;
+            }
+        }
+    }
+
+    private static List<BctcStandardRow> PreserveStatementLines(
+        List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, string report)
+    {
+        var rows = new List<BctcStandardRow>();
+        foreach (var page in pages)
+            for (int lineIndex = 0; lineIndex < page.Lines.Count; lineIndex++)
+            {
+                string line = page.Lines[lineIndex];
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                // Numeric interpretation is optional. Preserve headings, wrapped labels, blanks/dashes,
+                // unusual column counts, and unrecognized codes without inventing numeric values.
+                var row = ReadTableRow(line, page.PageNumber, report) ?? new BctcStandardRow
+                {
+                    ItemName = line.Trim(), SourceText = line, SourcePage = page.PageNumber,
+                    ReportType = report, IsSourceOnly = true
+                };
+                row.RowIndex = rows.Count + 1;
+                row.SourceLineNumber = lineIndex + 1;
+                row.SourceCells = Regex.Split(line.Trim(), @"\t|\s{2,}").ToList();
+                rows.Add(row);
+            }
+        return rows;
     }
 
     private static BctcStandardRow? ReadTableRow(string line, int page, string report)
@@ -595,7 +556,7 @@ public class PdfFinancialParser
     private static StatementEvidence ReadEvidence(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
     {
         string header = NormalizeHeader(string.Join(" ", pages.SelectMany(p => p.Lines)));
-        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v7" };
+        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v8" };
         string unitHeader = string.Join("\n", pages.SelectMany(p => p.Lines.Take(30))).ToUpperInvariant();
         unitHeader = NormalizeHeader(unitHeader);
         // "hoạt động" is not a declaration of the currency đồng.

@@ -25,7 +25,9 @@ var syncManager = new DataSyncManager(client, db, storage);
 var downloader = new ReportBatchDownloader(client, db, storage);
 using var reportHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
 reportHttp.DefaultRequestHeaders.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
-var automatic = new AutomaticReportService(storage, db, new PdfDigitalizer(pdfParser, db, storage), new PublicReportPdfSource(reportHttp));
+var automaticDigitalizer = new PdfDigitalizer(pdfParser, db, storage);
+var automatic = new AutomaticReportService(storage, db, automaticDigitalizer, new PublicReportPdfSource(reportHttp))
+{ StructuredStatements = new StructuredStatementService(new VndirectStatementSource(reportHttp, storage), db, storage, automaticDigitalizer) };
 
 AnsiConsole.Write(
     new FigletText("VnFinance")

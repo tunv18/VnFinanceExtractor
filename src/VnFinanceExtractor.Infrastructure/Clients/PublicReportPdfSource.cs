@@ -18,7 +18,8 @@ public sealed record ReportPdf(
     string Title,
     string Source,
     string ReportType = "",
-    int Priority = 0);
+    int Priority = 0,
+    DateTimeOffset? PublishedAt = null);
 
 public interface IReportPdfSource
 {
@@ -36,9 +37,16 @@ public interface IReportPdfSource
 public sealed record DownloadTransfer(string Ticker, string FilePath, long Bytes, long? TotalBytes, bool Resuming);
 public interface IDownloadProgressSource { event Action<DownloadTransfer>? TransferProgress; }
 
-public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressSource
+public interface IReportDiscoveryDiagnostics
+{
+    IReadOnlyList<string> GetDiscoveryWarnings(string ticker);
+}
+
+public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressSource, IReportDiscoveryDiagnostics
 {
     private readonly HttpClient _http;
+    private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _discoveryWarnings = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyList<string> GetDiscoveryWarnings(string ticker) => _discoveryWarnings.GetValueOrDefault(ticker) ?? [];
     public event Action<DownloadTransfer>? TransferProgress;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> DownloadLocks = new(StringComparer.OrdinalIgnoreCase);
     private sealed record ResumeMetadata(string Url, string? ETag, DateTimeOffset? LastModified, long? Length);
@@ -65,7 +73,8 @@ public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressS
             if (_discoveryCache.TryGetValue(key, out cached) && cached.Expires > DateTime.UtcNow) return cached.Reports;
             var found = await FindCoreAsync(ticker, periods, ct);
             if (_discoveryCache.Count > 256) _discoveryCache.Clear();
-            _discoveryCache[key] = (DateTime.UtcNow.AddMinutes(found.Count > 0 ? 5 : 1), found);
+            if (GetDiscoveryWarnings(ticker).Count == 0)
+                _discoveryCache[key] = (DateTime.UtcNow.AddMinutes(found.Count > 0 ? 5 : 1), found);
             return found;
         }
         finally { _discoveryGate.Release(); }
@@ -78,12 +87,11 @@ public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressS
 
         var reports = new List<ReportPdf>();
         var failures = new List<string>();
-        int minYear = periods.Min(p => p.Year);
 
         // ── Nguồn chính: CafeF CBTT API (trả về LinkFile trực tiếp, lọc ưu tiên Hợp nhất) ──
         try
         {
-            reports.AddRange(await FetchCafefBctcAsync(ticker, periods, minYear, ct));
+            reports.AddRange(await FetchCafefBctcAsync(ticker, periods, failures, ct));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or InvalidDataException)
@@ -91,12 +99,13 @@ public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressS
             failures.Add($"CafeF BCTC API: {ex.GetType().Name} — {ex.Message}");
         }
 
+        _discoveryWarnings[ticker] = failures.ToArray();
         if (failures.Count > 0 && reports.Count == 0) throw new HttpRequestException(string.Join("; ", failures));
 
         // Mỗi kỳ chỉ lấy 1 bản tốt nhất theo độ ưu tiên (nếu không tìm thấy thì trả về danh sách rỗng, không ném lỗi giả)
         return reports
             .GroupBy(r => r.Period)
-            .Select(g => g.OrderByDescending(r => r.Priority).First())
+            .Select(g => g.OrderByDescending(r => r.Priority).ThenByDescending(r => r.PublishedAt).First())
             .ToList();
     }
 
@@ -142,81 +151,108 @@ public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressS
     /// Quarter=5 trong API CafeF tương đương với báo cáo năm (quarter=0 trong hệ thống này).
     /// </summary>
     private async Task<List<ReportPdf>> FetchCafefBctcAsync(
-        string ticker, IReadOnlyCollection<ReportPeriod> periods, int minYear, CancellationToken ct)
+        string ticker, IReadOnlyCollection<ReportPeriod> periods, List<string> warnings, CancellationToken ct)
     {
         var rawCandidates = new List<ReportPdf>();
-        const int pageSize = 100;
-
-        for (int page = 1; page <= 50; page++)
+        var fingerprints = new HashSet<string>(StringComparer.Ordinal);
+        const int pageSize = 100, maxPages = 50;
+        for (int page = 1; page <= maxPages; page++)
         {
             ct.ThrowIfCancellationRequested();
             string url = $"{CafefBctcApi}?symbol={Uri.EscapeDataString(ticker)}&pageindex={page}&pagesize={pageSize}&reporttype=&startdate=&enddate=&center=0";
-
-            string json = await _http.GetStringAsync(url, ct);
-            using var doc = JsonDocument.Parse(json);
-
-            if (!doc.RootElement.TryGetProperty("Data", out var data)) break;
-            if (!data.TryGetProperty("BctcList", out var list) || list.ValueKind != JsonValueKind.Array) break;
-            if (list.GetArrayLength() == 0) break;
-
-            foreach (var entry in list.EnumerateArray())
+            try
             {
-                int year = entry.TryGetProperty("Year", out var y) ? y.GetInt32() : 0;
-                // Quarter=5 trong API CafeF = báo cáo cả năm (annual)
-                int apiQuarter = entry.TryGetProperty("Quarter", out var q) ? q.GetInt32() : 0;
-                int quarter = apiQuarter == 5 ? 0 : apiQuarter;
-
-                if (year < 2000 || year > 2100) continue;
-
-                var period = new ReportPeriod(year, quarter);
-                if (!periods.Contains(period)) continue;
-
-                string linkFile = entry.TryGetProperty("LinkFile", out var lf) ? lf.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(linkFile)) continue;
-
-                Uri? pdfUri = BuildCafefPdfUri(linkFile);
-                if (pdfUri == null) continue;
-
-                string content = entry.TryGetProperty("Content", out var c) ? c.GetString() ?? "" : "";
-                string reportType = entry.TryGetProperty("ReportType", out var rt) ? rt.GetString() ?? "" : "";
-                string title = string.IsNullOrWhiteSpace(content) ? $"BCTC {period.Label}" : content;
-
-                // Loại trừ công văn giải trình (không phải BCTC)
-                string lowerContent = content.ToLowerInvariant();
-                if (lowerContent.Contains("giải trình") && !lowerContent.Contains("báo cáo tài chính") && !lowerContent.Contains("bctc"))
-                    continue;
-
-                int priority = CalculatePriority(reportType, title);
-                rawCandidates.Add(new ReportPdf(ticker, period, pdfUri, title, $"CafeF-CBTT[{reportType}]", reportType, priority));
+                string json = await ReadDiscoveryPageAsync(url, ct);
+                var parsed = ParseCafefPage(json, ticker);
+                if (parsed.EntryCount == 0) break;
+                if (!fingerprints.Add(parsed.Fingerprint))
+                {
+                    warnings.Add($"CafeF lặp lại trang {page}; chưa xác nhận đã quét hết lịch sử.");
+                    break;
+                }
+                rawCandidates.AddRange(parsed.Reports.Where(r => periods.Contains(r.Period)));
+                // Publication order is not fiscal order: amended old reports may appear first.
+                // Do not stop merely because one page contains old fiscal years.
+                // Read the remaining pages too: a better audited/consolidated revision can be published later.
+                if (parsed.TotalCount is > 0 && page * pageSize >= parsed.TotalCount && parsed.EntryCount < pageSize) break;
+                if (page == maxPages) warnings.Add("CafeF chạm giới hạn 50 trang; lịch sử chưa được xác nhận đầy đủ.");
             }
-
-            // Tối ưu tốc độ: Nếu đã tìm đủ tất cả các kỳ trong yêu cầu thì dừng ngay, không cần quét tiếp
-            if (periods.All(p => rawCandidates.Any(r => r.Period == p))) break;
-
-            // Kiểm tra tổng số trang
-            if (data.TryGetProperty("Count", out var count))
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or InvalidDataException)
             {
-                int totalCount = count.GetInt32();
-                int totalPages = (int)Math.Ceiling((double)totalCount / pageSize);
-                if (page >= totalPages) break;
+                // Retain reports already found on earlier pages instead of returning an artificial zero.
+                warnings.Add($"CafeF trang {page}: {ex.Message}; giữ {rawCandidates.Select(r => r.Period).Distinct().Count()} kỳ đã tìm được, các kỳ còn lại chưa xác minh.");
+                break;
             }
-
-            // Dừng nếu toàn bộ các báo cáo trong trang này đều nhỏ hơn minYear
-            int pageMaxYear = list.EnumerateArray()
-                .Select(e => e.TryGetProperty("Year", out var y) ? y.GetInt32() : 0)
-                .Where(y => y > 2000)
-                .DefaultIfEmpty(0)
-                .Max();
-
-            if (pageMaxYear > 0 && pageMaxYear < minYear) break;
-
         }
+        return rawCandidates.GroupBy(r => r.Period)
+            .Select(g => g.OrderByDescending(r => r.Priority).ThenByDescending(r => r.PublishedAt).First()).ToList();
+    }
 
-        // Chọn 1 bản tối ưu nhất cho mỗi kỳ
-        return rawCandidates
-            .GroupBy(r => r.Period)
-            .Select(g => g.OrderByDescending(r => r.Priority).First())
-            .ToList();
+    private async Task<string> ReadDiscoveryPageAsync(string url, CancellationToken ct)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VnFinance/1.0");
+                request.Headers.Accept.ParseAdd("application/json");
+                using var response = await _http.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (attempt < 2 && (ex is TaskCanceledException || ex is HttpRequestException http &&
+                (!http.StatusCode.HasValue || http.StatusCode == HttpStatusCode.TooManyRequests || (int)http.StatusCode.Value >= 500)))
+            { await Task.Delay(TimeSpan.FromMilliseconds(500 * (attempt + 1)), ct); }
+        }
+    }
+
+    public sealed record CafefDiscoveryPage(IReadOnlyList<ReportPdf> Reports, int EntryCount, int? TotalCount, string Fingerprint);
+
+    /// <summary>Parse disclosure metadata only. Lnstctm/Lnstctm2 are not statement amounts and are never imported.</summary>
+    public static CafefDiscoveryPage ParseCafefPage(string json, string ticker)
+    {
+        using var document = JsonDocument.Parse(json);
+        static JsonElement Property(JsonElement value, string name) => value.ValueKind == JsonValueKind.Object
+            ? value.EnumerateObject().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value : default;
+        static string Text(JsonElement value) => value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? "" : value.ToString();
+        static int? Number(JsonElement value) => int.TryParse(Text(value), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : null;
+        var root = document.RootElement;
+        string success = Text(Property(root, "Success"));
+        if (success.Equals("false", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("CafeF báo không thành công: " + Text(Property(root, "Message")));
+        var data = Property(root, "Data");
+        // Some deployments encode Data as a JSON string.
+        using var nested = data.ValueKind == JsonValueKind.String ? JsonDocument.Parse(data.GetString()!) : null;
+        if (nested != null) data = nested.RootElement;
+        var list = Property(data, "BctcList");
+        if (list.ValueKind != JsonValueKind.Array) throw new InvalidDataException("CafeF không trả danh sách BctcList hợp lệ; không coi đây là 0 báo cáo.");
+        var reports = new List<ReportPdf>();
+        foreach (var entry in list.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            string symbol = Text(Property(entry, "Symbol"));
+            if (symbol.Length > 0 && !symbol.Equals(ticker, StringComparison.OrdinalIgnoreCase)) continue;
+            int? year = Number(Property(entry, "Year")), apiQuarter = Number(Property(entry, "Quarter"));
+            if (year is not (>= 2000 and <= 2100) || apiQuarter is not (>= 0 and <= 5)) continue;
+            string content = Text(Property(entry, "Content")), reportType = Text(Property(entry, "ReportType")).Trim().ToUpperInvariant();
+            string normalized = VnFinanceExtractor.Infrastructure.Parsers.PdfFinancialParser.RemoveDiacritics(content).ToUpperInvariant();
+            // A missing/invalid quarter must not silently become the annual report.
+            if (apiQuarter == 0 && (normalized.Contains("QUY") || normalized.Contains("BAN NIEN") || !normalized.Contains("NAM"))) continue;
+            int quarter = apiQuarter == 5 ? 0 : apiQuarter.Value;
+            var period = new ReportPeriod(year.Value, quarter);
+            Uri? uri = BuildCafefPdfUri(Text(Property(entry, "LinkFile")));
+            if (uri == null || normalized.Contains("GIAI TRINH") && !normalized.Contains("BAO CAO TAI CHINH") && !normalized.Contains("BCTC")) continue;
+            string title = content.Length > 0 ? content : $"BCTC {period.Label}";
+            DateTimeOffset? published = null;
+            var milliseconds = Regex.Match(Text(Property(entry, "CreateDate")), @"/Date\((?<ms>-?\d+)(?:[+-]\d+)?\)/");
+            if (milliseconds.Success && long.TryParse(milliseconds.Groups["ms"].Value, out long ms) && ms is >= -62135596800000 and <= 253402300799999)
+                published = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+            reports.Add(new(ticker, period, uri, title, $"CafeF-CBTT[{reportType}]", reportType, CalculatePriority(reportType, title), published));
+        }
+        string fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(list.GetRawText())));
+        return new(reports, list.GetArrayLength(), Number(Property(data, "Count")), fingerprint);
     }
 
     /// <summary>

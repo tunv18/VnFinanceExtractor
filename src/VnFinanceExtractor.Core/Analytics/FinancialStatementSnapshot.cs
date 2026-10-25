@@ -12,7 +12,7 @@ public static class FinancialStatementSnapshot
         {
             Ticker = ticker, Year = year, Quarter = quarter, ReportScope = bs?.Evidence.Scope ?? "Chưa xác minh",
             BalanceEvidence = bs?.Evidence ?? new(), IncomeEvidence = income?.Evidence ?? new(), CashFlowEvidence = cash?.Evidence ?? new(),
-            BalanceSheetSource = bs == null ? "" : source, IncomeStatementSource = income == null ? "" : source, CashFlowSource = cash == null ? "" : source
+            BalanceSheetSource = bs == null ? "" : source.Length > 0 ? source : bs.Evidence.SourcePath, IncomeStatementSource = income == null ? "" : source.Length > 0 ? source : income.Evidence.SourcePath, CashFlowSource = cash == null ? "" : source.Length > 0 ? source : cash.Evidence.SourcePath
         };
         void Copy<T>(T? model, StatementEvidence? evidence) where T : class
         {

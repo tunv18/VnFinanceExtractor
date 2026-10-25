@@ -217,3 +217,8 @@ JSON trích xuất lưu SHA-256 của PDF gốc (tính một lần khi số hóa
 Kiểm chứng Windows: [workflow chạy thành công tại commit 77ebd9c](https://github.com/tunv18/VnFinanceExtractor/actions/runs/40125337798), có artifact `VnFinance-Windows-x64-Portable`. Bản này đã chạy kiểm tra khởi động thật trên Windows Server 2022; không đồng nghĩa đã kiểm tra đầy đủ dữ liệu/OCR của máy người dùng.
 
 Khi nâng cấp từ bộ đọc cũ, các trường chưa có `ExtractionVersion` hiện tại được đánh dấu chưa xác minh, kể cả trường cũ từng được tự suy tổng. Chúng không xuất thành số đã xác minh trong file tổng hợp/chỉ số cho đến khi quét PDF lại hoặc được xác nhận nhập tay. Đây là bước đọc lại một lần, không phải yêu cầu tải lại PDF đang có. Khi cập nhật chương trình, giữ nguyên thư mục `data`, SQLite, cấu hình và danh sách mã riêng.
+
+
+### Trợ lý tài chính và nguồn bảng
+
+Xem [hướng dẫn nguồn dữ liệu, ánh xạ BCTC, định giá và trợ lý tài chính](docs/FINANCIAL_ASSISTANT_WORKSPACE.md). Ưu tiên lấy bảng dữ liệu; PDF bù bảng thiếu. Claude là tùy chọn; số liệu chưa xác minh không tự dùng tính chỉ số.

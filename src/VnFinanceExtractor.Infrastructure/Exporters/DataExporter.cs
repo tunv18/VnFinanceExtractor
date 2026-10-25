@@ -14,19 +14,7 @@ using VnFinanceExtractor.Core.Validation;
 
 namespace VnFinanceExtractor.Infrastructure.Exporters;
 
-/// <summary>
-/// Trình xuất bản dữ liệu BCTC chuẩn mực cao:
-/// 1. Số hóa Y NGUYÊN cấu trúc bảng trong BCTC:
-///    Cột: Chỉ tiêu | Mã số | Thuyết minh | Số cuối kỳ | Số đầu năm
-/// 2. Chuẩn hóa vị trí hàng và Mã số (100, 110, 111, 200...) cố định cho mọi cổ phiếu
-///    để phục vụ tính toán downstream (dự án vn stock data) cực kỳ dễ dàng.
-/// 3. Xuất DUY NHẤT 1 file Excel hoàn chỉnh (.xlsx) cho mỗi mã: 1 mã 1 file, 4 sheet chính:
-///    - Cân Đối Kế Toán
-///    - Kết Quả Kinh Doanh
-///    - Lưu Chuyển Tiền Tệ
-///    - Ý Kiến Kiểm Toán
-///    Tuyệt đối không tạo file phân mảnh hay các file rác dư thừa.
-/// </summary>
+/// <summary>Exports source rows independently of the canonical fields used for financial analysis.</summary>
 public static class DataExporter
 {
     private static readonly CultureInfo ViVn = new("vi-VN");
@@ -57,81 +45,19 @@ public static class DataExporter
             Directory.CreateDirectory(dir);
         }
 
-        // Sheet 1: Bảng Cân Đối Kế Toán (Mẫu B01)
-        var bsRows = new List<Dictionary<string, object>>();
-        if (bs != null)
-        {
-            var standardBs = StandardBctcMapper.MapBalanceSheetRows(bs);
-            foreach (var r in standardBs)
-            {
-                bsRows.Add(new Dictionary<string, object>
-                {
-                    ["Chỉ tiêu"] = r.ItemName,
-                    ["Mã số"] = r.ItemCode,
-                    ["Thuyết minh"] = r.Note,
-                    ["Cột số liệu 1 (ĐVT gốc)"] = (object?)r.CurrentPeriod ?? "",
-                    ["Cột số liệu 2 (ĐVT gốc)"] = (object?)r.PreviousPeriod ?? "",
-                    ["Cột số liệu 3 (theo PDF)"] = r.SourceColumns.Count > 2 ? (object?)r.SourceColumns[2] ?? "" : "",
-                    ["Cột số liệu 4 (theo PDF)"] = r.SourceColumns.Count > 3 ? (object?)r.SourceColumns[3] ?? "" : "",
-                    ["Kiểm định ô"] = r.RequiresReview ? "OCR — cần đối chiếu" : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn",
-                    ["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "",
-                    ["Dòng gốc PDF"] = r.SourceText
-                });
-            }
-        }
-
-        // Sheet 2: Báo Cáo Kết Quả Hoạt Động Kinh Doanh (Mẫu B02)
-        var incRows = new List<Dictionary<string, object>>();
-        if (inc != null)
-        {
-            var standardInc = StandardBctcMapper.MapIncomeStatementRows(inc);
-            foreach (var r in standardInc)
-            {
-                incRows.Add(new Dictionary<string, object>
-                {
-                    ["Chỉ tiêu"] = r.ItemName,
-                    ["Mã số"] = r.ItemCode,
-                    ["Thuyết minh"] = r.Note,
-                    ["Cột số liệu 1 (ĐVT gốc)"] = (object?)r.CurrentPeriod ?? "",
-                    ["Cột số liệu 2 (ĐVT gốc)"] = (object?)r.PreviousPeriod ?? "",
-                    ["Cột số liệu 3 (theo PDF)"] = r.SourceColumns.Count > 2 ? (object?)r.SourceColumns[2] ?? "" : "",
-                    ["Cột số liệu 4 (theo PDF)"] = r.SourceColumns.Count > 3 ? (object?)r.SourceColumns[3] ?? "" : "",
-                    ["Kiểm định ô"] = r.RequiresReview ? "OCR — cần đối chiếu" : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn",
-                    ["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "",
-                    ["Dòng gốc PDF"] = r.SourceText
-                });
-            }
-        }
-
-        // Sheet 3: Báo Cáo Lưu Chuyển Tiền Tệ (Mẫu B03)
-        var cfRows = new List<Dictionary<string, object>>();
-        if (cf != null)
-        {
-            var standardCf = StandardBctcMapper.MapCashFlowRows(cf);
-            foreach (var r in standardCf)
-            {
-                cfRows.Add(new Dictionary<string, object>
-                {
-                    ["Chỉ tiêu"] = r.ItemName,
-                    ["Mã số"] = r.ItemCode,
-                    ["Thuyết minh"] = r.Note,
-                    ["Cột số liệu 1 (ĐVT gốc)"] = (object?)r.CurrentPeriod ?? "",
-                    ["Cột số liệu 2 (ĐVT gốc)"] = (object?)r.PreviousPeriod ?? "",
-                    ["Cột số liệu 3 (theo PDF)"] = r.SourceColumns.Count > 2 ? (object?)r.SourceColumns[2] ?? "" : "",
-                    ["Cột số liệu 4 (theo PDF)"] = r.SourceColumns.Count > 3 ? (object?)r.SourceColumns[3] ?? "" : "",
-                    ["Kiểm định ô"] = r.RequiresReview ? "OCR — cần đối chiếu" : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn",
-                    ["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "",
-                    ["Dòng gốc PDF"] = r.SourceText
-                });
-            }
-        }
+        var bsRows = ExportSourceRows(bs == null ? [] : StandardBctcMapper.MapBalanceSheetRows(bs), bs?.Evidence);
+        var incRows = ExportSourceRows(inc == null ? [] : StandardBctcMapper.MapIncomeStatementRows(inc), inc?.Evidence);
+        var cfRows = ExportSourceRows(cf == null ? [] : StandardBctcMapper.MapCashFlowRows(cf), cf?.Evidence);
 
         // A failed extraction must never look like a successfully digitized empty worksheet.
         void EnsureStatus(List<Dictionary<string, object>> rows, StatementEvidence? evidence, string name)
         {
             if (rows.Count == 0) rows.Add(new() { ["Chỉ tiêu"] = $"CHƯA TRÍCH XUẤT ĐƯỢC {name}; chưa hoàn tất số hóa. Giữ PDF để đọc bổ sung.", ["Kiểm định ô"] = "Thiếu bảng nguồn" });
-            rows.Insert(0, new() { ["Chỉ tiêu"] = $"ĐVT: {evidence?.Unit ?? "Chưa xác minh"} | {evidence?.Scope ?? "Chưa xác minh"} | {evidence?.PeriodBasis ?? "Chưa xác minh"}",
-                ["Kiểm định ô"] = $"{evidence?.Fields.Count ?? 0} trường nhận dạng; {evidence?.UnverifiedFields.Count ?? 0} trường cần đối chiếu" });
+            var metadata = rows.SelectMany(r => r.Keys).Distinct().ToDictionary(key => key, _ => (object)"");
+            metadata["Chỉ tiêu"] = $"ĐVT: {evidence?.Unit ?? "Chưa xác minh"} | {evidence?.Scope ?? "Chưa xác minh"} | {evidence?.PeriodBasis ?? "Chưa xác minh"}";
+            metadata["Dòng gốc PDF"] = evidence == null ? "" : evidence.ColumnMappingStatus + " | " + string.Join(" | ", evidence.SourceColumnHeaders);
+            metadata["Kiểm định ô"] = $"{evidence?.Fields.Count ?? 0} trường nhận dạng; {evidence?.UnverifiedFields.Count ?? 0} trường cần đối chiếu; giữ cả dòng chưa ánh xạ";
+            rows.Insert(0, metadata);
         }
         EnsureStatus(bsRows, bs?.Evidence, "CÂN ĐỐI KẾ TOÁN");
         EnsureStatus(incRows, inc?.Evidence, "KẾT QUẢ KINH DOANH");
@@ -163,7 +89,9 @@ public static class DataExporter
         {
             string statusStr = audit.Status == IntegrityStatus.Balanced
                 ? "Các phép đối chiếu thực hiện được không phát hiện chênh lệch; xem dữ liệu còn thiếu"
-                : $"CẢNH BÁO SAI LỆCH (Chênh lệch: {audit.BalanceDiscrepancy:N0} VNĐ)";
+                : audit.Status == IntegrityStatus.InsufficientData ? "Chưa đủ số liệu xác minh để kết luận kiểm định"
+                : "Có cảnh báo; xem đối chiếu và đơn vị gốc từng bảng";
+            foreach (string finding in audit.Findings) AddAudit("Nhận xét kiểm định", finding);
             AddAudit("Kiểm định Cân đối kế toán (Tài sản == Nguồn vốn)", statusStr);
         }
 
@@ -180,6 +108,7 @@ public static class DataExporter
         foreach (string missing in quality.Missing) AddAudit("Dữ liệu còn thiếu / cần đối chiếu", missing);
         AddAudit("Đơn vị gốc CĐKT / KQKD / LCTT", $"{bs?.Evidence.Unit} / {inc?.Evidence.Unit} / {cf?.Evidence.Unit}");
         AddAudit("Phạm vi CĐKT / KQKD / LCTT", $"{bs?.Evidence.Scope} / {inc?.Evidence.Scope} / {cf?.Evidence.Scope}");
+        AddAudit("Nguồn CĐKT", context.BalanceSheetSource); AddAudit("Nguồn KQKD", context.IncomeStatementSource); AddAudit("Nguồn LCTT", context.CashFlowSource);
         AddAudit("Cột dữ liệu", "Giữ thứ tự các cột số theo PDF; không tự gán quý/lũy kế hoặc đầu năm/năm trước khi chưa xác minh tiêu đề.");
         var sheets = new Dictionary<string, object>
         {
@@ -216,6 +145,31 @@ public static class DataExporter
         finally { if (File.Exists(stagingFile)) File.Delete(stagingFile); }
     }
 
+    private static List<Dictionary<string, object>> ExportSourceRows(List<BctcStandardRow> source, StatementEvidence? proof)
+    {
+        int numericWidth = source.Any(r => r.SourceColumns.Count > 0) ? source.Max(r => r.SourceColumns.Count) : 2;
+        int rawWidth = source.Select(r => r.SourceCells.Count).DefaultIfEmpty(0).Max();
+        return source.Select(r =>
+        {
+            var row = new Dictionary<string, object>
+            {
+                ["STT dòng nguồn"] = r.RowIndex, ["Chỉ tiêu"] = r.ItemName, ["Mã số"] = r.ItemCode, ["Thuyết minh"] = r.Note
+            };
+            for (int i = 0; i < numericWidth; i++)
+                row[$"{(proof?.SourceColumnHeaders.Count > i ? proof.SourceColumnHeaders[i] : "Cột số liệu " + (i + 1) + " theo nguồn")} [cột {i + 1}]"] =
+                    (object?)(r.SourceColumns.Count > i ? r.SourceColumns[i] : i == 0 ? r.CurrentPeriod : i == 1 ? r.PreviousPeriod : null) ?? "";
+            row["Giá trị chỉ tiêu chuẩn đã xác nhận"] = (object?)r.ConfirmedValue ?? "";
+            row["Nguồn xác nhận / điều chỉnh"] = r.ConfirmationSource;
+            row["Kiểm định ô"] = r.IsSourceOnly ? "Giữ dòng gốc — chưa tách/ánh xạ số; xem các cột nguyên văn"
+                : r.RequiresReview ? (r.HasOcrSource ? "OCR — cần đối chiếu" : "Số nguồn — chưa xác minh đơn vị/phạm vi/cơ sở kỳ") : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn";
+            row["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "";
+            row["Dòng trên trang"] = r.SourceLineNumber > 0 ? r.SourceLineNumber : "";
+            row["Dòng gốc PDF"] = r.SourceText;
+            for (int i = 0; i < rawWidth; i++) row[$"Ô nguyên văn {i + 1}"] = r.SourceCells.Count > i ? r.SourceCells[i] : "";
+            return row;
+        }).ToList();
+    }
+
     /// <summary>
     /// Xuất file Excel chuỗi thời gian nhiều năm theo đúng cấu trúc hàng chuẩn hóa
     /// Cột: Chỉ tiêu | Mã số | Thuyết minh | Năm 2024 | Năm 2023 | Năm 2022...
@@ -227,91 +181,8 @@ public static class DataExporter
         List<CashFlowStatement> cfList,
         string filePath)
     {
-        var dir = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
-        var sortedBs = bsList.OrderBy(b => b.Year).ToList();
-        var bsRows = new List<Dictionary<string, object>>();
-        if (sortedBs.Count > 0)
-        {
-            var baseRows = StandardBctcMapper.MapBalanceSheetRows(sortedBs.Last());
-            foreach (var template in baseRows)
-            {
-                var row = new Dictionary<string, object>
-                {
-                    ["Chỉ tiêu"] = template.ItemName,
-                    ["Mã số"] = template.ItemCode,
-                    ["Thuyết minh"] = template.Note
-                };
-                foreach (var b in sortedBs)
-                {
-                    var bRows = StandardBctcMapper.MapBalanceSheetRows(b);
-                    var matched = bRows.FirstOrDefault(r => r.ItemCode == template.ItemCode);
-                    row[$"Năm {b.Year}"] = matched?.RequiresReview == true ? "—" : FormatMoney(matched?.CurrentPeriod);
-                }
-                bsRows.Add(row);
-            }
-        }
-
-        var sortedInc = incList.OrderBy(i => i.Year).ToList();
-        var incRows = new List<Dictionary<string, object>>();
-        if (sortedInc.Count > 0)
-        {
-            var baseRows = StandardBctcMapper.MapIncomeStatementRows(sortedInc.Last());
-            foreach (var template in baseRows)
-            {
-                var row = new Dictionary<string, object>
-                {
-                    ["Chỉ tiêu"] = template.ItemName,
-                    ["Mã số"] = template.ItemCode,
-                    ["Thuyết minh"] = template.Note
-                };
-                foreach (var inc in sortedInc)
-                {
-                    var iRows = StandardBctcMapper.MapIncomeStatementRows(inc);
-                    var matched = iRows.FirstOrDefault(r => r.ItemCode == template.ItemCode);
-                    row[$"Năm {inc.Year}"] = matched?.RequiresReview == true ? "—" : FormatMoney(matched?.CurrentPeriod);
-                }
-                incRows.Add(row);
-            }
-        }
-
-        var sortedCf = cfList.OrderBy(c => c.Year).ToList();
-        var cfRows = new List<Dictionary<string, object>>();
-        if (sortedCf.Count > 0)
-        {
-            var baseRows = StandardBctcMapper.MapCashFlowRows(sortedCf.Last());
-            foreach (var template in baseRows)
-            {
-                var row = new Dictionary<string, object>
-                {
-                    ["Chỉ tiêu"] = template.ItemName,
-                    ["Mã số"] = template.ItemCode,
-                    ["Thuyết minh"] = template.Note
-                };
-                foreach (var cf in sortedCf)
-                {
-                    var cRows = StandardBctcMapper.MapCashFlowRows(cf);
-                    var matched = cRows.FirstOrDefault(r => r.ItemCode == template.ItemCode);
-                    row[$"Năm {cf.Year}"] = matched?.RequiresReview == true ? "—" : FormatMoney(matched?.CurrentPeriod);
-                }
-                cfRows.Add(row);
-            }
-        }
-
-        var sheets = new Dictionary<string, object>
-        {
-            ["CĐKT Nhiều Năm"] = bsRows,
-            ["KQKD Nhiều Năm"] = incRows,
-            ["LCTT Nhiều Năm"] = cfRows
-        };
-
-        await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
-        AutoFitColumns(filePath);
-        PreserveExcelPrecision(filePath);
+        await ExportPeriodSeriesWorkbookAsync(ticker, new ReportBatch { Ticker = ticker,
+            BalanceSheets = bsList, IncomeStatements = incList, CashFlows = cfList }, filePath);
     }
 
     /// <summary>
@@ -391,12 +262,30 @@ public static class DataExporter
                 batch.CashFlows,
                 c => new ReportPeriod(c.Year, c.Quarter),
                 c => StandardBctcMapper.MapCashFlowRows(c)),
-            ["Chỉ Số Tài Chính"] = BuildRatioSeriesRows(batch)
+            ["Chỉ Số Tài Chính"] = BuildRatioSeriesRows(batch),
+            ["Dong nguon cac ky"] = SourceSeriesTable(batch)
         };
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
         AutoFitColumns(filePath);
         PreserveExcelPrecision(filePath);
+    }
+
+    private static DataTable SourceSeriesTable(ReportBatch batch)
+    {
+        var table = new DataTable();
+        foreach (string header in new[] { "Mã", "Kỳ", "Bảng", "STT dòng nguồn", "Mã dòng gốc", "Chỉ tiêu nguồn", "Thuyết minh", "Các cột số gốc (JSON)", "Giá trị chuẩn xác nhận", "ĐVT nguồn", "Phạm vi", "Cơ sở kỳ", "Kiểm định cột", "Trang", "Dòng trên trang", "Dòng nguyên văn", "Nguồn", "Xác nhận / điều chỉnh" }) table.Columns.Add(header);
+        void Append(ReportPeriod period, string statement, StatementEvidence proof, List<BctcStandardRow> rows)
+        {
+            foreach (var row in rows)
+                table.Rows.Add(batch.Ticker, period.Label, statement, row.RowIndex, row.ItemCode, row.ItemName, row.Note,
+                    JsonSerializer.Serialize(row.SourceColumns), row.ConfirmedValue?.ToString(CultureInfo.InvariantCulture) ?? "", proof.Unit, proof.Scope, proof.PeriodBasis,
+                    proof.ColumnMappingStatus, row.SourcePage, row.SourceLineNumber, row.SourceText, proof.SourcePath, row.ConfirmationSource);
+        }
+        foreach (var report in batch.BalanceSheets) Append(new(report.Year, report.Quarter), "BS", report.Evidence, report.StandardRows);
+        foreach (var report in batch.IncomeStatements) Append(new(report.Year, report.Quarter), "IS", report.Evidence, report.StandardRows);
+        foreach (var report in batch.CashFlows) Append(new(report.Year, report.Quarter), "CF", report.Evidence, report.StandardRows);
+        return table;
     }
 
     private static List<Dictionary<string, object>> BuildSeriesRows<T>(
@@ -436,10 +325,10 @@ public static class DataExporter
                 var entry = byPeriod.FirstOrDefault(x => x.Period.Equals(period));
                 var candidates = entry.Rows?.Where(x => x.ReportType == template.ReportType && x.ItemCode == template.ItemCode).ToArray() ?? [];
                 var matchingLabel = candidates.Where(x => PdfLabel(x.ItemName) == PdfLabel(template.ItemName)).ToArray();
-                var item = matchingLabel.Length == 1 ? matchingLabel[0] : candidates.Length == 1 && template.ItemCode.Length > 0 ? candidates[0] : null;
+                var item = matchingLabel.Length == 1 ? matchingLabel[0] : null;
                 
-                decimal? rawVal = item?.CurrentPeriod;
-                if (rawVal.HasValue && item?.RequiresReview != true)
+                decimal? rawVal = item?.ConfirmedValue ?? item?.CurrentPeriod;
+                if (rawVal.HasValue && (item?.ConfirmedValue.HasValue == true || item?.RequiresReview != true))
                 {
                     decimal num = rawVal.Value;
                     row[period.Label] = num;

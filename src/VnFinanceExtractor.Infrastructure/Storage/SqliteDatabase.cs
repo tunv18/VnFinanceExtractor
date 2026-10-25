@@ -461,7 +461,7 @@ public class SqliteDatabase
             cmd.Parameters.AddWithValue("$undistributed_earnings", (double)bs.UndistributedEarnings);
             cmd.Parameters.AddWithValue("$source_file", (object?)sourceFile ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$updated_at", DateTime.UtcNow.ToString("o"));
-            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(CaptureEvidence(bs, bs.Evidence, bs.StandardRows), FinancialJsonOptions.Database));
+            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(CaptureEvidence(bs, bs.Evidence, bs.StandardRows, sourceFile), FinancialJsonOptions.Database));
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -513,7 +513,7 @@ public class SqliteDatabase
             cmd.Parameters.AddWithValue("$deferred_tax_expense", (double)inc.DeferredTaxExpense);
             cmd.Parameters.AddWithValue("$source_file", (object?)sourceFile ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$updated_at", DateTime.UtcNow.ToString("o"));
-            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(CaptureEvidence(inc, inc.Evidence, inc.StandardRows), FinancialJsonOptions.Database));
+            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(CaptureEvidence(inc, inc.Evidence, inc.StandardRows, sourceFile), FinancialJsonOptions.Database));
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -548,7 +548,7 @@ public class SqliteDatabase
             cmd.Parameters.AddWithValue("$ending_cash", (double)cf.EndingCash);
             cmd.Parameters.AddWithValue("$source_file", (object?)sourceFile ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$updated_at", DateTime.UtcNow.ToString("o"));
-            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(CaptureEvidence(cf, cf.Evidence, cf.StandardRows), FinancialJsonOptions.Database));
+            cmd.Parameters.AddWithValue("$evidence_json", JsonSerializer.Serialize(CaptureEvidence(cf, cf.Evidence, cf.StandardRows, sourceFile), FinancialJsonOptions.Database));
 
             await cmd.ExecuteNonQueryAsync();
         }
@@ -1153,7 +1153,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.ticker,p.year,p.quarter,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " AS current_stamp FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:','evidence-v7:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:','evidence-v7:','evidence-v8:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
         using var reader = await command.ExecuteReaderAsync(ct);
         var periods = new HashSet<(string, ReportPeriod)>();
         while (await reader.ReadAsync(ct))
@@ -1175,7 +1175,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.source_file,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v7:') AND p.source_file=b.source_file;";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v8:') AND p.source_file=b.source_file;";
         using var reader = await command.ExecuteReaderAsync();
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         while (await reader.ReadAsync())
@@ -1212,11 +1212,12 @@ public class SqliteDatabase
         return stats;
     }
 
-    private static StatementEvidence CaptureEvidence<T>(T model, StatementEvidence evidence, List<BctcStandardRow> rows)
+    private static StatementEvidence CaptureEvidence<T>(T model, StatementEvidence evidence, List<BctcStandardRow> rows, string? sourceFile)
     {
         foreach (var property in typeof(T).GetProperties().Where(p => p.PropertyType == typeof(decimal)))
             if (evidence.Fields.Contains(property.Name)) evidence.Values[property.Name] = (decimal)property.GetValue(model)!;
         evidence.Rows = rows;
+        if (!string.IsNullOrEmpty(sourceFile)) evidence.SourcePath = sourceFile;
         return evidence;
     }
 
@@ -1227,7 +1228,7 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "pdf-v8" or "structured-v1" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }

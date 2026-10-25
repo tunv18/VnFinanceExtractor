@@ -55,7 +55,7 @@ public class PdfDigitalizer
     private readonly SemaphoreSlim _gate = new(ProcessingParallelism.Current.PdfWorkers);
     private readonly SemaphoreSlim _sweepGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileGates = new(StringComparer.OrdinalIgnoreCase);
-    private const string CacheVersion = "evidence-v7:";
+    private const string CacheVersion = "evidence-v8:";
     private readonly IPdfOcrEngine? _ocr;
     public Func<string, CancellationToken, Task<SourceCheckResult>>? CollectSourcesAsync { get; set; }
     private readonly SemaphoreSlim _sourceGate = new(ProcessingParallelism.Current.SourceWorkers, ProcessingParallelism.Current.SourceWorkers);
@@ -101,6 +101,20 @@ public class PdfDigitalizer
         _databaseIdentity = new(() => _database.GetDatabaseIdentityAsync());
     }
 
+    public async Task<IReadOnlyList<OcrPdfPage>?> ReadSavedSourcePagesAsync(string ticker, ReportPeriod period, MarketSummaryItem? summary, CancellationToken ct = default)
+    {
+        if (summary == null) return null;
+        var sources = new[] { summary.BalanceSheetSource, summary.IncomeStatementSource, summary.CashFlowSource }.Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (sources.Length != 1 || !sources[0].EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return null;
+        string path = Path.Combine(_storageConfig.GetTickerExportsDirectory(ticker, !period.IsAnnual), Path.GetFileNameWithoutExtension(sources[0]) + ".trichxuat.json");
+        if (!File.Exists(path)) return null;
+        using var snapshot = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(path, ct));
+        var capture = System.Text.Json.JsonSerializer.Deserialize<PdfExtractionResult>(snapshot.RootElement.GetProperty("Data").GetRawText());
+        if (capture == null || capture.DetectedTicker != ticker || capture.DetectedYear != period.Year || capture.DetectedQuarter != period.Quarter)
+            throw new InvalidDataException("Bản lưu trang nguồn không khớp mã/kỳ; giữ workbook hiện có.");
+        return capture.SourcePages;
+    }
+
     public async Task RefreshSupplementedPeriodExportsAsync(string ticker, CancellationToken ct = default)
     {
         var batch = await _database.GetReportBatchAsync(ticker);
@@ -117,8 +131,11 @@ public class PdfDigitalizer
             string directory = _storageConfig.GetTickerExportsDirectory(ticker, !period.IsAnnual);
             Directory.CreateDirectory(directory);
             string prefix = Path.Combine(directory, $"{ticker}_BCTC_{period.FileSuffix}");
-            await DataExporter.ExportTickerWorkbookAsync(ticker, period.Year, bs, income, cash, null, null, null, prefix + ".xlsx",
-                summary, summaries.FirstOrDefault(x => x.Year == period.Year - 1 && x.Quarter == period.Quarter));
+            var sourcePages = await ReadSavedSourcePagesAsync(ticker, period, summary, ct);
+            var opinion = await _database.GetAuditorOpinionAsync(ticker, period.Year, period.Quarter);
+            var audit = AccountingValidator.Audit(bs, income, cash);
+            await DataExporter.ExportTickerWorkbookAsync(ticker, period.Year, bs, income, cash, null, opinion, audit, prefix + ".xlsx",
+                summary, summaries.FirstOrDefault(x => x.Year == period.Year - 1 && x.Quarter == period.Quarter), sourcePages);
             string temporary = prefix + ".bosung.json.tmp";
             await File.WriteAllTextAsync(temporary, System.Text.Json.JsonSerializer.Serialize(new { BalanceSheet = bs, IncomeStatement = income, CashFlow = cash,
                 Sources = (await _database.GetSupplementsAsync(ticker)).Where(x => x.Year == period.Year && x.Quarter == period.Quarter) }, FinancialJsonOptions.Snapshot), ct);
@@ -424,7 +441,7 @@ public class PdfDigitalizer
         return rank;
     }
 
-    private void MarkMasterDirty()
+    public void MarkMasterDirty()
     {
         Interlocked.Increment(ref _dataRevision);
         lock (_manifestLock)

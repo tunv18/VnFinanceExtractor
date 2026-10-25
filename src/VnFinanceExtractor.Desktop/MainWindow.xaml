@@ -14,7 +14,7 @@
 
     <Window.Resources>
         <SolidColorBrush x:Key="BgBase" Color="#F5F5F8"/>
-        <SolidColorBrush x:Key="BgSidebar" Color="#37393F"/>
+        <SolidColorBrush x:Key="BgSidebar" Color="#1C293D"/>
         <SolidColorBrush x:Key="BgCard" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="BgCardAlt" Color="#F7F9FC"/>
         <SolidColorBrush x:Key="BgInput" Color="#FFFFFF"/>
@@ -361,20 +361,25 @@
                                         <DropShadowEffect BlurRadius="14" Opacity="0.18" ShadowDepth="4"/>
                                     </Border.Effect>
                                     <StackPanel>
-                                        <TextBlock Text="TẢI BCTC THEO MÃ TÙY CHỌN" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4"/>
+                                        <TextBlock Text="CẬP NHẬT DỮ LIỆU BCTC THEO MÃ" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4"/>
                                         <TextBlock Text="Nhập một hoặc nhiều mã (ví dụ: dgc, hpg, vnm...):" FontSize="10.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                         <TextBox x:Name="TxtCustomTickers" FontSize="13" FontWeight="Bold" Foreground="{StaticResource Accent}" Padding="8,6" Margin="0,0,0,10" Tag="Ví dụ: DGC, HPG, VNM, FPT..."/>
                                         <TextBlock Text="Phạm vi tải:" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
                                         <RadioButton x:Name="RadioCustomRecent" Content="8 quý và 5 năm gần nhất (khuyên dùng)" IsChecked="True" FontSize="11" Margin="0,0,0,4"/>
+                                        <RadioButton x:Name="RadioCustom8Q" Content="8 quý gần nhất (BCTC quý)" FontSize="11" Margin="0,0,0,4"/>
                                         <RadioButton x:Name="RadioCustom5Y" Content="5 năm gần nhất (BCTC năm)" FontSize="11" Margin="0,0,0,4"/>
                                         <RadioButton x:Name="RadioCustomFull" Visibility="Collapsed" IsEnabled="False" IsTabStop="False" Content="Toàn bộ lịch sử (Quý + Năm từ 2009)" FontSize="11" Margin="0,0,0,12"/>
+                                        <Expander Header="Phạm vi nâng cao" Margin="0,10,0,14"><StackPanel Margin="0,8,0,0">
+                                            <CheckBox x:Name="ChkStructuredHistory" Content="Toàn bộ lịch sử dữ liệu bảng từ 2009"/>
+                                            <TextBlock Text="Thay phạm vi gần nhất. Ưu tiên bảng dữ liệu, chỉ tải PDF bù kỳ/bảng thiếu; không tải lại PDF đã lưu trữ đủ điều kiện." Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                        </StackPanel></Expander>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <Button Content="Đóng" Style="{StaticResource GhostBtn}" Click="BtnCloseCustomDownload_Click" Margin="0,0,4,0"/>
-                                            <Button Grid.Column="1" Content="🚀 Bắt đầu tải" Style="{StaticResource BaseBtn}" Click="BtnStartCustomDownload_Click" Margin="4,0,0,0"/>
+                                            <Button Grid.Column="1" Content="Bắt đầu cập nhật" Style="{StaticResource BaseBtn}" Click="BtnStartCustomDownload_Click" Margin="4,0,0,0"/>
                                         </Grid>
                                     </StackPanel>
                                 </Border>
@@ -383,8 +388,8 @@
                         <!-- Nhóm nút Cập nhật tất cả danh mục (Kèm menu xổ xuống ẩn tùy chọn Tải full dữ liệu) -->
                         <Grid Grid.Column="3" VerticalAlignment="Center" Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal">
-                                <Button x:Name="BtnDownloadRecent" Content="⬇ Cập nhật tất cả danh mục" Style="{StaticResource SplitMainBtn}" Click="BtnDownloadRecent_Click" ToolTip="Tải BCTC 8 quý gần nhất và 5 năm gần nhất cho cả danh mục (Khuyên dùng)"/>
-                                <ToggleButton x:Name="ToggleDownloadOptions" Style="{StaticResource SplitToggleBtn}" ToolTip="Tùy chọn tải: theo mã hoặc tải toàn bộ lịch sử"/>
+                                <Button x:Name="BtnDownloadRecent" Content="Cập nhật dữ liệu danh mục" Style="{StaticResource SplitMainBtn}" Click="BtnDownloadRecent_Click" ToolTip="Lấy bảng 8 quý + 5 năm; chỉ tải PDF cho các kỳ/bảng còn thiếu"/>
+                                <ToggleButton x:Name="ToggleDownloadOptions" Style="{StaticResource SplitToggleBtn}" ToolTip="Chọn phạm vi tải PDF và số hóa BCTC"/>
                             </StackPanel>
                             <Popup x:Name="PopupDownloadOptions" IsOpen="{Binding IsChecked, ElementName=ToggleDownloadOptions, Mode=TwoWay}" PlacementTarget="{Binding ElementName=BtnDownloadRecent}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
                                 <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,4,0,0" Width="330">
@@ -398,7 +403,7 @@
                                                     <TextBlock Text="⬇" Foreground="{StaticResource Accent}" FontWeight="Bold" Margin="0,0,8,0"/>
                                                     <TextBlock Text="Cập nhật tất cả danh mục (Khuyên dùng)" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
                                                 </StackPanel>
-                                                <TextBlock Text="Tải 8 quý gần nhất và 5 năm BCTC gần nhất cho toàn bộ danh mục" FontSize="10.5" Foreground="{StaticResource TextSecondary}" Margin="20,2,0,0"/>
+                                                <TextBlock Text="Bảng dữ liệu trước → PDF bù thiếu · mặc định 8 quý + 5 năm" FontSize="10.5" Foreground="{StaticResource TextSecondary}" Margin="20,2,0,0"/>
                                             </StackPanel>
                                         </Button>
 
@@ -440,10 +445,20 @@
                 <!-- Dashboard: colored metrics, filters, and a full-width ledger -->
                 <Grid x:Name="PanelDashboard">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <Grid x:Name="DashboardMetrics" Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Grid x:Name="DashboardMetrics" Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.25*"/></Grid.ColumnDefinitions>
                         <Border Grid.Column="0" Style="{StaticResource MetricBand}" Background="#FF832D"><StackPanel><TextBlock x:Name="CardRevenue" Text="—" Style="{StaticResource BandValue}"/><TextBlock Text="Doanh thu thuần kỳ gần nhất" Style="{StaticResource BandCaption}"/><TextBlock x:Name="CardRevenueSub" Text="Chưa có dữ liệu" Style="{StaticResource BandCaption}" FontSize="10" Opacity="0.9"/></StackPanel></Border>
                         <Border Grid.Column="1" Style="{StaticResource MetricBand}" Background="#00AAE4"><StackPanel><TextBlock x:Name="CardProfit" Text="—" Style="{StaticResource BandValue}"/><TextBlock Text="Lợi nhuận sau thuế kỳ gần nhất" Style="{StaticResource BandCaption}"/><TextBlock x:Name="CardProfitSub" Text="Chưa có dữ liệu" Style="{StaticResource BandCaption}" FontSize="10" Opacity="0.9"/></StackPanel></Border>
-                        <Border Grid.Column="2" Style="{StaticResource MetricBand}" Background="#78C821" Margin="0"><StackPanel><TextBlock x:Name="CardAssets" Text="—" Style="{StaticResource BandValue}"/><TextBlock Text="Tổng tài sản cuối kỳ" Style="{StaticResource BandCaption}"/><TextBlock x:Name="CardAssetsSub" Text="Chưa có dữ liệu" Style="{StaticResource BandCaption}" FontSize="10" Opacity="0.9"/></StackPanel></Border>
+                        <Border Grid.Column="2" Style="{StaticResource MetricBand}" Background="#78C821"><StackPanel><TextBlock x:Name="CardAssets" Text="—" Style="{StaticResource BandValue}"/><TextBlock Text="Tổng tài sản cuối kỳ" Style="{StaticResource BandCaption}"/><TextBlock x:Name="CardAssetsSub" Text="Chưa có dữ liệu" Style="{StaticResource BandCaption}" FontSize="10" Opacity="0.9"/></StackPanel></Border>
+                        <Border Grid.Column="3" Style="{StaticResource MetricBand}" Background="#5264C7">
+                            <Button Click="Valuation_Click" Background="Transparent" BorderThickness="0" Padding="0" HorizontalContentAlignment="Left" Foreground="White" ToolTip="Mở phương pháp, giả định và tính giá trị mỗi cổ phiếu">
+                                <StackPanel><TextBlock x:Name="CardValuation" Text="—" Style="{StaticResource BandValue}" FontSize="22"/><TextBlock Text="Định giá cổ phiếu · VNĐ/CP" Style="{StaticResource BandCaption}"/><TextBlock x:Name="CardValuationSub" Text="Bấm để thiết lập giả định" Style="{StaticResource BandCaption}" FontSize="10" TextWrapping="Wrap"/></StackPanel>
+                            </Button>
+                        </Border>
+                        <Border Grid.Column="4" Style="{StaticResource MetricBand}" Background="#334155" Margin="0">
+                            <Button Click="Valuation_Click" Tag="health" Background="Transparent" BorderThickness="0" Padding="0" HorizontalContentAlignment="Left" Foreground="White" ToolTip="Mở phân tích sức khỏe, số liệu còn thiếu và nguồn BCTC mới nhất">
+                                <StackPanel><TextBlock x:Name="CardHealth" Text="Chưa đủ dữ liệu" Foreground="White" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="Sức khỏe doanh nghiệp" Style="{StaticResource BandCaption}" Margin="0,6,0,0"/><TextBlock x:Name="CardHealthSub" Text="Theo BCTC mới nhất" Style="{StaticResource BandCaption}" FontSize="10" TextWrapping="Wrap"/></StackPanel>
+                            </Button>
+                        </Border>
                     </Grid>
                     <Grid x:Name="DashboardProgress" Grid.Row="1" Margin="6,0,6,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel><ProgressBar x:Name="ProgressDownload" Minimum="0" Maximum="100" Height="4" Value="0" Margin="0,0,22,6"/><DockPanel Margin="0,0,22,0"><TextBlock x:Name="TxtProgressDetail" Text="Sẵn sàng cập nhật báo cáo tài chính." FontSize="10.5" Foreground="#73767D" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="TxtDownloadStats" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Accent}" HorizontalAlignment="Right"/></DockPanel></StackPanel>
@@ -458,7 +473,7 @@
                                 <Button Grid.Column="4" Content="Xuất Excel" Style="{StaticResource GhostBtn}" Padding="13,6" MinHeight="30" Click="BtnExportAll_Click" ToolTip="Xuất tổng hợp đầy đủ danh mục"/>
                             </Grid>
                             <TabControl x:Name="DashboardRecords" Grid.Row="1" SelectionChanged="DashboardRecords_Changed" Margin="8,0,8,0">
-                                <TabItem Header="Tổng hợp mã đã số hóa">
+                                <TabItem Header="Tổng hợp dữ liệu doanh nghiệp">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
@@ -630,6 +645,20 @@
                                             <DataGridTextColumn Header="Chi tiết" Binding="{Binding Detail}" Width="*"/>
                                         </DataGrid.Columns>
                                     </DataGrid><Border IsHitTestVisible="False" VerticalAlignment="Center" Padding="20,55"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=GridLate}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style><StackPanel HorizontalAlignment="Center"><TextBlock x:Name="TxtLateEmptyTitle" Text="Chưa có kết quả rà soát" FontSize="13" Foreground="#73767C" HorizontalAlignment="Center"/><TextBlock Text="Dữ liệu hiển thị sau khi tải và số hóa tài liệu công bố." Style="{StaticResource Caption}" Margin="0,8,0,0" HorizontalAlignment="Center"/></StackPanel></Border></Grid></TabItem>
+                                <TabItem Header="Tiến độ từng kỳ">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Top" Padding="12,10" Background="#F8F9FB"><TextBlock Text="Theo dõi từng quý/năm: PDF đã có, nguồn chưa trả, lỗi tải, số hóa và dữ liệu cần đối chiếu. Số kỳ mục tiêu vẫn được giữ khi nguồn trả thiếu." TextWrapping="Wrap" Foreground="{StaticResource TextSecondary}"/></Border>
+                                        <DataGrid x:Name="GridAcquisition" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" EnableRowVirtualization="True" EnableColumnVirtualization="True">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Mã CK" Binding="{Binding Ticker}" Width="75"/>
+                                                <DataGridTextColumn Header="Kỳ yêu cầu" Binding="{Binding Period}" Width="130"/>
+                                                <DataGridTextColumn Header="Trạng thái" Binding="{Binding Status}" Width="210"/>
+                                                <DataGridTextColumn Header="Chi tiết / dữ liệu còn thiếu" Binding="{Binding Detail}" Width="460"/>
+                                                <DataGridTextColumn Header="Nguồn / tệp" Binding="{Binding Source}" Width="380"/>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </DockPanel>
+                                </TabItem>
                             </TabControl>
                             <Border Grid.Row="2" BorderBrush="#E3E4E8" BorderThickness="0,1,0,0" Padding="14,8"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="TxtRecordCount" Text="Tổng số: 0 báo cáo" FontSize="10.5" Foreground="#6D7179" VerticalAlignment="Center"/>
@@ -693,6 +722,27 @@
                         <Grid MinHeight="160"><DataGrid x:Name="GridRatios" Margin="4"/><Border IsHitTestVisible="False" VerticalAlignment="Center" Padding="18,64,18,32"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=GridRatios}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style><StackPanel HorizontalAlignment="Center"><TextBlock Text="Chưa đủ dữ liệu tính chỉ số" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Center"/><TextBlock Text="Dữ liệu hiển thị sau khi tải và số hóa PDF thật." Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0,7,0,0"/></StackPanel></Border></Grid>
                     </Border>
                 </Grid>
+                    <Grid x:Name="AssistantPanel" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource Card}" Background="#F8FAFC" Margin="0,0,12,0"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+                            <TextBlock Text="TRỢ LÝ TÀI CHÍNH" FontSize="16" FontWeight="SemiBold" Foreground="#172A47" Margin="0,0,0,8"/>
+                            <TextBlock Text="Phân tích theo ngành từ BCTC đang lưu, công thức có kiểm định và nguồn từng số liệu." Style="{StaticResource Caption}" Margin="0,0,0,18"/>
+                            <TextBlock Text="Quy trình phân tích" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                            <ComboBox x:Name="CboAssistantWorkflow" SelectedIndex="0" Margin="0,0,0,14"><ComboBoxItem Content="Tổng quan doanh nghiệp"/><ComboBoxItem Content="Chất lượng lợi nhuận và dòng tiền"/><ComboBoxItem Content="So sánh cùng kỳ và tăng trưởng"/><ComboBoxItem Content="Đối chiếu bất thường ba bảng"/><ComboBoxItem Content="Định giá theo ngành và giả định"/></ComboBox>
+                            <TextBlock Text="Câu hỏi của bạn" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                            <TextBox x:Name="TxtAssistantQuestion" MinHeight="110" AcceptsReturn="True" MaxLength="2000" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Text="Phân tích BCTC mới nhất, rủi ro cần theo dõi và dữ liệu còn thiếu."/>
+                            <CheckBox x:Name="ChkAssistantClaude" Content="Dùng Claude để diễn giải" Margin="0,16,0,7"/>
+                            <TextBlock Text="Khi bật, chỉ gửi gói số liệu đã xác minh và câu hỏi khi bạn bấm Phân tích. Không gửi toàn bộ PDF." Style="{StaticResource Caption}" Margin="0,0,0,14"/>
+                            <Button x:Name="BtnAssistantAnalyze" Content="Phân tích doanh nghiệp" Style="{StaticResource BaseBtn}" Click="AssistantAnalyze_Click" Margin="0,0,0,8"/>
+                            <Button x:Name="BtnAssistantStop" Content="Dừng phân tích" IsEnabled="False" Style="{StaticResource GhostBtn}" Click="AssistantStop_Click" Margin="0,0,0,8"/>
+                            <Button Content="Mở định giá và sức khỏe" Style="{StaticResource GhostBtn}" Click="Valuation_Click" Margin="0,0,0,8"/>
+                            <Button Content="Lưu báo cáo phân tích…" Style="{StaticResource GhostBtn}" Click="AssistantExport_Click"/>
+                        </StackPanel></ScrollViewer></Border>
+                        <Border Grid.Column="1" Style="{StaticResource Card}" Padding="0"><DockPanel>
+                            <Border DockPanel.Dock="Top" Background="#EDF3FF" Padding="16,12" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"><TextBlock x:Name="TxtAssistantStatus" Text="Sẵn sàng · phân tích tại máy; Claude là tùy chọn" Foreground="#24416A" FontWeight="SemiBold" TextWrapping="Wrap"/></Border>
+                            <TextBox x:Name="TxtAssistantAnswer" IsReadOnly="True" IsUndoEnabled="False" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="13" Padding="20" BorderThickness="0" Background="White" Text="Chọn doanh nghiệp ở ô tìm mã, chọn quy trình và bấm Phân tích. Kết quả ghi rõ kỳ, loại hình, phạm vi và dữ liệu chưa đủ cơ sở."/>
+                        </DockPanel></Border>
+                    </Grid>
                     <Grid x:Name="GrowthScreenPanel" Visibility="Collapsed"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                         <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Padding="14" Margin="0,0,0,10"><StackPanel>
                             <WrapPanel>

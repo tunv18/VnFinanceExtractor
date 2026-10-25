@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Data;
 using System.IO.Compression;
 using System.Xml.Linq;
@@ -34,14 +35,14 @@ internal static class MarketSummaryWorkbook
         ("OtherExpenses", "Chi phí khác", "KẾT QUẢ KINH DOANH"), ("OtherProfit", "Lợi nhuận khác", "KẾT QUẢ KINH DOANH"),
         ("ProfitBeforeTax", "LỢI NHUẬN TRƯỚC THUẾ", "KẾT QUẢ KINH DOANH"), ("CurrentTaxExpense", "Thuế TNDN hiện hành", "KẾT QUẢ KINH DOANH"),
         ("DeferredTaxExpense", "Thuế TNDN hoãn lại", "KẾT QUẢ KINH DOANH"), ("ProfitAfterTax", "LỢI NHUẬN SAU THUẾ", "KẾT QUẢ KINH DOANH"),
-        ("BasicEarningsPerShare", "EPS (đơn vị theo PDF)", "KẾT QUẢ KINH DOANH"),
+        ("BasicEarningsPerShare", "EPS đã xác nhận (VNĐ/CP)", "KẾT QUẢ KINH DOANH"),
         ("CapitalExpenditure", "Chi mua/xây dựng TSCĐ, TSDH (dấu theo PDF)", "LƯU CHUYỂN TIỀN TỆ"),
         ("OperatingCashFlow", "CFO - LCTT kinh doanh", "LƯU CHUYỂN TIỀN TỆ"), ("InvestingCashFlow", "CFI - LCTT đầu tư", "LƯU CHUYỂN TIỀN TỆ"),
         ("FinancingCashFlow", "CFF - LCTT tài chính", "LƯU CHUYỂN TIỀN TỆ"), ("NetCashFlow", "LCTT thuần trong kỳ", "LƯU CHUYỂN TIỀN TỆ"),
         ("BeginningCash", "Tiền đầu kỳ", "LƯU CHUYỂN TIỀN TỆ"), ("EndingCash", "Tiền cuối kỳ", "LƯU CHUYỂN TIỀN TỆ")
     ];
 
-    private static Column[] Columns(Func<MarketSummaryItem, FinancialReview> review)
+    private static Column[] Columns(Func<MarketSummaryItem, FinancialReview> review, Func<MarketSummaryItem, FinancialHealthAssessment> health, Func<MarketSummaryItem, EnterpriseValuationResult> valuation)
     {
         var columns = new List<Column>
         {
@@ -69,6 +70,10 @@ internal static class MarketSummaryWorkbook
         columns.AddRange(FinancialRatioCalculator.SummaryDefinitions.Select(d => new Column(d.Label + " (" + d.Unit + ")", "CHỈ SỐ TÀI CHÍNH", d.Unit == "%" ? "percent" : "number", RatioKey: d.Key)));
         columns.AddRange(new Column[]
         {
+            new("Sức khỏe theo phần đã kiểm tra", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "text", m => health(m).Status),
+            new("Định giá ước tính (VNĐ/CP)", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "number", m => valuation(m).PriceVnd),
+            new("Phương pháp định giá", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "text", m => valuation(m).Model),
+            new("Cơ sở định giá / dữ liệu thiếu", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "text", m => valuation(m).Status + "; " + string.Join("; ", valuation(m).Missing)),
             new("Kết quả đối chiếu tự động", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => review(m).Summary),
             new("Điểm cần rà soát", "KIỂM ĐỊNH VÀ NGUỒN", "integer", m => review(m).Alerts),
             new("Ô chưa xác minh", "KIỂM ĐỊNH VÀ NGUỒN", "integer", m => m.BalanceEvidence.UnverifiedFields.Count + m.IncomeEvidence.UnverifiedFields.Count + m.CashFlowEvidence.UnverifiedFields.Count),
@@ -98,7 +103,20 @@ internal static class MarketSummaryWorkbook
             lookup.TryGetValue((item.Ticker.ToUpperInvariant(), item.Year - 1, item.Quarter), out var prior);
             return FinancialAnomalyAnalyzer.Analyze(item, prior);
         });
-        var definitions = Columns(item => reviews[Key(item)]);
+        var health = items.ToDictionary(Key, item =>
+        {
+            lookup.TryGetValue((item.Ticker.ToUpperInvariant(), item.Year - 1, item.Quarter), out var prior);
+            return FinancialHealthAnalyzer.Assess(item, prior);
+        });
+        var assumptions = new Dictionary<string, ValuationAssumptions?>(StringComparer.OrdinalIgnoreCase);
+        foreach (string ticker in items.Select(i => i.Ticker).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            string assumptionPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "valuation", Path.GetFileName(ticker) + ".json");
+            try { assumptions[ticker] = File.Exists(assumptionPath) ? JsonSerializer.Deserialize<ValuationAssumptions>(await File.ReadAllTextAsync(assumptionPath)) : null; }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { assumptions[ticker] = null; }
+        }
+        var valuations = items.ToDictionary(Key, item => EnterpriseValuation.Calculate(item, assumptions.GetValueOrDefault(item.Ticker)));
+        var definitions = Columns(item => reviews[Key(item)], item => health[Key(item)], item => valuations[Key(item)]);
         DataTable Table(IEnumerable<MarketSummaryItem> rows)
         {
             var table = new DataTable();
@@ -127,6 +145,8 @@ internal static class MarketSummaryWorkbook
         foreach (var note in new[]
         {
             "Số tiền giữ đơn vị gốc từng BCTC, xem các cột ĐVT; không gán tất cả là VNĐ khi chưa xác minh.",
+            "Định giá là ước tính theo giả định đã xác nhận, khóa theo kỳ/phạm vi và dấu vân tay số liệu. Không thay giá thị trường. BCTC đổi phải xác nhận lại; thiếu đầu vào để trống.",
+            "Sức khỏe chỉ mô tả phần đã kiểm tra, không tạo điểm/ngưỡng chung cho ngân hàng, chứng khoán, bảo hiểm và doanh nghiệp phi tài chính.",
             "Ô trống = thiếu đầu vào hoặc không áp dụng. Không thay dữ liệu thiếu bằng 0. Không tạo dữ liệu mẫu.",
             "Bảng Quý/Năm lấy kỳ mới nhất có dữ liệu riêng từng mã; không có nghĩa mọi mã đã công bố cùng kỳ.",
             "Lịch sử giữ riêng từng mã/năm/quý. Không cộng quý với cả năm, không nhân một quý thành cả năm.",
