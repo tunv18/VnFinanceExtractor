@@ -36,3 +36,13 @@ Phản hồi SSI thực tế hiện có revenue/profit/asset/lengthReport nhưng
 Bump parser sang evidence-v6 để không bỏ qua dữ liệu sai vĩnh viễn. Giữ các archive v5 đầy đủ. Bản cũ chưa lưu chữ/trang thì phải đọc bổ sung một lần, không thể tái tạo số bị bỏ qua từ XLSX rỗng. Không xóa DB/PDF để làm lại. Không tự xóa PDF; OCR/partial chưa xác minh không đủ điều kiện lưu trữ miễn tải lại.
 
 Đã kiểm tra tĩnh XAML, diff và thực thi SQL tổng hợp trên production schema rỗng; đã xem PDF AAA và OCR thử các trang thật. Đã bổ sung regression tests cho kỳ IS/CF độc lập, ghép dòng, provenance khác file, nguồn thiếu metadata, replay OCR thật và ba bảng AAA/bốn cột. Tests .NET chưa chạy theo yêu cầu không biên dịch. Chưa kiểm chứng tương tác Windows OCR, toàn bộ số liệu AAA bằng Windows, hoặc benchmark bộ 20 GB.
+
+## Sửa từng trang và ghép bản mới nhất
+
+Đã ghép các commit GitHub 89ad2e0 và 53e636d. Giữ các cột chỉ số mới, nhưng dùng bộ tính canonical với đơn vị/phạm vi được xác minh; không lấy giá trị mặc định hoặc coi có một số dương là kỳ đã đủ điều kiện lưu trữ.
+
+Tiện ích `Sửa trang OCR…`: chọn PDF gốc hoặc kỳ đang xem, nhập trang vật lý như `6,7`. File có checkpoint dùng lại các trang khác và chỉ nhận dạng lại trang chỉ định, rồi ghép và xuất lại workbook một lần. Nếu PDF cũ chưa có checkpoint, lần đầu cần đọc bổ sung. Không xóa DB/Excel/PDF để khắc phục.
+
+Ý kiến kiểm toán/soát xét cũng được đọc khi OCR; không còn bỏ qua như luồng OCR cũ. Giữ nguyên trang báo cáo kiểm toán trong sheet nguồn; trích đoạn/kết luận và nhấn mạnh không bị cắt cứng 8/4 dòng. Nội dung OCR được đánh dấu cần đối chiếu. Phân loại kết luận soát xét riêng và sửa nhầm từ UNQUALIFIED thành QUALIFIED.
+
+Kiểm tra cú pháp C# bằng tree-sitter trên toàn bộ src/tests (không biên dịch) đã qua; các kiểm tra XAML/SQL được chạy lại sau merge.

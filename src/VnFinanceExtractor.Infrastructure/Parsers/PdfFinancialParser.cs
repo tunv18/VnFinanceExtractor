@@ -474,7 +474,8 @@ public class PdfFinancialParser
             bool ownTitle = titles.Any(header.Contains) || Regex.IsMatch(header, @"\bB[.\s]*" + form + @"[A-Z]?\s*[-–_]\s*DN(?:\b|/|A)");
             bool notes = header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL")
                 || Regex.IsMatch(header, @"\bB[.\s]*09[A-Z]?\s*[-–_]\s*DN");
-            bool otherTitle = new[] { "BANG CAN DOI KE TOAN", "KET QUA HOAT DONG KINH DOANH", "LUU CHUYEN TIEN TE",
+            var otherForm = Regex.Match(header, @"\bB[.\s]*(0[123])[A-Z]?\s*[-–_]\s*DN");
+            bool otherTitle = otherForm.Success && otherForm.Groups[1].Value != form || new[] { "BANG CAN DOI KE TOAN", "KET QUA HOAT DONG KINH DOANH", "LUU CHUYEN TIEN TE",
                 "TINH HINH TAI CHINH", "KET QUA KINH DOANH", "STATEMENT OF FINANCIAL POSITION", "INCOME STATEMENT", "COMPREHENSIVE INCOME", "STATEMENT OF PROFIT", "CASH FLOW" }.Any(header.Contains) && !ownTitle;
             if (notes || otherTitle) continuing = false;
             if (!notes && ownTitle && !header.Contains("MUC LUC") && !header.Contains("TABLE OF CONTENTS")) continuing = true;

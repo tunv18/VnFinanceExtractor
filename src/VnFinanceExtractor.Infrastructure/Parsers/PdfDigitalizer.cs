@@ -194,7 +194,13 @@ public class PdfDigitalizer
     public Task<PdfDigitalizeResult> DigitalizeFileAsync(string pdfPath, CancellationToken cancellationToken = default)
         => DigitalizeFileInternalAsync(pdfPath, cancellationToken, saveManifest: true);
 
-    private async Task<PdfDigitalizeResult> DigitalizeFileInternalAsync(string pdfPath, CancellationToken cancellationToken, bool saveManifest)
+    public Task<PdfDigitalizeResult> RepairPagesAsync(string pdfPath, IReadOnlySet<int> pages, CancellationToken ct = default)
+    {
+        if (pages.Count == 0 || pages.Any(p => p < 1)) throw new ArgumentException("Chọn số trang PDF cần đọc bổ sung.");
+        return DigitalizeFileInternalAsync(pdfPath, ct, true, pages);
+    }
+
+    private async Task<PdfDigitalizeResult> DigitalizeFileInternalAsync(string pdfPath, CancellationToken cancellationToken, bool saveManifest, IReadOnlySet<int>? retryPages = null)
     {
         string key = Path.GetFullPath(pdfPath);
         var fileGate = _fileGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -203,12 +209,12 @@ public class PdfDigitalizer
         {
             var manifest = GetManifest();
             string meta = CacheVersion + (_ocr == null ? "text:" : "ocr:") + await _databaseIdentity.Value + ":" + FileMetadata(pdfPath);
-            if (File.Exists(_storageConfig.DatabasePath) && manifest.TryGetValue(key, out var known) && known == meta)
+            if (retryPages == null && File.Exists(_storageConfig.DatabasePath) && manifest.TryGetValue(key, out var known) && known == meta)
                 return new PdfDigitalizeResult { FilePath = pdfPath, IsCached = true, Message = "PDF không đổi, bỏ qua số hóa lại." };
             await _gate.WaitAsync(cancellationToken);
             try
             {
-                var result = await DigitalizeCoreAsync(pdfPath, cancellationToken);
+                var result = await DigitalizeCoreAsync(pdfPath, cancellationToken, retryPages);
                 // OCR failures are also checkpointed until the file or parser version changes.
                 if (result.IsDigitalized || result.IsScanned && _ocr == null)
                 {
@@ -222,7 +228,7 @@ public class PdfDigitalizer
         finally { fileGate.Release(); }
     }
 
-    private async Task<PdfDigitalizeResult> DigitalizeCoreAsync(string pdfPath, CancellationToken cancellationToken)
+    private async Task<PdfDigitalizeResult> DigitalizeCoreAsync(string pdfPath, CancellationToken cancellationToken, IReadOnlySet<int>? retryPages = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string sourceSha256;
@@ -240,11 +246,12 @@ public class PdfDigitalizer
         var nameMetadata = new PdfExtractionResult(); PdfFinancialParser.DetectMetadataFromFileName(pdfPath, nameMetadata);
         var sourceTask = BeginSources(nameMetadata.DetectedTicker, cancellationToken);
         var parsed = await Task.Run(() => _parser.Parse(pdfPath, cancellationToken), cancellationToken).ConfigureAwait(false);
-        if (_ocr != null && (parsed.IsScannedPdf || parsed.BalanceSheet?.Evidence.Fields.Contains(nameof(BalanceSheet.TotalAssets)) != true
+        if (_ocr != null && (retryPages != null || parsed.IsScannedPdf || parsed.BalanceSheet?.Evidence.Fields.Contains(nameof(BalanceSheet.TotalAssets)) != true
             || parsed.IncomeStatement?.Evidence.Fields.Contains(nameof(IncomeStatement.ProfitAfterTax)) != true
             || parsed.CashFlowStatement?.Evidence.Fields.Contains(nameof(CashFlowStatement.EndingCash)) != true))
         {
-            var pages = await _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken).ConfigureAwait(false);
+            var pages = await (retryPages == null ? _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken)
+                : _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken, retryPages)).ConfigureAwait(false);
             var recognized = _parser.ParseOcrPages(pdfPath, pages);
             // A mixed PDF can have a digital balance sheet and scanned IS/CF. Keep verified digital cells.
             if (parsed.BalanceSheet?.Evidence.UnitMultiplier > 0 && parsed.BalanceSheet.Evidence.Fields.Count >= 12

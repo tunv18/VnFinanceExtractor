@@ -1171,7 +1171,7 @@ public class SqliteDatabase
         var stats = new Dictionary<string, int>();
         using var connection = await CreateOpenConnectionAsync();
 
-        string[] tables = ["processed_files", "balance_sheets", "income_statements", "cash_flows", "financial_ratios", "audit_logs", "auditor_opinions", "report_period_state", "sync_jobs"];
+        string[] tables = ["processed_files", "balance_sheets", "income_statements", "cash_flows", "financial_ratios", "audit_logs", "auditor_opinions", "report_period_state", "sync_jobs", "pdf_digitalizations"];
         foreach (var tbl in tables)
         {
             try

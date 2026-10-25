@@ -13,9 +13,13 @@ namespace VnFinanceExtractor.Desktop;
 public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcrEngine
 {
     private sealed record OcrCheckpoint(string Identity, bool Complete, List<OcrPdfPage> Pages);
-    private static readonly SemaphoreSlim Workers = new(2, 2);
+    private static readonly SemaphoreSlim Workers = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 4), Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
 
-    public async Task<IReadOnlyList<OcrPdfPage>> ReadAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct)
+    public Task<IReadOnlyList<OcrPdfPage>> ReadAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct)
+        => ReadCoreAsync(pdfPath, progress, ct, null);
+    public Task<IReadOnlyList<OcrPdfPage>> ReadAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct, IReadOnlySet<int> retryPages)
+        => ReadCoreAsync(pdfPath, progress, ct, retryPages);
+    private async Task<IReadOnlyList<OcrPdfPage>> ReadCoreAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct, IReadOnlySet<int>? retryPages)
     {
         await Workers.WaitAsync(ct);
         try
@@ -26,11 +30,13 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
             if (engine == null) throw new InvalidOperationException("Windows chưa có ngôn ngữ OCR hỗ trợ. Cài gói OCR/ngôn ngữ Windows rồi số hóa lại; không tạo số liệu thay thế.");
             var file = await StorageFile.GetFileFromPathAsync(System.IO.Path.GetFullPath(pdfPath)).AsTask(ct);
             var document = await PdfDocument.LoadFromFileAsync(file).AsTask(ct);
+            if (retryPages?.Any(p => p > document.PageCount) == true) throw new ArgumentException($"PDF chỉ có {document.PageCount} trang.");
             var info = new FileInfo(pdfPath);
             string identity = $"ocr-capture-v2:{info.FullName}:{info.Length}:{info.LastWriteTimeUtc.Ticks}:{engine.RecognizerLanguage.LanguageTag}";
             string? cacheFile = cacheDirectory == null ? null : System.IO.Path.Combine(cacheDirectory,
                 Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(identity))) + ".json");
             var pages = new List<OcrPdfPage>();
+            bool cacheComplete = false;
             if (cacheFile != null && File.Exists(cacheFile))
                 try
                 {
@@ -39,7 +45,8 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
                     {
                         pages = saved.Pages.Select(p => p.Words.Count > 0
                             ? p with { Lines = TableLineLayout.Read(p.Words) } : p).ToList();
-                        if (saved.Complete) return pages;
+                        cacheComplete = saved.Complete;
+                        if (saved.Complete && retryPages == null) return pages;
                     }
                 }
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { /* Re-read damaged cache. */ }
@@ -53,9 +60,11 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
             }
             var parser = new PdfFinancialParser();
             bool tablesComplete = parser.HasPrimaryStatements(pdfPath, pages);
-            for (uint i = (uint)pages.Count; i < document.PageCount; i++)
+            uint limit = cacheComplete ? (uint)Math.Max(pages.Select(p => p.PageNumber).DefaultIfEmpty(0).Max(), retryPages?.DefaultIfEmpty(0).Max() ?? 0) : document.PageCount;
+            for (uint i = 0; i < Math.Min(limit, document.PageCount); i++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (pages.Any(p => p.PageNumber == i + 1) && retryPages?.Contains((int)i + 1) != true) continue;
                 progress?.Report($"OCR {System.IO.Path.GetFileName(pdfPath)}: trang {i + 1}/{document.PageCount}; số đọc được cần đối chiếu.");
                 using var page = document.GetPage(i);
                 double scale = Math.Min(3, (double)OcrEngine.MaxImageDimension / Math.Max(page.Size.Width, page.Size.Height));
@@ -85,7 +94,9 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
                         if (candidateScore > score) { words = candidate; lines = candidateLines; score = candidateScore; }
                         if (score >= 30) break;
                     }
+                pages.RemoveAll(p => p.PageNumber == i + 1);
                 pages.Add(new((int)i + 1, lines) { Words = words });
+                pages.Sort((a, b) => a.PageNumber.CompareTo(b.PageNumber));
                 string header = PdfFinancialParser.NormalizeHeader(string.Join(" ", lines.Take(25)));
                 // Only stop at the notes boundary, never at an arbitrary page limit or first balance sheet.
                 if (tablesComplete && (header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL")
@@ -98,7 +109,7 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
                 if (!tablesComplete && (header.Contains("CUOI KY") || header.Contains("CASH")
                     || header.Contains("LUU CHUYEN") || header.Contains("THUYET MINH BAO CAO")))
                     tablesComplete = parser.HasPrimaryStatements(pdfPath, pages);
-                await Checkpoint(i + 1 == document.PageCount);
+                await Checkpoint(cacheComplete || i + 1 == document.PageCount);
             }
             return pages;
         }

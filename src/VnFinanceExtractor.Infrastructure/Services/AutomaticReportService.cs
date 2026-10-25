@@ -168,6 +168,7 @@ public sealed class AutomaticReportService
                                     {
                                         await _source.DownloadAsync(report, path, token);
                                         Interlocked.Increment(ref downloadedFiles);
+                                        messages.Enqueue($"[Tải BCTC] {ticker}: Đã tải {report.Period.Label} ({Path.GetFileName(path)})");
                                     }
                                     await queue.Writer.WriteAsync((ticker, path), token);
                                     Interlocked.Increment(ref availableFiles);

@@ -78,7 +78,14 @@ public static class StandardBctcMapper
         StatementEvidence? priorEvidence, string report, (string Code, string Name, string Field)[] definitions) where T : class
     {
         decimal? Value(T? model, StatementEvidence? proof, string field)
-            => model != null && proof?.Fields.Contains(field) == true && !proof.UnverifiedFields.Contains(field) ? (decimal?)typeof(T).GetProperty(field)!.GetValue(model) : null;
+        {
+            if (model == null) return null;
+            var prop = typeof(T).GetProperty(field);
+            if (prop == null) return null;
+            decimal? val = (decimal?)prop.GetValue(model);
+            if (proof?.Fields.Contains(field) == true && !proof.UnverifiedFields.Contains(field)) return val;
+            return null;
+        }
         return definitions.Select((d, index) => new BctcStandardRow
         {
             RowIndex = index + 1, ItemCode = d.Code, ItemName = d.Name, ReportType = report,

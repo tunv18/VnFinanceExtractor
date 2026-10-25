@@ -1,5 +1,6 @@
 using System.Globalization;
 using VnFinanceExtractor.Core.Analytics;
+using System.IO.Compression;
 using System.Text.Json;
 using MiniExcelLibs;
 using VnFinanceExtractor.Infrastructure.Exporters;
@@ -54,10 +55,16 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
                 {
                     using var request = new HttpRequestMessage(HttpMethod.Get, provider.Url);
                     request.Headers.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
+                    request.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip, deflate");
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct); deadline.CancelAfter(TimeSpan.FromSeconds(20));
                     using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                     response.EnsureSuccessStatusCode();
-                    await using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
+                    await using var rawStream = await response.Content.ReadAsStreamAsync(deadline.Token);
+                    // VCI và một số nguồn trả về Gzip; tự giải nén nếu cần.
+                    string? contentEncoding = response.Content.Headers.ContentEncoding.FirstOrDefault();
+                    await using Stream input = contentEncoding != null && contentEncoding.Contains("gzip", StringComparison.OrdinalIgnoreCase)
+                        ? new GZipStream(rawStream, CompressionMode.Decompress)
+                        : rawStream;
                     using var buffer = new MemoryStream(); byte[] chunk = new byte[32768]; int read;
                     while ((read = await input.ReadAsync(chunk, deadline.Token)) > 0)
                     {
@@ -70,7 +77,10 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
                 }
                 using var document = JsonDocument.Parse(json);
                 foreach (var candidate in VerifiedSourceAdapter.Read(document.RootElement, ticker, provider.Name, provider.Url)) verified.Add(candidate);
-                if (provider.Name == "SSI" && document.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                var root = document.RootElement;
+                if (provider.Name == "SSI" && root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                {
+                    // SSI: {"data":[{yearReport,lengthReport,revenue,profit,...}]}
                     foreach (var row in data.EnumerateArray())
                     {
                         string year = row.TryGetProperty("yearReport", out var y) ? y.ToString() : "Chưa xác minh";
@@ -79,6 +89,40 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
                             references.Add(new(provider.Name, $"{year} / lengthReport={period}", field.Name, field.Value.ToString(), provider.Url,
                                 "Số nguồn công bố để đối chiếu; chưa đủ đơn vị/phạm vi/cơ sở kỳ để tự bù. Chỉ số nguồn có thể khác công thức nội bộ."));
                     }
+                }
+                else if (provider.Name.StartsWith("VCI", StringComparison.Ordinal) && root.TryGetProperty("data", out var vciData))
+                {
+                    // VCI: {"data":{"years":[{organCode,ticker,yearReport,lengthReport,bsa1...bsa96,...}]}}
+                    var years = vciData.ValueKind == JsonValueKind.Object && vciData.TryGetProperty("years", out var yr) ? yr
+                              : vciData.ValueKind == JsonValueKind.Array ? vciData
+                              : default;
+                    if (years.ValueKind == JsonValueKind.Array)
+                        foreach (var row in years.EnumerateArray())
+                        {
+                            string year = row.TryGetProperty("yearReport", out var y) ? y.ToString() : "Chưa xác minh";
+                            string period = row.TryGetProperty("lengthReport", out var q) ? q.ToString() : "Chưa xác minh";
+                            foreach (var field in row.EnumerateObject().Where(x => x.Name is not ("organCode" or "ticker" or "yearReport" or "lengthReport") && x.Value.ValueKind != JsonValueKind.Null))
+                                references.Add(new(provider.Name, $"{year} / lengthReport={period}", field.Name, field.Value.ToString(), provider.Url,
+                                    "Số nguồn VCI để đối chiếu BCĐKT; chưa xác minh đơn vị và phạm vi hợp nhất/riêng lẻ."));
+                        }
+                    else
+                        references.Add(new(provider.Name, "Chưa chuẩn hóa", "VCI — cấu trúc JSON không nhận dạng được", path, provider.Url,
+                            "Đã lưu bản gốc; kiểm tra file JSON để ánh xạ thủ công."));
+                }
+                else if (provider.Name == "VNDIRECT" && root.TryGetProperty("data", out var vnData) && vnData.ValueKind == JsonValueKind.Array)
+                {
+                    // VNDIRECT: {"data":[{code,itemCode,reportType,numericValue,fiscalDate,...}]}
+                    foreach (var row in vnData.EnumerateArray())
+                    {
+                        string itemCode = row.TryGetProperty("itemCode", out var ic) ? ic.GetString() ?? "" : "";
+                        string reportType = row.TryGetProperty("reportType", out var rt) ? rt.GetString() ?? "" : "";
+                        string fiscalDate = row.TryGetProperty("fiscalDate", out var fd) ? fd.GetString() ?? "" : "";
+                        string value = row.TryGetProperty("numericValue", out var nv) ? nv.ToString() : "";
+                        if (!string.IsNullOrEmpty(itemCode) && !string.IsNullOrEmpty(value))
+                            references.Add(new(provider.Name, $"{fiscalDate} / {reportType}", itemCode, value, provider.Url,
+                                "Số nguồn VNDIRECT để đối chiếu; chưa xác minh đơn vị và phạm vi hợp nhất/riêng lẻ."));
+                    }
+                }
                 else
                     references.Add(new(provider.Name, "Chưa chuẩn hóa", "Bản phản hồi nguồn", path, provider.Url,
                         "Đã lưu phản hồi gốc; chưa xác minh ánh xạ, đơn vị và phạm vi nên không tự bù vào BCTC."));
