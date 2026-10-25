@@ -127,8 +127,8 @@ public sealed class AutomaticReportService
             int parallelWorkers = Math.Min(4, Math.Max(1, Environment.ProcessorCount));
 
             string extractedDir = _storage.ExtractedDirectory;
-            string quyDir = Path.Combine(extractedDir, "BCTC_Theo_Quy");
-            string namDir = Path.Combine(extractedDir, "BCTC_Theo_Nam");
+            string quyDir = Path.Combine(extractedDir, "bctc_quy");
+            string namDir = Path.Combine(extractedDir, "bctc_nam");
             Directory.CreateDirectory(quyDir);
             Directory.CreateDirectory(namDir);
 
