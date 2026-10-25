@@ -106,8 +106,8 @@ public class StorageConfig
             ? envExtracted
             : Path.Combine(BaseDirectory, "extracted"));
 
-        ExtractedAnnualDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "bctc_nam"));
-        ExtractedQuarterlyDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "bctc_quy"));
+        ExtractedAnnualDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "BCTC_Theo_Nam"));
+        ExtractedQuarterlyDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "BCTC_Theo_Quy"));
 
         DatabasePath = Path.GetFullPath(Path.Combine(ExtractedDirectory, "vnfinance_data.db"));
         ExportsDirectory = ExtractedAnnualDirectory;
@@ -177,8 +177,8 @@ public class StorageConfig
     {
         DownloadsAnnualDirectory = Path.Combine(DownloadsDirectory, "bctc_nam");
         DownloadsQuarterlyDirectory = Path.Combine(DownloadsDirectory, "bctc_quy");
-        ExtractedAnnualDirectory = Path.Combine(ExtractedDirectory, "bctc_nam");
-        ExtractedQuarterlyDirectory = Path.Combine(ExtractedDirectory, "bctc_quy");
+        ExtractedAnnualDirectory = Path.Combine(ExtractedDirectory, "BCTC_Theo_Nam");
+        ExtractedQuarterlyDirectory = Path.Combine(ExtractedDirectory, "BCTC_Theo_Quy");
     }
 
     public void EnsureDirectoriesCreated()
@@ -192,6 +192,15 @@ public class StorageConfig
         Directory.CreateDirectory(ExtractedDirectory);
         Directory.CreateDirectory(ExtractedAnnualDirectory);
         Directory.CreateDirectory(ExtractedQuarterlyDirectory);
+
+        try
+        {
+            string oldNam = Path.Combine(ExtractedDirectory, "bctc_nam");
+            string oldQuy = Path.Combine(ExtractedDirectory, "bctc_quy");
+            if (Directory.Exists(oldNam) && Directory.GetFileSystemEntries(oldNam).Length == 0) Directory.Delete(oldNam, true);
+            if (Directory.Exists(oldQuy) && Directory.GetFileSystemEntries(oldQuy).Length == 0) Directory.Delete(oldQuy, true);
+        }
+        catch { }
 
         MigrateLegacyFilesIfNecessary();
     }
