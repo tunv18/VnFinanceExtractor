@@ -129,8 +129,10 @@ public sealed class AutomaticReportService
             string extractedDir = _storage.ExtractedDirectory;
             string quyDir = Path.Combine(extractedDir, "BCTC_Theo_Quy");
             string namDir = Path.Combine(extractedDir, "BCTC_Theo_Nam");
+            string toanBoKyDir = Path.Combine(extractedDir, "BCTC_ToanBoKy");
             Directory.CreateDirectory(quyDir);
             Directory.CreateDirectory(namDir);
+            Directory.CreateDirectory(toanBoKyDir);
 
             await Parallel.ForEachAsync(tickersList, new ParallelOptions
             {
@@ -206,7 +208,7 @@ public sealed class AutomaticReportService
                         await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, namFile).ConfigureAwait(false);
 
                         // 3. File Toàn bộ kỳ vào thư mục gốc extracted
-                        string allFile = Path.Combine(extractedDir, $"{ticker}_BCTC_ToanBoKy.xlsx");
+                        string allFile = Path.Combine(toanBoKyDir, $"{ticker}_BCTC_ToanBoKy.xlsx");
                         await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, allFile).ConfigureAwait(false);
                     }
                     catch (Exception ex)

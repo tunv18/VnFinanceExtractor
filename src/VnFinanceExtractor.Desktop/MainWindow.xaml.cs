@@ -1510,7 +1510,9 @@ public partial class MainWindow : Window
                 string namFile = File.Exists(Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{ticker}_BCTC_TheoNam.xlsx"))
                     ? Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{ticker}_BCTC_TheoNam.xlsx")
                     : Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{ticker}_BCTC_TheoNam.xlsx");
-                string allFile = Path.Combine(_storage.ExtractedDirectory, $"{ticker}_BCTC_ToanBoKy.xlsx");
+                string allFile = File.Exists(Path.Combine(_storage.ExtractedDirectory, "BCTC_ToanBoKy", $"{ticker}_BCTC_ToanBoKy.xlsx"))
+                    ? Path.Combine(_storage.ExtractedDirectory, "BCTC_ToanBoKy", $"{ticker}_BCTC_ToanBoKy.xlsx")
+                    : Path.Combine(_storage.ExtractedDirectory, $"{ticker}_BCTC_ToanBoKy.xlsx");
                 bool hasQuy = File.Exists(quyFile);
                 bool hasNam = File.Exists(namFile);
                 bool hasAll = File.Exists(allFile) || hasQuy || hasNam;
@@ -1626,7 +1628,9 @@ public partial class MainWindow : Window
     private void BtnOpenTickerExcel_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: DigitalizedTickerSummary row }) return;
-        string excelPath = Path.Combine(_storage.ExtractedDirectory, $"{row.Ticker}_BCTC_ToanBoKy.xlsx");
+        string excelPath = File.Exists(Path.Combine(_storage.ExtractedDirectory, "BCTC_ToanBoKy", $"{row.Ticker}_BCTC_ToanBoKy.xlsx"))
+            ? Path.Combine(_storage.ExtractedDirectory, "BCTC_ToanBoKy", $"{row.Ticker}_BCTC_ToanBoKy.xlsx")
+            : Path.Combine(_storage.ExtractedDirectory, $"{row.Ticker}_BCTC_ToanBoKy.xlsx");
         if (!File.Exists(excelPath))
             excelPath = row.QuyExcelPath;
         if (!File.Exists(excelPath))
