@@ -18,18 +18,30 @@ public sealed record AssistantChatTurn(string Role, string Content);
 /// <summary>Cloud-only chat. The sole optional tool opens the app data editor; no arbitrary file or command access.</summary>
 public sealed class AssistantChatClient(HttpClient http)
 {
-    private static Uri Base(AssistantConfiguration config)
+    public static string NormalizeBaseUrl(AssistantConfiguration config)
     {
-        if (!Uri.TryCreate(config.BaseUrl.TrimEnd('/') + "/", UriKind.Absolute, out var uri)
-            || uri.Scheme != "https" || uri.IsLoopback || !string.IsNullOrEmpty(uri.UserInfo)) throw new ArgumentException("API cloud phải dùng HTTPS và không chứa thông tin đăng nhập trong URL.");
+        if (!Uri.TryCreate(config.BaseUrl?.Trim(), UriKind.Absolute, out var uri)
+            || uri.Scheme != "https" || uri.IsLoopback || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+            throw new ArgumentException("API cloud cần URL HTTPS, không chứa khóa, query hoặc fragment. Nhập khóa ở ô API key riêng.");
         if (!Enum.IsDefined(config.Provider)) throw new ArgumentException("Chọn lại nhà cung cấp API cloud.");
         if (config.Provider == AssistantProvider.Kilo && uri.Host != "ai-gateway.kilo.ai") throw new ArgumentException("Kilo phải dùng endpoint ai-gateway.kilo.ai.");
         if (config.Provider == AssistantProvider.OpenRouter && uri.Host != "openrouter.ai") throw new ArgumentException("OpenRouter phải dùng endpoint openrouter.ai.");
-        return uri;
+        string path = uri.AbsolutePath.TrimEnd('/');
+        string[] suffixes = config.Provider == AssistantProvider.Anthropic ? ["/messages", "/models"] : ["/chat/completions", "/models"];
+        foreach (string suffix in suffixes)
+            if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) { path = path[..^suffix.Length]; break; }
+        return uri.GetLeftPart(UriPartial.Authority) + path;
+    }
+    public static void ValidateConfiguration(AssistantConfiguration config)
+    {
+        _ = NormalizeBaseUrl(config);
+        if (string.IsNullOrWhiteSpace(config.Model) || config.Model.Length > 512 || config.Model.Any(char.IsControl))
+            throw new ArgumentException("Nhập Model ID do nhà cung cấp cấp; không bắt buộc lấy danh sách model.");
     }
     private static HttpRequestMessage Request(AssistantConfiguration config, string key, HttpMethod method, string route)
     {
-        var request = new HttpRequestMessage(method, new Uri(Base(config), route));
+        var request = new HttpRequestMessage(method, new Uri(new Uri(NormalizeBaseUrl(config) + "/"), route));
         if (config.Provider == AssistantProvider.Anthropic)
         { request.Headers.TryAddWithoutValidation("x-api-key", key); request.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01"); }
         else if (key.Length > 0) request.Headers.Authorization = new("Bearer", key);
@@ -70,15 +82,21 @@ public sealed class AssistantChatClient(HttpClient http)
         return result.OrderBy(m => m.Id).ToArray();
     }
     public async Task StreamAsync(AssistantConfiguration config, string key, string context, IReadOnlyList<AssistantChatTurn> history,
-        IProgress<string> progress, CancellationToken ct, Func<CancellationToken, Task<string>>? openDataEditor = null)
+        IProgress<string> progress, CancellationToken ct, Func<CancellationToken, Task<string>>? openDataEditor = null, int maxOutputTokens = 2048)
     {
+        ValidateConfiguration(config);
         if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("Nhập API key của nhà cung cấp trước khi trò chuyện.");
-        if (string.IsNullOrWhiteSpace(config.Model)) throw new ArgumentException("Chọn một model.");
         if (config.FreeOnly)
         {
             bool freeRoute = config.Provider == AssistantProvider.Kilo && (config.Model == "kilo-auto/free" || config.Model.EndsWith(":free", StringComparison.Ordinal))
                 || config.Provider == AssistantProvider.OpenRouter && (config.Model == "openrouter/free" || config.Model.EndsWith(":free", StringComparison.Ordinal));
-            if (!freeRoute) throw new ArgumentException("Chỉ miễn phí: chọn Kilo kilo-auto/free hoặc route :free. Không tự chuyển model trả phí.");
+            if (!freeRoute && (config.Provider is AssistantProvider.Kilo or AssistantProvider.OpenRouter))
+            {
+                // A manually entered model can be free without a :free suffix. Check its declared prices before sending a chat.
+                var models = await ModelsAsync(config, key, ct);
+                freeRoute = models.Any(model => model.Id == config.Model && model.Free == true);
+            }
+            if (!freeRoute) throw new ArgumentException("Model chưa được nguồn xác nhận miễn phí. Model Kilo nhập tay vẫn dùng được khi tắt Chỉ model miễn phí và kiểm tra giá/hạn mức tài khoản. Không tự chuyển model.");
         }
         const string policy = "Bạn là trợ lý VnFinance, trả lời tiếng Việt. Giúp sử dụng phần mềm và phân tích BCTC theo ngành. Chỉ dùng dữ kiện được cung cấp; mỗi số liệu/đoạn tài liệu dẫn [F:...] hoặc [PDF:Pn:Ln]. "
             + "Nêu phần chưa đủ đầu vào, đơn vị, phạm vi và cơ sở quý/lũy kế/năm. Không bịa số liệu, giá, benchmark, ngưỡng pháp lý hay chấm điểm tùy ý. Phép tính do lõi tài chính thực hiện; không thay kết quả thiếu bằng 0. "
@@ -87,12 +105,12 @@ public sealed class AssistantChatClient(HttpClient http)
         string route = config.Provider == AssistantProvider.Anthropic ? "messages" : "chat/completions";
         using var request = Request(config, key, HttpMethod.Post, route);
         var turns = history.Select(x => new { role = x.Role, content = x.Content }).ToList();
-        var payload = new Dictionary<string, object> { ["model"] = config.Model, ["stream"] = true };
-        if (config.Provider == AssistantProvider.Anthropic) { payload["system"] = policy + "\nDỮ LIỆU:\n" + context; payload["messages"] = turns; payload["max_tokens"] = 2048; }
+        var payload = new Dictionary<string, object> { ["model"] = config.Model, ["stream"] = true, ["max_tokens"] = Math.Clamp(maxOutputTokens, 1, 2048) };
+        if (config.Provider == AssistantProvider.Anthropic) { payload["system"] = policy + "\nDỮ LIỆU:\n" + context; payload["messages"] = turns; }
         else
         {
             turns.Insert(0, new { role = "system", content = policy + "\nDỮ LIỆU:\n" + context }); payload["messages"] = turns;
-            payload["max_tokens"] = 2048; payload["temperature"] = .1;
+            payload["temperature"] = .1;
             if (openDataEditor != null)
                 payload["tools"] = new[] { new { type = "function", function = new { name = "open_financial_data_editor", description = "Mở biểu mẫu dữ liệu của mã và kỳ BCTC đang trao đổi. Người dùng nhập/kiểm tra nguồn, đơn vị và lưu. Không sửa mã nguồn, không tự ghi đè PDF.", parameters = new { type = "object", properties = new { }, additionalProperties = false } } } };
             if (config.Provider == AssistantProvider.OpenRouter && config.FreeOnly)

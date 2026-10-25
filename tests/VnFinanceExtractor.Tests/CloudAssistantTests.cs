@@ -6,16 +6,17 @@ namespace VnFinanceExtractor.Tests;
 
 public class CloudAssistantTests
 {
-    private sealed class Handler(string body, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
+    private sealed class Handler(string body, HttpStatusCode status = HttpStatusCode.OK, string? modelCatalog = null) : HttpMessageHandler
     {
+        public List<Uri> Addresses { get; } = [];
         public Uri? Address { get; private set; }
         public string? Authorization { get; private set; }
         public string RequestBody { get; private set; } = "";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Address = request.RequestUri; Authorization = request.Headers.Authorization?.Scheme;
+            Address = request.RequestUri; Addresses.Add(request.RequestUri!); Authorization = request.Headers.Authorization?.Scheme;
             RequestBody = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-            return new(status) { Content = new StringContent(body, Encoding.UTF8) };
+            return new(status) { Content = new StringContent(request.RequestUri!.AbsolutePath.EndsWith("/models") && modelCatalog != null ? modelCatalog : body, Encoding.UTF8) };
         }
     }
     private sealed class Progress(Action<string> collect) : IProgress<string>
@@ -54,7 +55,7 @@ public class CloudAssistantTests
     public async Task Free_Mode_Rejects_A_Paid_Model_Without_Making_A_Request()
     {
         using var handler = new Handler(""); using var http = new HttpClient(handler);
-        await Assert.ThrowsAsync<ArgumentException>(() => new AssistantChatClient(http).StreamAsync(new() { Model = "paid-model" }, "test-only-placeholder", "", [], new Progress(_ => { }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => new AssistantChatClient(http).StreamAsync(new() { Provider = AssistantProvider.OpenAICompatible, BaseUrl = "https://custom.example/v1", Model = "paid-model" }, "test-only-placeholder", "", [], new Progress(_ => { }), default));
         Assert.Null(handler.Address);
     }
 
@@ -65,6 +66,60 @@ public class CloudAssistantTests
         using var http = new HttpClient(handler);
         var models = await new AssistantChatClient(http).ModelsAsync(new(), "test-only-placeholder", default);
         Assert.Equal("free:free", Assert.Single(models).Id);
+    }
+
+    [Theory]
+    [InlineData("https://custom.example/v1", "https://custom.example/v1")]
+    [InlineData("https://custom.example/v1/", "https://custom.example/v1")]
+    [InlineData("https://custom.example/prefix/v1/chat/completions", "https://custom.example/prefix/v1")]
+    [InlineData("https://custom.example/prefix/v1/models", "https://custom.example/prefix/v1")]
+    public void Custom_Base_Or_Full_Endpoint_Preserves_Provider_Path(string input, string expected)
+        => Assert.Equal(expected, AssistantChatClient.NormalizeBaseUrl(new() { Provider = AssistantProvider.OpenAICompatible, BaseUrl = input }));
+
+    [Theory]
+    [InlineData("https://custom.example/v1?api_key=placeholder")]
+    [InlineData("https://custom.example/v1#fragment")]
+    [InlineData("https://user:placeholder@custom.example/v1")]
+    [InlineData("http://custom.example/v1")]
+    public void Custom_Api_Rejects_Credentials_In_Url_And_Insecure_Transport(string endpoint)
+        => Assert.Throws<ArgumentException>(() => AssistantChatClient.NormalizeBaseUrl(new() { Provider = AssistantProvider.OpenAICompatible, BaseUrl = endpoint }));
+
+    [Fact]
+    public async Task Custom_Model_Still_Uses_Kilo_Gateway_And_Its_Zero_Price_Catalog()
+    {
+        using var handler = new Handler("data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n", modelCatalog:
+            "{\"data\":[{\"id\":\"manual-kilo-model\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}}]}");
+        using var http = new HttpClient(handler);
+        await new AssistantChatClient(http).StreamAsync(new() { Model = "manual-kilo-model" }, "test-only-placeholder", "", [new("user", "Hi")], new Progress(_ => { }), default);
+        Assert.Equal(2, handler.Addresses.Count);
+        Assert.All(handler.Addresses, uri => Assert.Equal("ai-gateway.kilo.ai", uri.Host));
+        using var request = System.Text.Json.JsonDocument.Parse(handler.RequestBody);
+        Assert.Equal("manual-kilo-model", request.RootElement.GetProperty("model").GetString());
+        Assert.Equal("/api/v1/chat/completions", handler.Address!.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task Kilo_Custom_Model_With_Nonzero_Price_Is_Blocked_Before_Chat_When_FreeOnly()
+    {
+        using var handler = new Handler("{\"data\":[{\"id\":\"manual-kilo-model\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0.1\"}}]}");
+        using var http = new HttpClient(handler);
+        await Assert.ThrowsAsync<ArgumentException>(() => new AssistantChatClient(http).StreamAsync(new() { Model = "manual-kilo-model" }, "test-only-placeholder", "", [], new Progress(_ => { }), default));
+        Assert.EndsWith("/models", Assert.Single(handler.Addresses).AbsolutePath);
+    }
+
+    [Fact]
+    public async Task Direct_Custom_Api_Uses_Typed_Model_Without_Listing_Models()
+    {
+        using var handler = new Handler("data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n");
+        using var http = new HttpClient(handler);
+        var config = new AssistantConfiguration { Provider = AssistantProvider.OpenAICompatible, BaseUrl = "https://custom.example/prefix/v1/chat/completions", Model = "my-deployment-id", FreeOnly = false };
+        var restored = System.Text.Json.JsonSerializer.Deserialize<AssistantConfiguration>(System.Text.Json.JsonSerializer.Serialize(config))!;
+        await new AssistantChatClient(http).StreamAsync(restored, "test-only-placeholder", "", [new("user", "Hi")], new Progress(_ => { }), default);
+        Assert.Equal("/prefix/v1/chat/completions", Assert.Single(handler.Addresses).AbsolutePath);
+        using var request = System.Text.Json.JsonDocument.Parse(handler.RequestBody);
+        Assert.Equal("my-deployment-id", request.RootElement.GetProperty("model").GetString());
+        Assert.Equal("Bearer", handler.Authorization);
+        Assert.DoesNotContain("test-only-placeholder", handler.RequestBody);
     }
 
     [Fact]
