@@ -19,6 +19,14 @@
 - Workbook từng tệp giữ dòng nguồn/ô nguyên văn; workbook chuỗi kỳ có thêm `Dong nguon cac ky`. Workbook tổng hợp tiếp tục để trống đầu vào chưa xác minh, có thêm tình trạng sức khỏe và định giá theo giả định đã lưu. Ô thiếu hiển thị `-`, số 0 được nguồn khai báo rõ vẫn là 0.
 - Phiên bản ánh xạ `pdf-v9`/manifest `evidence-v9:`. OCR checkpoint theo trang vẫn dùng lại được; đổi ánh xạ không buộc nhận dạng lại toàn bộ trang. Bản lưu đủ điều kiện v5–v8 vẫn tránh tải lại PDF; dọn PDF phải đáp ứng kiểm định v9 hiện hành.
 
+## Chế độ kế toán và mã dòng nguồn
+
+Không coi TT200 là biểu mẫu cố định cho mọi BCTC. Theo [Điều 31 TT99/2025/TT-BTC](https://thuvienphapluat.vn/van-ban/Doanh-nghiep/Thong-tu-99-2025-TT-BTC-huong-dan-Che-do-ke-toan-doanh-nghiep-565484.aspx), thông tư có hiệu lực 01/01/2026, áp dụng năm tài chính bắt đầu từ hoặc sau ngày này, thay thế TT200 cùng các văn bản nêu tại điều khoản và có ngoại lệ chuyển tiếp. Báo cáo lịch sử hoặc năm tài chính bắt đầu trước ngày đó không tự đổi chế độ chỉ vì tải/xuất bản vào năm 2026. Điều 2 quy định tổ chức tín dụng/chi nhánh ngân hàng nước ngoài thực hiện theo hướng dẫn NHNN. Các chế độ/mẫu chuyên ngành, phạm vi hợp nhất/riêng lẻ và chính sách trình bày phải xem từ báo cáo.
+
+TT99 có Tổng cộng tài sản mã 280; mã 270 là nhóm tài sản dài hạn khác. Code giữ mã gốc, không đổi 280 sang 270, không đổi mã CafeF/VNDIRECT sang mã TT200. Hai dòng có tên trùng nhưng chưa rõ ý nghĩa không được phân giải bằng mã TT200 cũ. Bản tổng hợp không có dòng gốc dùng mã đã ghi trong bằng chứng hoặc khóa nội bộ `FIELD:<tên trường>`; không tự gán mã pháp định. Tên mới “Báo cáo tình hình tài chính hợp nhất/riêng lẻ” cũng được dùng khi nhận diện phạm vi.
+
+Đây là ánh xạ ngữ nghĩa và kiểm tra số học, **chưa phải bộ chứng nhận tuân thủ đầy đủ các phụ lục TT99 hay toàn bộ chế độ chuyên ngành**. Các dòng chưa có trường mô hình tương ứng vẫn giữ trong bảng nguồn, không bị bỏ hoặc tự ghép sang chỉ tiêu khác.
+
 ## Nguồn bảng và các giới hạn cần biết
 
 VNDIRECT tải `financial_models` và `financial_statements`, phân trang đầy đủ, giữ thứ tự/mã/tên nguồn, chọn đúng nhóm bảng BS/IS/CF; không nạp ratios/estimates/thuyết minh làm số liệu BCTC. Các model ngân hàng, chứng khoán, bảo hiểm và phi tài chính khác nhau. Một bản catalog được dùng chung trong bộ nhớ để tránh đọc JSON catalog lớn cho từng mã.

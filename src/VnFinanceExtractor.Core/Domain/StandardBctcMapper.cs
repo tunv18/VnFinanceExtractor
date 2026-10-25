@@ -88,7 +88,10 @@ public static class StandardBctcMapper
         }
         return definitions.Select((d, index) => new BctcStandardRow
         {
-            RowIndex = index + 1, ItemCode = d.Code, ItemName = d.Name, ReportType = report,
+            RowIndex = index + 1,
+            ItemCode = evidence.FieldCodes.TryGetValue(d.Field, out string? sourceCode) && !string.IsNullOrWhiteSpace(sourceCode)
+                ? sourceCode : "FIELD:" + d.Field,
+            ItemName = d.Name, ReportType = report,
             CurrentPeriod = Value(current, evidence, d.Field), PreviousPeriod = Value(prior, priorEvidence, d.Field),
             IsBold = d.Code is "100" or "200" or "270" or "300" or "400" or "440" or "10" or "20" or "30" or "40" or "50" or "60"
         }).ToList();

@@ -28,7 +28,7 @@ public record BatchProgressInfo(int Current, int Total, string FileName, bool Is
 /// Động cơ bóc tách BCTC hàng loạt ĐA LUỒNG TỐI ƯU TỐC ĐỘ CAO (High-Performance Parallel Engine):
 /// - Chạy song song trên toàn bộ logical CPU cores (Parallel.ForEachAsync)
 /// - Checkpoint SHA-256 & Bỏ qua file cũ tức thì, không tốn tài nguyên
-/// - Bóc tách trọn vẹn Thông tư 200 & Ý kiến kiểm toán viên độc lập (VSA 700 / 705)
+/// - Bóc tách bảng nguồn & Ý kiến kiểm toán viên độc lập (VSA 700 / 705)
 /// - Lưu trữ SQLite đa luồng đồng thời cực nhanh qua WAL Mode
 /// </summary>
 public class BatchPdfProcessor
@@ -123,7 +123,7 @@ public class BatchPdfProcessor
 
             // 3. File mới: Bóc tách song song độc lập trên luồng riêng
             int currentProgress = Interlocked.Increment(ref processedCounter);
-            progress?.Report(new BatchProgressInfo(currentProgress, pdfFiles.Count, fileName, false, currentThreadId, $"[Luồng #{currentThreadId}] Đang bóc tách TT 200 & Ý kiến kiểm toán: {fileName}"));
+            progress?.Report(new BatchProgressInfo(currentProgress, pdfFiles.Count, fileName, false, currentThreadId, $"[Luồng #{currentThreadId}] Đang bóc tách BCTC nguồn & Ý kiến kiểm toán: {fileName}"));
 
             var result = _parser.Parse(filePath);
             resultsBag.Add(result);

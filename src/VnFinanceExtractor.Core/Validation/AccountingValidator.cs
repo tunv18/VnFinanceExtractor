@@ -3,7 +3,7 @@ using VnFinanceExtractor.Core.Domain;
 namespace VnFinanceExtractor.Core.Validation;
 
 /// <summary>
-/// Bộ kiểm định tính toàn vẹn và cân đối kế toán theo Chuẩn mực Kế toán VN (Thông tư 200/2014/TT-BTC)
+/// Kiểm tra quan hệ số học từ các chỉ tiêu đã xác minh; không chứng nhận tuân thủ một thông tư.
 /// </summary>
 public static class AccountingValidator
 {

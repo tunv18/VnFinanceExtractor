@@ -326,7 +326,7 @@ async Task HandleCommandLineArgsAsync(string[] arguments)
 /// <summary>
 /// Chạy thử nghiệm thực tế toàn diện:
 /// 1. Tải về lưu tại data/downloads/
-/// 2. Bóc tách Thông tư 200 & Ý kiến kiểm toán viên
+/// 2. Bóc tách bảng nguồn & Ý kiến kiểm toán viên
 /// 3. Kiểm định cân đối kế toán & tính toán tỷ số tài chính
 /// 4. Lưu trữ vào SQLite data/extracted/vnfinance_data.db
 /// 5. Xuất dữ liệu sang CSV & JSON trong data/extracted/exports/
@@ -495,7 +495,7 @@ void RunPdfParser(string path)
 {
     AnsiConsole.Status()
         .Spinner(Spinner.Known.Dots)
-        .Start("[cyan]Đang quét trang và bóc tách chỉ tiêu từ file PDF theo Thông tư 200...[/]", ctx =>
+        .Start("[cyan]Đang quét trang và bóc tách chỉ tiêu theo báo cáo gốc...[/]", ctx =>
         {
             var res = pdfParser.Parse(path);
 
@@ -512,7 +512,7 @@ void RunPdfParser(string path)
             {
                 var table = new Table().Border(TableBorder.Rounded);
                 table.AddColumn("[bold]Mã Số[/]");
-                table.AddColumn("[bold]Chỉ Tiêu Bảng Cân Đối Kế Toán (TT 200)[/]");
+                table.AddColumn("[bold]Chỉ tiêu tình hình tài chính (theo nguồn)[/]");
                 table.AddColumn(new TableColumn("[bold]Số Tiền (VNĐ)[/]").RightAligned());
 
                 table.AddRow("100", "[bold]A. TÀI SẢN NGẮN HẠN[/]", $"{res.BalanceSheet.ShortTermAssets:N0}");
@@ -586,7 +586,7 @@ async Task DownloadAndStoreAsync(string ticker, int year)
 
 void DisplayAuditReport(AuditReport audit)
 {
-    var rule = new Rule($"[bold yellow]KẾT QUẢ KIỂM ĐỊNH CÂN ĐỐI KẾ TOÁN (THÔNG TƯ 200) - MÃ {audit.Ticker}[/]");
+    var rule = new Rule($"[bold yellow]KẾT QUẢ ĐỐI CHIẾU SỐ HỌC BÁO CÁO TÀI CHÍNH - MÃ {audit.Ticker}[/]");
     AnsiConsole.Write(rule);
 
     if (audit.Status == IntegrityStatus.Balanced)

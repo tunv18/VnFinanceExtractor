@@ -45,7 +45,7 @@ public class PdfDigitalizeResult
 /// <summary>
 /// Số hóa tự động mọi tệp PDF BCTC nằm trong thư mục tải về (data/downloads/bctc_nam, bctc_quy):
 /// - Đọc tên tệp để xác định Mã cổ phiếu + Kỳ (Quý/Năm) chuẩn xác.
-/// - Bóc tách số liệu theo Thông tư 200/2014/TT-BTC.
+/// - Giữ số liệu/mã dòng nguồn; không ép báo cáo sang mã TT200.
 /// - Kiểm định cân đối kế toán, tính bộ chỉ số tài chính.
 /// - Ghi ngay vào SQLite + xuất Excel để dùng tiếp cho bảng 8 quý / 5 năm.
 /// Tệp PDF dạng scan (không có text layer) được báo rõ là KHÔNG số hóa được, không sinh số liệu thay thế.

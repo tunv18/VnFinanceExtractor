@@ -111,3 +111,33 @@ public class FinancialWorkspaceRegressionTests
         Assert.Contains(rows, r => r.IsSourceOnly);
     }
 }
+
+public class SourceFormCodeIntegrityTests
+{
+    [Theory]
+    [InlineData("270")]
+    [InlineData("280")]
+    public void Summary_Without_Raw_Rows_Preserves_Actual_Source_Code(string sourceCode)
+    {
+        var model = new BalanceSheet();
+        model.Evidence.FieldCodes["TotalAssets"] = sourceCode;
+        var rows = StandardBctcMapper.MapBalanceSheetRows(model);
+        Assert.Equal(sourceCode, Assert.Single(rows.Where(r => r.ItemName == "Tổng cộng tài sản")).ItemCode);
+        Assert.All(rows.Where(r => r.ItemName != "Tổng cộng tài sản"), r => Assert.StartsWith("FIELD:", r.ItemCode));
+        Assert.All(rows, r => Assert.Null(r.CurrentPeriod));
+    }
+}
+
+public class FinancialPositionHeaderTests
+{
+    [Theory]
+    [InlineData("BÁO CÁO TÌNH HÌNH TÀI CHÍNH HỢP NHẤT", "Hợp nhất")]
+    [InlineData("BÁO CÁO TÌNH HÌNH TÀI CHÍNH RIÊNG LẺ", "Riêng lẻ")]
+    public void Financial_Position_Title_Declares_Scope_Without_A_Fixed_Form_Code(string title, string scope)
+    {
+        var parsed = new PdfFinancialParser().ParseOcrPages("AAA_BCTC_Q1_2026.pdf", [new OcrPdfPage(1, [title, "Đơn vị tính: Đồng"]) ]);
+        Assert.NotNull(parsed.BalanceSheet);
+        Assert.Equal(scope, parsed.BalanceSheet.Evidence.Scope);
+        Assert.Empty(parsed.BalanceSheet.Evidence.Fields);
+    }
+}

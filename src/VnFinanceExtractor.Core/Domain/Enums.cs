@@ -10,7 +10,7 @@ public enum PeriodType
 }
 
 /// <summary>
-/// Loại biểu mẫu báo cáo tài chính theo Thông tư 200/2014/TT-BTC
+/// Nhóm báo cáo theo nội dung; không xác định chế độ kế toán chỉ từ tên nhóm.
 /// </summary>
 public enum FinancialReportType
 {

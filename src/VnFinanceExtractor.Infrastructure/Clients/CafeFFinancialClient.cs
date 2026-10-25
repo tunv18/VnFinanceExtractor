@@ -166,8 +166,8 @@ public sealed class CafeFFinancialClient
             foreach (var mapped in rows.Where(r => r.CurrentPeriod.HasValue).Select(r => (Row: r, Field: FinancialStatementMapping.Find(statement, r.ItemName, proof.ReportingFamily))).Where(x => x.Field != null).GroupBy(x => x.Field!.Field))
             {
                 var candidates = mapped.ToArray();
-                var matchingCode = candidates.Where(c => c.Row.ItemCode.TrimStart('0') == c.Field!.Code.TrimStart('0')).ToArray();
-                var chosen = matchingCode.Length == 1 ? matchingCode[0] : candidates.Length == 1 ? candidates[0] : default;
+                // Source codes change across accounting regimes. Duplicate semantic labels remain ambiguous.
+                var chosen = candidates.Length == 1 ? candidates[0] : default;
                 if (chosen.Field == null) continue;
                 string field = chosen.Field.Field; decimal amount = chosen.Row.CurrentPeriod!.Value;
                 model.GetType().GetProperty(field)?.SetValue(model, amount);
@@ -175,67 +175,6 @@ public sealed class CafeFFinancialClient
                 // Source declarations alone do not certify numerical extraction or placeholders.
                 proof.UnverifiedFields.Add(field);
             }
-    }
-
-    public static string StandardizeItemCode(string reportType, string code, string name)
-    {
-        code = code.Trim();
-        if (int.TryParse(code, out int num) && num > 0)
-        {
-            // Đã là mã TT200 (ví dụ: 100, 110, 111, 10, 20, 24...)
-            return num < 10 ? $"0{num}" : code;
-        }
-
-        // Ánh xạ mã CafeF v1 sang TT200
-        return (reportType, code.ToUpperInvariant()) switch
-        {
-            ("BS", "CDKT_17") => "100",
-            ("BS", "CDKT_18") => "110",
-            ("BS", "CDKT_19") => "120",
-            ("BS", "CDKT_20") => "130",
-            ("BS", "CDKT_21") => "140",
-            ("BS", "CDKT_22") => "150",
-            ("BS", "CDKT_23") => "200",
-            ("BS", "CDKT_24") => "220",
-            ("BS", "CDKT_25") => "230",
-            ("BS", "CDKT_26") => "250",
-            ("BS", "CDKT_27") => "270",
-            ("BS", "CDKT_28") => "300",
-            ("BS", "CDKT_29") => "310",
-            ("BS", "CDKT_30") => "330",
-            ("BS", "CDKT_31") => "400",
-            ("BS", "CDKT_32") => "411",
-            ("BS", "CDKT_33") => "412",
-            ("BS", "CDKT_34") => "421",
-            ("BS", "CDKT_35") => "429",
-            ("BS", "CDKT_36") => "440",
-
-            ("IS", "KQKD_1") => "01",
-            ("IS", "KQKD_2") => "10",
-            ("IS", "KQKD_3") => "11",
-            ("IS", "KQKD_4") => "20",
-            ("IS", "KQKD_5") => "21",
-            ("IS", "KQKD_6") => "22",
-            ("IS", "KQKD_7") => "25",
-            ("IS", "KQKD_8") => "26",
-            ("IS", "KQKD_9") => "30",
-            ("IS", "KQKD_10") => "40",
-            ("IS", "KQKD_11") => "27",
-            ("IS", "KQKD_12") => "50",
-            ("IS", "KQKD_13") => "60",
-            ("IS", "KQKD_14") => "61",
-            ("IS", "KQKD_15") => "70",
-
-            ("CF", "HDKD_20") => "20",
-            ("CF", "HDDT_22") => "21",
-            ("CF", "HDDT_29") => "30",
-            ("CF", "HDTC_38") => "40",
-            ("CF", "HDTC_39") => "50",
-            ("CF", "HDTC_40") => "60",
-            ("CF", "HDTC_42") => "70",
-
-            _ => code
-        };
     }
 
     public static bool TryParsePeriod(string time, out int year, out int quarter)

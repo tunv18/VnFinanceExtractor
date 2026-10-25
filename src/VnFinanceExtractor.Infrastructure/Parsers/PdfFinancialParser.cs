@@ -32,7 +32,7 @@ public class PdfExtractionResult
 }
 
 /// <summary>
-/// Trình bóc tách dữ liệu Báo cáo tài chính từ file PDF theo Chuẩn mực Kế toán VN (Thông tư 200/2014/TT-BTC)
+/// Bóc tách bảng nguồn PDF; ánh xạ ý nghĩa chỉ tiêu theo loại hình, giữ mã gốc và các dòng chưa ánh xạ.
 /// Hỗ trợ cả văn bản tiếng Việt có dấu và không dấu (hoặc lỗi font/bảng mã TCVN3, VNI)
 /// Bóc tách đầy đủ cả Ý kiến của kiểm toán viên độc lập (VSA 700 / 705)
 /// </summary>
@@ -580,8 +580,8 @@ public class PdfFinancialParser
             var factors = units.Select(Factor).Distinct().ToArray();
             if (factors.Length == 1) { evidence.Unit = units[0]; evidence.UnitMultiplier = factors[0]; }
         }
-        bool consolidated = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+HOP NHAT");
-        bool separate = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+RIENG(?: LE)?");
+        bool consolidated = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|(?:BAO CAO )?TINH HINH TAI CHINH|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+HOP NHAT");
+        bool separate = Regex.IsMatch(header, @"(?:BAO CAO TAI CHINH|BANG CAN DOI KE TOAN|(?:BAO CAO )?TINH HINH TAI CHINH|KET QUA HOAT DONG KINH DOANH|LUU CHUYEN TIEN TE)\s+RIENG(?: LE)?");
         if (consolidated != separate) evidence.Scope = consolidated ? "Hợp nhất" : "Riêng lẻ";
         return evidence;
     }

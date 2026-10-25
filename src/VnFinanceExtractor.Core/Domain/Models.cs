@@ -78,7 +78,7 @@ public class BctcStandardRow
 }
 
 /// <summary>
-/// Bảng Cân Đối Kế Toán (Mẫu B01-DN theo Thông tư 200/2014/TT-BTC)
+/// Mô hình tình hình tài chính; giữ mã/dòng nguồn theo chế độ và mẫu báo cáo doanh nghiệp công bố.
 /// </summary>
 public class BalanceSheet
 {
@@ -131,7 +131,7 @@ public class BalanceSheet
 }
 
 /// <summary>
-/// Báo Cáo Kết Quả Hoạt Động Kinh Doanh (Mẫu B02-DN theo TT 200)
+/// Mô hình kết quả kinh doanh; không áp mã dòng cố định giữa TT200, TT99 và mẫu chuyên ngành.
 /// </summary>
 public class IncomeStatement
 {
@@ -169,7 +169,7 @@ public class IncomeStatement
 }
 
 /// <summary>
-/// Báo Cáo Lưu Chuyển Tiền Tệ (Mẫu B03-DN theo TT 200)
+/// Mô hình lưu chuyển tiền tệ; giữ cơ sở kỳ, phương pháp và dòng nguồn.
 /// </summary>
 public class CashFlowStatement
 {
