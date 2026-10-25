@@ -123,3 +123,7 @@ Kiểm tra cuối: 67 event bindings, cú pháp toàn bộ C# và SQL trên sche
 ## Bổ sung v8: dữ liệu bảng và trợ lý tài chính
 
 Xem [FINANCIAL_ASSISTANT_WORKSPACE.md](FINANCIAL_ASSISTANT_WORKSPACE.md) cho luồng dữ liệu bảng trước/PDF bù thiếu, ánh xạ tên và cột chính xác, giữ dòng chưa tách được, định giá theo ngành, trợ lý và giới hạn kiểm thử. Chỉ thay source, không build EXE.
+
+## Cập nhật v9: toàn văn PDF thủ công và cloud AI
+
+Hướng dẫn hiện hành nằm trong [FINANCIAL_ASSISTANT_WORKSPACE.md](FINANCIAL_ASSISTANT_WORKSPACE.md). PDF chỉ số hóa khi người dùng chạy trên tab Số hóa PDF; giữ ba bảng, toàn bộ thuyết minh và ý kiến kiểm toán. Bản lưu v9 chỉ đủ điều kiện dọn PDF khi dữ liệu được kiểm định và capture đủ trang không còn cảnh báo chất lượng. Parser dùng lại checkpoint trang tốt, chỉ sửa trang thiếu/lỗi. Trợ lý dùng Kilo/API cloud; đã bỏ mô hình AI local.

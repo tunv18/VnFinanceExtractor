@@ -178,12 +178,12 @@ Các kiểm thử workbook trên SQLite thật chỉ chạy khi đặt `VNFINANC
 
 ## Bản tối ưu cho kho PDF lớn và nhập tay
 
-- Tải (tối đa 6 mã song song) và số hóa chạy độc lập qua hàng đợi tối đa 8 tệp; giữ file dạng stream, không nạp cả kho vào RAM. PDF và bản số hóa đầy đủ được lập chỉ mục trước khi tìm/tải kỳ thiếu. Một file tải lỗi không chặn các kỳ còn lại.
-- Số hóa tối đa 1–4 tệp tùy CPU; OCR Windows tối đa 2 tệp. Lưu checkpoint sau mỗi 50 tệp và lúc kết thúc/dừng; cùng một file/kỳ có khóa để tránh xử lý trùng và ghi đè chéo. Checkpoint gắn danh tính SQLite: thay database phải đọc lại dữ liệu, không bỏ qua chỉ vì manifest cũ.
+- Ưu tiên bảng CafeF/VNDIRECT, PDF chỉ bù khi thiếu. Tải theo luồng stream có checkpoint; không nạp kho PDF vào RAM. Số hóa PDF chạy thủ công trên tab riêng, độc lập với cập nhật nguồn. Một file lỗi không chặn các kỳ khác.
+- Số hóa tự cấu hình 1–8 tệp và OCR 1–6 tác vụ theo CPU, có ngân sách dùng chung. Lưu checkpoint sau mỗi 50 tệp và lúc kết thúc/dừng; cùng một file/kỳ có khóa để tránh xử lý trùng và ghi đè chéo. Checkpoint gắn danh tính SQLite: thay database phải đọc lại dữ liệu, không bỏ qua chỉ vì manifest cũ.
 - Đọc PDF một lần cho thao tác số hóa đơn lẻ. Quét danh sách, đọc tổng hợp, xuất workbook chạy nền; giới hạn độ dài nhật ký. Nút **Dừng** hủy giữa các trang PDF/OCR và giữ tiến độ đã hoàn tất.
 - Đã bỏ số điền cứng, số năm trước ước lượng và chi tiết dòng tiền suy bằng hệ số. Bảng liên kỳ ghép bằng mã/tên chỉ tiêu, không ghép theo vị trí dòng. BCTC giữ các cột số theo PDF; chưa xác minh tiêu đề thì không tự gọi cột đó là quý/lũy kế/đầu năm.
 - Số tiền được giữ đúng đơn vị gốc; chỉ KPI ghi tỷ VNĐ mới quy đổi theo hệ số đã xác minh. SQLite lưu bản decimal chính xác trong bằng chứng JSON; workbook giữ số trên 15 chữ số dạng văn bản để Excel không làm tròn. Số 0 thật khác ô thiếu dữ liệu.
-- Mỗi kỳ có bản Excel, JSON trích xuất và trạng thái độ đầy đủ. Mô hình hiện hỗ trợ 50 trường số và 30 chỉ số; không phải toàn bộ thuyết minh trong mọi loại BCTC. Ngân hàng/chứng khoán/bảo hiểm được giữ dòng nguồn, không áp mã số doanh nghiệp chung để tự lấp số chuyên ngành.
+- Mỗi kỳ có bản Excel, JSON trích xuất và trạng thái độ đầy đủ. Giữ toàn bộ dòng/cột nguồn của ba bảng, thuyết minh và ý kiến kiểm toán; mô hình chỉ tiêu chuẩn hóa vẫn có phạm vi riêng và không thay toàn bộ nguồn gốc. Ngân hàng/chứng khoán/bảo hiểm được giữ dòng nguồn, không áp mã số doanh nghiệp chung để tự lấp số chuyên ngành.
 
 ### Nhập tay và Desktop
 
@@ -193,7 +193,7 @@ Sau lưu, phần mềm xuất lại bản theo kỳ, tính lại chỉ số từ
 
 ### Xóa PDF sau số hóa
 
-Không tự xóa PDF. Chỉ kỳ được xác nhận đủ 50 trường kỳ hiện tại của mô hình, đơn vị/phạm vi phù hợp, không còn ô OCR chờ xác minh và không chênh lệch tổng tài sản/nguồn vốn mới được ghi nhận đủ điều kiện lưu trữ. Hồ sơ này cùng Excel/JSON tồn tại độc lập với PDF. Sau khi người dùng xóa PDF, cập nhật không tải lại kỳ đủ điều kiện đó. Bản nhập tay đầy đủ cũng có hồ sơ tương ứng. Kỳ còn thiếu/OCR chưa xác minh không được coi là hoàn tất. Cần giữ SQLite, các bản Excel/JSON và bản sao lưu; chỉ có file Excel rời từ phiên bản cũ không tự chứng minh toàn bộ số liệu đã kiểm định.
+Không tự xóa PDF. Chỉ kỳ được xác nhận đủ chỉ tiêu của mô hình, toàn văn PDF đủ trang không còn cảnh báo chất lượng, đơn vị/phạm vi phù hợp, không còn ô OCR chờ xác minh và không chênh lệch tổng tài sản/nguồn vốn mới được ghi nhận đủ điều kiện lưu trữ. Hồ sơ này cùng Excel/JSON tồn tại độc lập với PDF. Sau khi người dùng xóa PDF, cập nhật không tải lại kỳ đủ điều kiện đó. Bản nhập tay đầy đủ cũng có hồ sơ tương ứng. Kỳ còn thiếu/OCR chưa xác minh không được coi là hoàn tất. Cần giữ SQLite, các bản Excel/JSON và bản sao lưu; chỉ có file Excel rời từ phiên bản cũ không tự chứng minh toàn bộ số liệu đã kiểm định.
 
 ### SSI / VNDIRECT / VCI / KBSV
 
@@ -208,7 +208,7 @@ Các kiểm thử thiếu dữ liệu/ánh xạ/chống số giả chạy độc
 Độ đầy đủ 50 trường kỳ hiện tại không xác nhận toàn bộ thuyết minh hoặc các cột so sánh OCR. Nếu cần giữ khả năng đối chiếu nguyên bản các phần đó, cần lưu PDF/bản sao gốc; các cột OCR còn lại vẫn ghi rõ chưa xác minh.
 
 
-Khởi động không tự quét lại toàn bộ kho PDF cũ 20 GB. Với PDF đã tải trước đó, vào **Số hóa PDF → Quét thư mục PDF đã tải** một lần. Sau đó bộ giám sát nhận file PDF mới/đổi tên/thay đổi, đợi tệp ổn định rồi xử lý; sự kiện quá nhiều mới đối soát toàn thư mục. Lượt cập nhật theo lịch chỉ số hóa file tải mới; lượt tải thủ công chỉ đối soát PDF thuộc mã và 8 quý/5 năm đang yêu cầu. Điều này tránh dồn OCR lịch sử vào lúc vừa mở phần mềm.
+Khởi động không tự quét lại toàn bộ kho PDF cũ 20 GB. Với PDF đã tải trước đó, vào **Số hóa PDF → Quét thư mục PDF đã tải** một lần. Không có bộ giám sát tự chạy OCR. Tải xong PDF sẽ chờ người dùng số hóa thủ công. Cập nhật tự động chỉ kiểm tra mã còn thiếu; mã đã có kỳ hiện hành chờ cửa sổ công bố quý/năm tiếp theo.
 
 Workflow **Windows build and startup check** chạy thủ công (`workflow_dispatch`), biên dịch bản kèm runtime, kiểm thử dữ liệu và khởi tạo EXE/WPF trên Windows Server 2022 bằng `--smoke-test`. Chế độ này dùng thư mục kiểm thử riêng, bỏ tự quét/tải mạng và không sinh số liệu tài chính; marker chỉ ghi ứng dụng đã khởi tạo. Kiểm tra này không thay thế kiểm thử OCR/ngôn ngữ và tương tác trực tiếp trên Windows 11.
 
@@ -221,4 +221,4 @@ Khi nâng cấp từ bộ đọc cũ, các trường chưa có `ExtractionVersio
 
 ### Trợ lý tài chính và nguồn bảng
 
-Xem [hướng dẫn nguồn dữ liệu, ánh xạ BCTC, định giá và trợ lý tài chính](docs/FINANCIAL_ASSISTANT_WORKSPACE.md). Ưu tiên lấy bảng dữ liệu; PDF bù bảng thiếu. Claude là tùy chọn; số liệu chưa xác minh không tự dùng tính chỉ số.
+Xem [hướng dẫn nguồn dữ liệu, ánh xạ BCTC, định giá và trợ lý tài chính](docs/FINANCIAL_ASSISTANT_WORKSPACE.md). Ưu tiên lấy bảng dữ liệu; PDF bù bảng thiếu. Trợ lý dùng Kilo/API cloud, nhập khóa trên giao diện và lưu bảo vệ bằng Windows DPAPI; không chạy mô hình AI local. Trợ lý chỉ mở biểu mẫu chỉnh dữ liệu tài chính có kiểm tra, không sửa code/PDF gốc; số liệu chưa xác minh không tự dùng tính chỉ số.

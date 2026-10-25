@@ -32,3 +32,14 @@ for node in xaml.iter():
 assert 'BtnDownloadFull.IsEnabled = !busy' not in code
 assert 'Content="Tất cả" Tag="all"' in (root / 'src/VnFinanceExtractor.Desktop/MainWindow.xaml').read_text()
 print(f'PASS: {wired} event bindings; names outside templates unique; full-history controls hidden; all-rows option present.')
+
+client = (root / 'src/VnFinanceExtractor.Infrastructure/Services/AssistantChatClient.cs').read_text()
+window = (root / 'src/VnFinanceExtractor.Desktop/FinancialChatWindow.cs').read_text()
+assert 'Ollama' not in client + window
+assert 'kilo-auto/free' in client
+assert 'open_financial_data_editor' in client
+assert 'ProtectedData.Protect' in (root / 'src/VnFinanceExtractor.Desktop/AssistantCredentialStore.cs').read_text()
+auto = (root / 'src/VnFinanceExtractor.Infrastructure/Services/AutomaticReportService.cs').read_text()
+assert 'DigitalizeFileAsync(' not in auto and 'ProcessAllDownloadsAsync(' not in auto
+assert 'FileSystemWatcher' not in code
+print('PASS: cloud-only assistant; Kilo free default; protected credentials; no automatic PDF OCR.')

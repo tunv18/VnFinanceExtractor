@@ -30,7 +30,10 @@ public static class FinancialStatementMapping
     public static string NormalizeLabel(string label)
     {
         // Strip only arithmetic references, not semantic qualifications such as "công ty mẹ" or "lũy kế".
+        label = Regex.Replace(label, @"\(\s*\d+(?:\s*[=+−-]\s*\d+)*\s*\)", " ");
         label = Regex.Replace(label, @"\([^)]*[=+][^)]*\)", " ");
+        label = Regex.Replace(label, @"^\s*[-–]?\s*(?:Trong đó\s*:)?\s*", "", RegexOptions.IgnoreCase);
+        label = Regex.Replace(label, @"\((?:Đồng|VNĐ|VND)\s*/\s*(?:1\s*)?cổ phiếu\)", "", RegexOptions.IgnoreCase);
         label = SectorFinancialCatalog.NormalizeLabel(label).Replace("HDKD", "HOAT DONG KINH DOANH").Replace("TNDN", "THU NHAP DOANH NGHIEP");
         return Regex.Replace(label, @"\s+", " ").Trim();
     }

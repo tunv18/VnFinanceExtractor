@@ -1,3 +1,4 @@
+using System.IO;
 using VnFinanceExtractor.Core.Runtime;
 using System.Text;
 using Windows.Data.Pdf;
@@ -20,7 +21,9 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
         => ReadCoreAsync(pdfPath, progress, ct, null);
     public Task<IReadOnlyList<OcrPdfPage>> ReadAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct, IReadOnlySet<int> retryPages)
         => ReadCoreAsync(pdfPath, progress, ct, retryPages);
-    private async Task<IReadOnlyList<OcrPdfPage>> ReadCoreAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct, IReadOnlySet<int>? retryPages)
+    public Task<IReadOnlyList<OcrPdfPage>> ReadSelectedAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct, IReadOnlySet<int> pages, bool force = false)
+        => ReadCoreAsync(pdfPath, progress, ct, pages, selectedOnly: true, forceSelected: force);
+    private async Task<IReadOnlyList<OcrPdfPage>> ReadCoreAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct, IReadOnlySet<int>? retryPages, bool selectedOnly = false, bool forceSelected = false)
     {
         await Workers.WaitAsync(ct);
         try
@@ -46,8 +49,8 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
                     {
                         pages = saved.Pages.Select(p => p.Words.Count > 0
                             ? p with { Lines = TableLineLayout.Read(p.Words) } : p).ToList();
-                        cacheComplete = saved.Complete;
-                        if (saved.Complete && retryPages == null) return pages;
+                        cacheComplete = saved.Complete && Enumerable.Range(1, (int)document.PageCount).All(n => pages.Any(p => p.PageNumber == n));
+                        if (cacheComplete && retryPages == null) return pages;
                     }
                 }
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { /* Re-read damaged cache. */ }
@@ -59,13 +62,13 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
                 await File.WriteAllTextAsync(temporary, System.Text.Json.JsonSerializer.Serialize(new OcrCheckpoint(identity, complete, pages)), ct);
                 File.Move(temporary, cacheFile, true);
             }
-            var parser = new PdfFinancialParser();
-            bool tablesComplete = parser.HasPrimaryStatements(pdfPath, pages);
-            uint limit = cacheComplete ? (uint)Math.Max(pages.Select(p => p.PageNumber).DefaultIfEmpty(0).Max(), retryPages?.DefaultIfEmpty(0).Max() ?? 0) : document.PageCount;
+            uint limit = document.PageCount;
             for (uint i = 0; i < Math.Min(limit, document.PageCount); i++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (pages.Any(p => p.PageNumber == i + 1) && retryPages?.Contains((int)i + 1) != true) continue;
+                if (selectedOnly && retryPages?.Contains((int)i + 1) != true) continue;
+                var existingPage = pages.FirstOrDefault(p => p.PageNumber == i + 1);
+                if (existingPage != null && (retryPages?.Contains((int)i + 1) != true || selectedOnly && !forceSelected && PdfPageQuality.Inspect([existingPage]).Count == 0)) continue;
                 progress?.Report($"OCR {System.IO.Path.GetFileName(pdfPath)}: trang {i + 1}/{document.PageCount}; số đọc được cần đối chiếu.");
                 using var page = document.GetPage(i);
                 double scale = Math.Min(3, (double)OcrEngine.MaxImageDimension / Math.Max(page.Size.Width, page.Size.Height));
@@ -96,23 +99,12 @@ public sealed class WindowsPdfOcrEngine(string? cacheDirectory = null) : IPdfOcr
                         if (score >= 30) break;
                     }
                 pages.RemoveAll(p => p.PageNumber == i + 1);
-                pages.Add(new((int)i + 1, lines) { Words = words });
+                pages.Add(new((int)i + 1, lines) { Words = words, RecognizerLanguage = engine.RecognizerLanguage.LanguageTag });
                 pages.Sort((a, b) => a.PageNumber.CompareTo(b.PageNumber));
-                string header = PdfFinancialParser.NormalizeHeader(string.Join(" ", lines.Take(25)));
-                // Only stop at the notes boundary, never at an arbitrary page limit or first balance sheet.
-                if (tablesComplete && (header.Contains("THUYET MINH BAO CAO") || header.Contains("NOTES TO THE FINANCIAL")
-                    || System.Text.RegularExpressions.Regex.IsMatch(header, @"\bB[.\s]*09[A-Z]?\s*[-–_]\s*DN")))
-                {
-                    progress?.Report($"OCR {System.IO.Path.GetFileName(pdfPath)}: đã đọc đủ ba bảng chính; bỏ qua phần thuyết minh.");
-                    await Checkpoint(true);
-                    break;
-                }
-                if (!tablesComplete && (header.Contains("CUOI KY") || header.Contains("CASH")
-                    || header.Contains("LUU CHUYEN") || header.Contains("THUYET MINH BAO CAO")))
-                    tablesComplete = parser.HasPrimaryStatements(pdfPath, pages);
-                await Checkpoint(cacheComplete || i + 1 == document.PageCount);
+                // All pages, including notes and auditor opinion, are part of a manual digitization job.
+                await Checkpoint(Enumerable.Range(1, (int)document.PageCount).All(n => pages.Any(p => p.PageNumber == n)));
             }
-            return pages;
+            return selectedOnly ? pages.Where(p => retryPages!.Contains(p.PageNumber)).ToArray() : pages;
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or TypeLoadException or DllNotFoundException or NotSupportedException)
         { throw new InvalidOperationException("OCR tích hợp Windows chưa khả dụng hoặc không đọc được trang PDF: " + ex.Message, ex); }

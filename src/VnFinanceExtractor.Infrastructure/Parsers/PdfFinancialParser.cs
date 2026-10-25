@@ -16,6 +16,10 @@ public class PdfExtractionResult
     public int DetectedYear { get; set; }
     public int DetectedQuarter { get; set; }
     public List<OcrPdfPage> SourcePages { get; set; } = [];
+    public FinancialDocument? Document { get; set; }
+    public List<int> OcrPageNumbers { get; set; } = [];
+    public List<PdfPageIssue> PageIssues { get; set; } = [];
+    public List<OcrPdfPage> OriginalTextLayerPages { get; set; } = [];
     public int TotalPages { get; set; }
     public bool IsOcrDerived { get; set; }
     public bool IsScannedPdf { get; set; }
@@ -58,6 +62,7 @@ public class PdfFinancialParser
             var allPageTexts = new List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)>();
             int textWordCount = 0;
             int meaningfulTextPages = 0, sampleImages = 0;
+            var imageOnlyPages = new HashSet<int>();
 
             for (int i = 1; i <= document.NumberOfPages; i++)
             {
@@ -66,7 +71,9 @@ public class PdfFinancialParser
                 var words = page.GetWords().ToList();
                 textWordCount += words.Count;
                 if (words.Count >= 40) meaningfulTextPages++;
-                if (i <= 5 && words.Count < 40) sampleImages += page.GetImages().Count();
+                int imageCount = words.Count < 40 ? page.GetImages().Count() : 0;
+                if (i <= 5) sampleImages += imageCount;
+                if (words.Count < 5 && imageCount > 0) imageOnlyPages.Add(i);
 
                 var lines = GroupWordsIntoLines(words);
                 string pageText = string.Join("\n", lines);
@@ -75,6 +82,7 @@ public class PdfFinancialParser
                 result.SourcePages.Add(new(i, lines));
             }
 
+            result.PageIssues = PdfPageQuality.Inspect(result.SourcePages, imageOnlyPages).ToList();
             DetectMetadataFromFileName(pdfPath, result);
 
             if (result.TotalPages > 0 && (textWordCount < 5 || meaningfulTextPages == 0 && sampleImages > 0))
@@ -94,7 +102,7 @@ public class PdfFinancialParser
             result.IncomeStatement = ExtractIncomeStatement(allPageTexts, result);
             result.CashFlowStatement = ExtractCashFlowStatement(allPageTexts, result);
             InheritDocumentEvidence(result, allPageTexts);
-            result.SourcePages = ExtractionSourcePages(result.SourcePages).ToList();
+            // Keep the entire report, including notes; statement parsing still stops at note boundaries.
 
             result.AuditReport = AccountingValidator.Audit(result.BalanceSheet, result.IncomeStatement, result.CashFlowStatement);
             if (result.AuditReport != null)
@@ -114,7 +122,7 @@ public class PdfFinancialParser
 
     public PdfExtractionResult ParseOcrPages(string pdfPath, IReadOnlyList<OcrPdfPage> pages)
     {
-        var result = new PdfExtractionResult { FilePath = pdfPath, TotalPages = pages.Count, SourcePages = pages.ToList(), IsOcrDerived = true };
+        var result = new PdfExtractionResult { FilePath = pdfPath, TotalPages = pages.Select(p => p.PageNumber).DefaultIfEmpty(0).Max(), SourcePages = pages.ToList(), OcrPageNumbers = pages.Select(p => p.PageNumber).ToList(), IsOcrDerived = true };
         DetectMetadataFromFileName(pdfPath, result);
         var text = pages.Select(p => (p.PageNumber, Text: string.Join("\n", p.Lines),
             NormalizedText: RemoveDiacritics(string.Join("\n", p.Lines)).ToUpperInvariant(), Lines: p.Lines.ToList())).ToList();
@@ -126,7 +134,7 @@ public class PdfFinancialParser
         result.IncomeStatement = ExtractIncomeStatement(text, result);
         result.CashFlowStatement = ExtractCashFlowStatement(text, result);
         InheritDocumentEvidence(result, text);
-        result.SourcePages = ExtractionSourcePages(result.SourcePages).ToList();
+        result.PageIssues = PdfPageQuality.Inspect(result.SourcePages).ToList();
         void Pending(StatementEvidence? evidence, List<BctcStandardRow>? rows)
         {
             if (evidence == null || rows == null) return;
@@ -421,6 +429,7 @@ public class PdfFinancialParser
         List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages, List<BctcStandardRow> rows,
         string report, int year, int quarter)
     {
+        proof.Rows = rows;
         int width = rows.Where(r => !r.IsSourceOnly).GroupBy(r => r.SourceColumns.Count).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? 0;
         foreach (var row in rows) row.RequiresReview = true;
         proof.SourceColumnHeaders = Enumerable.Range(1, width).Select(i => $"Cột {i} theo nguồn — chưa xác minh tiêu đề").ToList();
@@ -476,6 +485,8 @@ public class PdfFinancialParser
             }
         return rows;
     }
+
+    public static bool IsNumericTableLine(string line) => ReadTableRow(line, 1, "") != null;
 
     private static BctcStandardRow? ReadTableRow(string line, int page, string report)
     {
@@ -556,7 +567,7 @@ public class PdfFinancialParser
     private static StatementEvidence ReadEvidence(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
     {
         string header = NormalizeHeader(string.Join(" ", pages.SelectMany(p => p.Lines)));
-        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v8" };
+        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v9" };
         string unitHeader = string.Join("\n", pages.SelectMany(p => p.Lines.Take(30))).ToUpperInvariant();
         unitHeader = NormalizeHeader(unitHeader);
         // "hoạt động" is not a declaration of the currency đồng.

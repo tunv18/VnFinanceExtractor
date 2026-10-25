@@ -15,6 +15,7 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
     {
         var received = await source.ReadAsync(ticker, periods, ct);
         var covered = new HashSet<ReportPeriod>();
+        var messages = received.Messages.ToList();
         foreach (var report in received.Reports)
         {
             ct.ThrowIfCancellationRequested();
@@ -23,12 +24,12 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
             var bs = existing.BalanceSheets.FirstOrDefault(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter);
             var income = existing.IncomeStatements.FirstOrDefault(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter);
             var cash = existing.CashFlows.FirstOrDefault(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter);
-            bool Replace(StatementEvidence? proof) => proof == null || proof.Rows.Count == 0 || proof.ExtractionVersion == "structured-v1"
+            bool Replace(StatementEvidence? proof) => proof == null || proof.Rows.Count == 0 || proof.ExtractionVersion == "cafef-v1" || (proof.ExtractionVersion is "structured-v1" or "cafef-v2")
                 && proof.Fields.All(proof.UnverifiedFields.Contains) && proof.SupplementarySources.Count == 0;
             digitalizer.MarkMasterDirty();
-            if (received.CompleteDiscovery && report.Data.BalanceSheet != null && Replace(bs?.Evidence)) { bs = report.Data.BalanceSheet; await db.SaveBalanceSheetAsync(bs, report.SourceFile); }
-            if (received.CompleteDiscovery && report.Data.IncomeStatement != null && Replace(income?.Evidence)) { income = report.Data.IncomeStatement; await db.SaveIncomeStatementAsync(income, report.SourceFile); }
-            if (received.CompleteDiscovery && report.Data.CashFlowStatement != null && Replace(cash?.Evidence)) { cash = report.Data.CashFlowStatement; await db.SaveCashFlowAsync(cash, report.SourceFile); }
+            if (received.CompleteDiscovery && report.Data.BalanceSheet != null && Replace(bs?.Evidence)) { bs = report.Data.BalanceSheet; await db.SaveBalanceSheetAsync(bs, bs.Evidence.SourcePath.Length > 0 ? bs.Evidence.SourcePath : report.SourceFile); }
+            if (received.CompleteDiscovery && report.Data.IncomeStatement != null && Replace(income?.Evidence)) { income = report.Data.IncomeStatement; await db.SaveIncomeStatementAsync(income, income.Evidence.SourcePath.Length > 0 ? income.Evidence.SourcePath : report.SourceFile); }
+            if (received.CompleteDiscovery && report.Data.CashFlowStatement != null && Replace(cash?.Evidence)) { cash = report.Data.CashFlowStatement; await db.SaveCashFlowAsync(cash, cash.Evidence.SourcePath.Length > 0 ? cash.Evidence.SourcePath : report.SourceFile); }
             var merged = new ReportBatch { Ticker = ticker };
             if (bs != null) merged.BalanceSheets.Add(bs); if (income != null) merged.IncomeStatements.Add(income); if (cash != null) merged.CashFlows.Add(cash);
             FinancialSupplementMerger.ApplyToBatch(merged, (await db.GetSupplementsAsync(ticker)).Where(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter));
@@ -45,6 +46,18 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
                 && (report.Data.BalanceSheet.Evidence.ReportingFamily != FinancialReportingFamily.Corporate || Has(report.Data.IncomeStatement?.Evidence, "NetRevenue"));
             if (received.CompleteDiscovery && corePresent) covered.Add(report.Period);
         }
-        return new(covered, received.Messages, received.CompleteDiscovery);
+        if (received.Reports.Count > 0 && received.CompleteDiscovery)
+        {
+            try
+            {
+                var batch = await db.GetReportBatchAsync(ticker);
+                await DataExporter.ExportQuarterlySeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedQuarterlyDirectory, $"{ticker}_BCTC_TheoQuy.xlsx"));
+                await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedAnnualDirectory, $"{ticker}_BCTC_TheoNam.xlsx"));
+                await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedDirectory, "ToanBoKy", $"{ticker}_BCTC_ToanBoKy.xlsx"));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { messages.Add("Bảng nguồn đã lưu; file chuỗi kỳ chưa ghi được (có thể đang mở trong Excel): " + ex.Message); }
+        }
+        return new(covered, messages, received.CompleteDiscovery);
     }
 }

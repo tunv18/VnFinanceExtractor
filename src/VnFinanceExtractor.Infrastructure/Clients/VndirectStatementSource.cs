@@ -115,7 +115,7 @@ public sealed class VndirectStatementSource(HttpClient http, StorageConfig stora
                 var family = Text(firstDefinition, "companyForm") switch { "NON_FINANCE" => FinancialReportingFamily.Corporate,
                     "BANK" => FinancialReportingFamily.CreditInstitution, "SECURITIES" => FinancialReportingFamily.Securities,
                     "INSURANCE" => FinancialReportingFamily.Insurance, _ => FinancialReportingFamily.Unknown };
-                var proof = new StatementEvidence { ExtractionVersion = "structured-v1", ReportingFamily = family, SourceColumnHeaders = ["numericValue — kỳ yêu cầu theo nguồn"],
+                var proof = new StatementEvidence { ExtractionVersion = "structured-v1", SourcePath = source, ReportingFamily = family, SourceColumnHeaders = ["numericValue — kỳ yêu cầu theo nguồn"],
                     Scope = "Chưa xác minh", Unit = "Theo nguồn VNDIRECT — chưa xác minh", PeriodBasis = period.IsAnnual ? "Năm" : "Chưa xác minh" };
                 object target = statement == "BS" ? new BalanceSheet { Ticker = ticker, Year = period.Year, Quarter = period.Quarter, Evidence = proof }
                     : statement == "IS" ? new IncomeStatement { Ticker = ticker, Year = period.Year, Quarter = period.Quarter, Evidence = proof }

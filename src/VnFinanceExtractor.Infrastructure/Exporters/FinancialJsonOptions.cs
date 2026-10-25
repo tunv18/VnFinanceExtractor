@@ -14,6 +14,11 @@ internal static class FinancialJsonOptions
         var resolver = new DefaultJsonTypeInfoResolver();
         resolver.Modifiers.Add(info =>
         {
+            if (info.Type == typeof(VnFinanceExtractor.Infrastructure.Parsers.OcrPdfPage))
+            {
+                var words = info.Properties.FirstOrDefault(p => p.Name == "Words"); if (words != null) info.Properties.Remove(words);
+                return;
+            }
             if (info.Type != typeof(StatementEvidence)) return;
             var rows = info.Properties.FirstOrDefault(p => p.Name == nameof(StatementEvidence.Rows));
             if (rows != null) info.Properties.Remove(rows); // StandardRows already contains these same source rows in the snapshot.

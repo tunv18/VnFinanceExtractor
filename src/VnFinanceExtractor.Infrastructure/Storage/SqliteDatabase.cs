@@ -71,6 +71,11 @@ public class SqliteDatabase
             string sql = @"
                 PRAGMA journal_mode = WAL;
                 -- Bảng ghi nhận các file đã xử lý để không bao giờ xử lý lại (Checkpoint & Deduplication)
+                CREATE TABLE IF NOT EXISTS financial_documents (
+                    source_file TEXT PRIMARY KEY, ticker TEXT NOT NULL, year INTEGER NOT NULL, quarter INTEGER NOT NULL,
+                    scope TEXT NOT NULL, source_sha256 TEXT NOT NULL, document_json TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_financial_documents_period ON financial_documents(ticker,year,quarter,updated_at);
                 CREATE TABLE IF NOT EXISTS processed_files (
                     file_hash TEXT PRIMARY KEY,
                     file_name TEXT,
@@ -1153,7 +1158,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.ticker,p.year,p.quarter,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " AS current_stamp FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:','evidence-v7:','evidence-v8:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:','evidence-v7:','evidence-v8:','evidence-v9:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
         using var reader = await command.ExecuteReaderAsync(ct);
         var periods = new HashSet<(string, ReportPeriod)>();
         while (await reader.ReadAsync(ct))
@@ -1175,7 +1180,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.source_file,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v8:') AND p.source_file=b.source_file;";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v9:') AND p.source_file=b.source_file;";
         using var reader = await command.ExecuteReaderAsync();
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         while (await reader.ReadAsync())
@@ -1228,10 +1233,37 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "pdf-v8" or "structured-v1" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "pdf-v8" or "pdf-v9" or "structured-v1" or "cafef-v2" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }
+    }
+
+    public async Task SaveFinancialDocumentAsync(FinancialDocument document, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
+            command.CommandText = "INSERT OR REPLACE INTO financial_documents(source_file,ticker,year,quarter,scope,source_sha256,document_json,updated_at) VALUES($source,$ticker,$year,$quarter,$scope,$hash,$json,$updated)";
+            command.Parameters.AddWithValue("$source", document.SourceFile); command.Parameters.AddWithValue("$ticker", document.Ticker);
+            command.Parameters.AddWithValue("$year", document.Year); command.Parameters.AddWithValue("$quarter", document.Quarter);
+            command.Parameters.AddWithValue("$scope", document.Scope); command.Parameters.AddWithValue("$hash", document.SourceSha256);
+            command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(document)); command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        finally { _writeLock.Release(); }
+    }
+    public async Task<FinancialDocument?> GetFinancialDocumentAsync(string ticker, int? year = null, int? quarter = null, string? sourceFile = null, CancellationToken ct = default)
+    {
+        using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
+        command.CommandText = "SELECT document_json FROM financial_documents WHERE ticker=$ticker";
+        command.Parameters.AddWithValue("$ticker", ticker);
+        if (year.HasValue) { command.CommandText += " AND year=$year"; command.Parameters.AddWithValue("$year", year.Value); }
+        if (quarter.HasValue) { command.CommandText += " AND quarter=$quarter"; command.Parameters.AddWithValue("$quarter", quarter.Value); }
+        if (!string.IsNullOrWhiteSpace(sourceFile)) { command.CommandText += " AND source_file=$source"; command.Parameters.AddWithValue("$source", sourceFile); }
+        command.CommandText += " ORDER BY year DESC, CASE WHEN quarter=0 THEN 5 ELSE quarter END DESC,updated_at DESC LIMIT 1";
+        return await command.ExecuteScalarAsync(ct) is string json ? JsonSerializer.Deserialize<FinancialDocument>(json) : null;
     }
 
     public async Task<List<MarketSummaryItem>> GetMarketSummaryItemsAsync(int? year = null, string? ticker = null, bool pdfOnly = true)

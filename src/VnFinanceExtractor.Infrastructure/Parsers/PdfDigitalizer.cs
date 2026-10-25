@@ -13,6 +13,7 @@ namespace VnFinanceExtractor.Infrastructure.Parsers;
 /// <summary>Kết quả số hóa một tệp PDF BCTC đã tải về.</summary>
 public class PdfDigitalizeResult
 {
+    public FinancialDocument? Document { get; set; }
     public string FilePath { get; set; } = string.Empty;
     public string Ticker { get; set; } = string.Empty;
     public ReportPeriod Period { get; set; }
@@ -55,7 +56,7 @@ public class PdfDigitalizer
     private readonly SemaphoreSlim _gate = new(ProcessingParallelism.Current.PdfWorkers);
     private readonly SemaphoreSlim _sweepGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileGates = new(StringComparer.OrdinalIgnoreCase);
-    private const string CacheVersion = "evidence-v8:";
+    private const string CacheVersion = "evidence-v9:";
     private readonly IPdfOcrEngine? _ocr;
     public Func<string, CancellationToken, Task<SourceCheckResult>>? CollectSourcesAsync { get; set; }
     private readonly SemaphoreSlim _sourceGate = new(ProcessingParallelism.Current.SourceWorkers, ProcessingParallelism.Current.SourceWorkers);
@@ -133,9 +134,10 @@ public class PdfDigitalizer
             string prefix = Path.Combine(directory, $"{ticker}_BCTC_{period.FileSuffix}");
             var sourcePages = await ReadSavedSourcePagesAsync(ticker, period, summary, ct);
             var opinion = await _database.GetAuditorOpinionAsync(ticker, period.Year, period.Quarter);
+            var document = await _database.GetFinancialDocumentAsync(ticker, period.Year, period.Quarter, ct: ct);
             var audit = AccountingValidator.Audit(bs, income, cash);
             await DataExporter.ExportTickerWorkbookAsync(ticker, period.Year, bs, income, cash, null, opinion, audit, prefix + ".xlsx",
-                summary, summaries.FirstOrDefault(x => x.Year == period.Year - 1 && x.Quarter == period.Quarter), sourcePages);
+                summary, summaries.FirstOrDefault(x => x.Year == period.Year - 1 && x.Quarter == period.Quarter), sourcePages, document);
             string temporary = prefix + ".bosung.json.tmp";
             await File.WriteAllTextAsync(temporary, System.Text.Json.JsonSerializer.Serialize(new { BalanceSheet = bs, IncomeStatement = income, CashFlow = cash,
                 Sources = (await _database.GetSupplementsAsync(ticker)).Where(x => x.Year == period.Year && x.Quarter == period.Quarter) }, FinancialJsonOptions.Snapshot), ct);
@@ -266,19 +268,29 @@ public class PdfDigitalizer
         var nameMetadata = new PdfExtractionResult(); PdfFinancialParser.DetectMetadataFromFileName(pdfPath, nameMetadata);
         var sourceTask = BeginSources(nameMetadata.DetectedTicker, cancellationToken);
         var parsed = await Task.Run(() => _parser.Parse(pdfPath, cancellationToken), cancellationToken).ConfigureAwait(false);
-        if (_ocr != null && (retryPages != null || parsed.IsScannedPdf || parsed.BalanceSheet?.Evidence.Fields.Contains(nameof(BalanceSheet.TotalAssets)) != true
+        bool missingCore = parsed.BalanceSheet?.Evidence.Fields.Contains(nameof(BalanceSheet.TotalAssets)) != true
             || parsed.IncomeStatement?.Evidence.Fields.Contains(nameof(IncomeStatement.ProfitAfterTax)) != true
-            || parsed.CashFlowStatement?.Evidence.Fields.Contains(nameof(CashFlowStatement.EndingCash)) != true))
+            || parsed.CashFlowStatement?.Evidence.Fields.Contains(nameof(CashFlowStatement.EndingCash)) != true;
+        if (_ocr != null && (retryPages != null || parsed.IsScannedPdf || parsed.PageIssues.Count > 0 || missingCore))
         {
-            var pages = await (retryPages == null ? _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken)
-                : _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken, retryPages)).ConfigureAwait(false);
+            var targets = retryPages?.ToHashSet() ?? parsed.PageIssues.Select(p => p.Page).ToHashSet();
+            if (missingCore) targets.UnionWith(PdfFinancialParser.PrimaryTablePages(parsed.SourcePages).Select(p => p.PageNumber));
+            bool selective = !parsed.IsScannedPdf && parsed.SourcePages.Count == parsed.TotalPages && targets.Count > 0;
+            var recognizedPages = selective
+                ? await _ocr.ReadSelectedAsync(pdfPath, OcrProgress, cancellationToken, targets, force: retryPages != null).ConfigureAwait(false)
+                : await (retryPages == null ? _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken) : _ocr.ReadAsync(pdfPath, OcrProgress, cancellationToken, retryPages)).ConfigureAwait(false);
+            var replaced = recognizedPages.Select(p => p.PageNumber).ToHashSet();
+            var pages = selective ? parsed.SourcePages.Where(p => !replaced.Contains(p.PageNumber)).Concat(recognizedPages).OrderBy(p => p.PageNumber).ToArray() : recognizedPages;
             var recognized = _parser.ParseOcrPages(pdfPath, pages);
-            // A mixed PDF can have a digital balance sheet and scanned IS/CF. Keep verified digital cells.
-            if (parsed.BalanceSheet?.Evidence.UnitMultiplier > 0 && parsed.BalanceSheet.Evidence.Fields.Count >= 12
+            recognized.OcrPageNumbers = replaced.ToList();
+            recognized.OriginalTextLayerPages = parsed.SourcePages.Where(p => replaced.Contains(p.PageNumber)).ToList();
+            bool ReplacedTable(StatementEvidence? proof) => proof?.Rows.Any(r => replaced.Contains(r.SourcePage)) == true;
+            // Keep digital cells only when their source pages were not replaced because of broken fonts/layout.
+            if (!ReplacedTable(parsed.BalanceSheet?.Evidence) && parsed.BalanceSheet?.Evidence.UnitMultiplier > 0 && parsed.BalanceSheet.Evidence.Fields.Count >= 12
                 && parsed.BalanceSheet.Evidence.Fields.Contains(nameof(BalanceSheet.TotalAssets)) && parsed.BalanceSheet.Evidence.Fields.Contains(nameof(BalanceSheet.TotalResources))) recognized.BalanceSheet = parsed.BalanceSheet;
-            if (parsed.IncomeStatement?.Evidence.UnitMultiplier > 0 && parsed.IncomeStatement.Evidence.Fields.Count >= 10
+            if (!ReplacedTable(parsed.IncomeStatement?.Evidence) && parsed.IncomeStatement?.Evidence.UnitMultiplier > 0 && parsed.IncomeStatement.Evidence.Fields.Count >= 10
                 && parsed.IncomeStatement.Evidence.Fields.Contains(nameof(IncomeStatement.NetRevenue)) && parsed.IncomeStatement.Evidence.Fields.Contains(nameof(IncomeStatement.ProfitAfterTax))) recognized.IncomeStatement = parsed.IncomeStatement;
-            if (parsed.CashFlowStatement?.Evidence.UnitMultiplier > 0 && parsed.CashFlowStatement.Evidence.Fields.Count >= 5
+            if (!ReplacedTable(parsed.CashFlowStatement?.Evidence) && parsed.CashFlowStatement?.Evidence.UnitMultiplier > 0 && parsed.CashFlowStatement.Evidence.Fields.Count >= 5
                 && parsed.CashFlowStatement.Evidence.Fields.Contains(nameof(CashFlowStatement.EndingCash))) recognized.CashFlowStatement = parsed.CashFlowStatement;
             recognized.TotalPages = parsed.TotalPages;
             parsed = recognized;
@@ -315,6 +327,18 @@ public class PdfDigitalizer
             result.Message = "Chưa xác định được mã/kỳ từ PDF thật; không ghi số liệu vào SQLite.";
             return result;
         }
+
+        var documentPages = parsed.SourcePages.Select(p => new FinancialDocumentPage(p.PageNumber, p.Lines,
+            parsed.OcrPageNumbers.Contains(p.PageNumber) ? "OCR — cần đối chiếu" : "Lớp văn bản PDF")).ToArray();
+        var warnings = parsed.PageIssues.Select(i => $"Trang {i.Page}: {i.Reason}").ToList();
+        if (parsed.SourcePages.Any(p => parsed.OcrPageNumbers.Contains(p.PageNumber) && !p.RecognizerLanguage.StartsWith("vi", StringComparison.OrdinalIgnoreCase)))
+            warnings.Add("Có trang OCR chưa xác nhận dùng ngôn ngữ tiếng Việt; cần đối chiếu dấu chữ và số.");
+        var document = new FinancialDocument(parsed.DetectedTicker, parsed.DetectedYear, parsed.DetectedQuarter,
+            parsed.BalanceSheet?.Evidence.Scope ?? parsed.IncomeStatement?.Evidence.Scope ?? "Chưa xác minh", Path.GetFullPath(pdfPath), sourceSha256, parsed.TotalPages,
+            parsed.SourcePages.Select(p => p.PageNumber).Distinct().Count() == parsed.TotalPages && warnings.Count == 0, documentPages,
+            FinancialDocumentAnalyzer.Analyze(documentPages), warnings);
+        parsed.Document = document; result.Document = document;
+        await _database.SaveFinancialDocumentAsync(document, cancellationToken);
 
         SourceCheckResult? sourceResult = null;
         string? sourceError = null;
@@ -402,7 +426,7 @@ public class PdfDigitalizer
                 .FirstOrDefault(m => m.Quarter == result.Period.Quarter);
             await DataExporter.ExportTickerWorkbookAsync(result.Ticker, result.Period.Year,
                 parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement, null,
-                parsed.AuditorOpinion, parsed.AuditReport, excelPath, financialContext, priorContext, parsed.SourcePages);
+                parsed.AuditorOpinion, parsed.AuditReport, excelPath, financialContext, priorContext, parsed.SourcePages, document);
 
             if (preferred)
             {
@@ -411,7 +435,7 @@ public class PdfDigitalizer
                 { string staging = canonical + ".tmp"; File.Copy(excelPath, staging, true); File.Move(staging, canonical, true); }
             }
             result.Completeness = ExtractionCompleteness.Assess(parsed.BalanceSheet, parsed.IncomeStatement, parsed.CashFlowStatement);
-            result.IsComplete = result.Completeness.IsComplete;
+            result.IsComplete = result.Completeness.IsComplete && document.CaptureComplete;
             // Keep a lossless source snapshot independently of the PDF so deletion never erases the evidence.
             string snapshot = Path.Combine(exportDir, Path.GetFileNameWithoutExtension(pdfPath) + ".trichxuat.json");
             string temporary = snapshot + ".tmp";

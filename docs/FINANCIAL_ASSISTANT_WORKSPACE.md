@@ -3,21 +3,21 @@
 ## Phạm vi thay đổi
 
 - Cập nhật mặc định vẫn là **8 quý mục tiêu + 5 năm**. Nguồn chưa có kỳ nào thì kỳ đó vẫn còn thiếu; không thay bằng 0 hoặc âm thầm đổi thành kỳ khác.
-- Desktop, CLI và tác vụ mùa báo cáo ưu tiên bảng VNDIRECT. CafeF PDF dùng cho kỳ thiếu bảng/chỉ tiêu cốt lõi. Nguồn bảng bị lỗi/chưa phân trang hết không được coi là thiếu báo cáo và không tự chuyển cả lịch sử sang tải PDF.
+- Desktop, CLI và tác vụ mùa báo cáo ưu tiên bảng chi tiết CafeF và đối chiếu VNDIRECT song song. CafeF PDF dùng cho kỳ thiếu bảng/chỉ tiêu cốt lõi. Nguồn bảng bị lỗi/chưa phân trang hết không được coi là thiếu báo cáo và không tự chuyển cả lịch sử sang tải PDF.
 - Toàn bộ lịch sử dữ liệu bảng nằm trong **Tải theo mã → Phạm vi nâng cao**. Nút tải hàng loạt PDF cũ vẫn ẩn. Chỉ lấy lịch sử cho các mã người dùng nhập.
 - Tab **Tiến độ từng kỳ** hiển thị trạng thái tìm nguồn, lỗi nguồn, tải PDF, số hóa, dữ liệu bảng còn xác minh. Số liệu tổng tiến độ tính trên kỳ mục tiêu, không báo 100% vì chỉ tìm thấy một phần mục tiêu. Lượt cuối lưu `last_report_acquisition.json` trong thư mục dữ liệu.
 
 ## Bảo toàn và ánh xạ BCTC
 
-Ba bảng chính và ý kiến kiểm toán/soát xét vẫn được giữ; không số hóa phần thuyết minh. Các dòng không tách được số, dòng xuống hàng, tiêu đề, mã chưa ánh xạ và cột ngoài biểu mẫu thông thường vẫn được giữ trong dữ liệu nguồn. Điều này bảo toàn **văn bản đã nhận dạng**, không bảo đảm OCR đúng 100% hoặc tái tạo hình ảnh/ô gộp của PDF.
+**Số hóa PDF chỉ chạy thủ công trên tab Số hóa PDF**, gồm ba bảng chính, toàn văn thuyết minh và ý kiến kiểm toán/soát xét. Chọn file chưa khởi chạy; bấm nút số hóa mới bắt đầu. Cập nhật API, tải PDF và khởi động ứng dụng không chạy OCR nền. Các dòng không tách được số, dòng xuống hàng, tiêu đề, mã chưa ánh xạ và cột ngoài biểu mẫu thông thường vẫn được giữ trong dữ liệu nguồn. Điều này bảo toàn **văn bản đã nhận dạng**, không bảo đảm OCR đúng 100% hoặc tái tạo hình ảnh/ô gộp của PDF.
 
 - `FinancialStatementMapping` dùng tên có ý nghĩa chính xác theo loại hình, thay cho so trùng một nửa từ hoặc coi mã dòng là cố định. Nguồn ghi mã 280 cho tổng tài sản thì giữ 280; không mặc định 270 luôn là tổng tài sản.
 - LNST toàn doanh nghiệp, LNST thuộc công ty mẹ, lợi ích không kiểm soát và lợi nhuận chưa phân phối là các khái niệm riêng. Không dùng một chỉ tiêu thay chỉ tiêu khác.
 - Tiêu đề cột, cột được dùng cho mô hình, cơ sở cuối kỳ/quý/lũy kế/năm và trạng thái ánh xạ lưu trong `StatementEvidence`. Chỉ chọn cột khi tiêu đề xác định được duy nhất và khớp kỳ. Tiêu đề/OCR chưa rõ thì vẫn giữ cột gốc, đánh dấu đầu vào cần xác minh.
 - Các ô nhập tay có **giá trị xác nhận và nguồn riêng**; không sửa mất `SourceText`, các cột gốc hay mã nguồn. Ghép chuỗi kỳ không còn dùng mã trùng làm căn cứ đủ khi tên chỉ tiêu khác nghĩa.
 - EPS được xác nhận theo VNĐ/CP, độc lập thang tiền triệu/tỷ của bảng KQKD.
-- Workbook từng tệp giữ dòng nguồn/ô nguyên văn; workbook chuỗi kỳ có thêm `Dong nguon cac ky`. Workbook tổng hợp tiếp tục để trống đầu vào chưa xác minh, có thêm tình trạng sức khỏe và định giá theo giả định đã lưu.
-- Phiên bản ánh xạ `pdf-v8`/manifest `evidence-v8:`. OCR checkpoint theo trang vẫn dùng lại được; đổi ánh xạ không buộc nhận dạng lại toàn bộ trang. Bản lưu đủ điều kiện v5–v7 vẫn tránh tải lại PDF; dọn PDF phải đáp ứng kiểm định v8 hiện hành.
+- Workbook từng tệp giữ dòng nguồn/ô nguyên văn; workbook chuỗi kỳ có thêm `Dong nguon cac ky`. Workbook tổng hợp tiếp tục để trống đầu vào chưa xác minh, có thêm tình trạng sức khỏe và định giá theo giả định đã lưu. Ô thiếu hiển thị `-`, số 0 được nguồn khai báo rõ vẫn là 0.
+- Phiên bản ánh xạ `pdf-v9`/manifest `evidence-v9:`. OCR checkpoint theo trang vẫn dùng lại được; đổi ánh xạ không buộc nhận dạng lại toàn bộ trang. Bản lưu đủ điều kiện v5–v8 vẫn tránh tải lại PDF; dọn PDF phải đáp ứng kiểm định v9 hiện hành.
 
 ## Nguồn bảng và các giới hạn cần biết
 
@@ -32,6 +32,14 @@ Phân trang lỗi giữ tệp `.partial` và checkpoint, không ghi đè bản n
 CafeF: xử lý trường Year/Quarter/Count dạng số hoặc chuỗi, lỗi cấu trúc phản hồi, lỗi HTTP tạm thời, trang lặp; giữ các kỳ tìm được trước lỗi trang sau. Không dùng `Lnstctm` trong danh sách công bố làm LNST BCTC. Không dừng sớm chỉ vì một trang chứa kỳ cũ, và dùng ngày công bố để phân giải các bản cùng ưu tiên.
 
 SSI/VCI/KBSV chưa có bằng chứng thực tế đầy đủ để chứng nhận mọi trường của mọi ngành. Các connector thiếu metadata chỉ cung cấp tham chiếu. Chưa thể cam kết lấy đủ lịch sử cho doanh nghiệp chưa niêm yết, nguồn thiếu, kỳ chưa công bố hoặc tài liệu không đọc được.
+
+## Lịch cập nhật thông minh và PDF
+
+Tự động chỉ theo dõi kỳ quý/năm hiện hành đã mở cửa sổ công bố. Mã đã đủ ba bảng nguồn chờ cửa sổ công bố tiếp theo; không hỏi lại nguồn hằng ngày. Mã thiếu/nộp chậm hoặc nguồn lỗi dùng backoff 1–48 giờ tùy mùa/lỗi/số lần chưa có dữ liệu. Bấm cập nhật thủ công để kiểm tra nguồn ngay, mặc định 8 quý + 5 năm. Tiến độ tách dữ liệu nguồn, PDF chờ số hóa, ô chưa xác minh và kỳ chưa tìm được; PDF tải về không được báo là đã số hóa.
+
+Bộ đọc giữ tất cả dòng/cột nguồn thay vì ép doanh nghiệp vào một số dòng cố định. Báo cáo có font Unicode lỗi/TCVN3/VNI, trang ảnh hoặc nhiều dòng số không tách được sẽ được đánh dấu đọc lại chọn lọc. Các trang đã lưu tốt được dùng lại; nút sửa trang cho phép OCR lại đúng trang. Bộ OCR hiện có xoay thử để xử lý trang ngang. Toàn văn theo trang/dòng và chủ đề thuyết minh được giữ trong SQLite, workbook và tab nguồn của trợ lý. Kiểm tra chủ đề thuyết minh không đủ để kết luận gian lận.
+
+Thay đổi parser không ép OCR lại mọi trang đã có checkpoint. Tài liệu cũ chỉ giữ ba bảng cần bổ sung các trang thuyết minh chưa lưu khi người dùng chạy số hóa thủ công. Không thể khôi phục trang chưa từng số hóa nếu PDF gốc đã bị xóa.
 
 ## Định giá và sức khỏe
 
@@ -58,20 +66,26 @@ Tham khảo chính thức ngày 25/10/2026:
 
 Áp dụng cách tách lấy dữ liệu → tính toán → kiểm tra → diễn giải, truy nguồn từng số và nêu giới hạn. Không cài/chạy plugin, sao chép agent hoặc áp máy móc quy tắc US GAAP/thuế Mỹ cho doanh nghiệp Việt Nam.
 
-**Chỉ số & phân tích → Trợ lý tài chính** có các quy trình tổng quan, chất lượng lợi nhuận, so sánh cùng kỳ, bất thường ba bảng và định giá. Chạy tại máy theo quy tắc nếu chưa dùng mô hình. Có nút dừng và lưu báo cáo; phân tích không có quyền sửa BCTC, chạy lệnh hoặc tự giao dịch.
+**Trợ lý AI** ở thanh bên dùng chung cho ứng dụng. Trên tab **Số hóa PDF**, nút **Trò chuyện và đối chiếu thuyết minh** mở đúng PDF đã chọn, có các tab Model & API, Nguồn/trang và Đối chiếu. Mỗi cuộc trò chuyện giữ cố định mã/kỳ/tài liệu; dữ liệu thay đổi thì mở cuộc trò chuyện mới để dùng bản mới. Công thức/kiểm tra định lượng vẫn do lõi C# thực hiện, không cần mô hình ngôn ngữ tại máy.
 
-Claude là tùy chọn. Cấu hình trên máy chạy bằng hai biến môi trường, không lưu khóa trong Git:
+**Đã bỏ hoàn toàn lựa chọn mô hình AI local**: không tải model, không chạy Ollama, không có server suy luận nền. Chọn **Kilo** làm mặc định, gọi gateway chính thức `https://ai-gateway.kilo.ai/api/v1`, model `kilo-auto/free`. Tích hợp API Kilo cho giao diện tài chính; không nhúng extension lập trình Kilo/Cline hoặc cấp terminal cho model. Có thể cấu hình OpenRouter, Anthropic hoặc API tương thích OpenAI qua HTTPS.
 
-```powershell
-$env:ANTHROPIC_API_KEY = '<khóa API của bạn>'
-$env:VNFINANCE_AI_MODEL = '<tên model được tài khoản Anthropic của bạn hỗ trợ>'
-```
+Cách dùng sau khi tự build:
 
-Mở phần mềm từ môi trường đã cấu hình. Chỉ khi bật **Dùng Claude để diễn giải** và bấm **Phân tích doanh nghiệp**, ứng dụng gửi câu hỏi và gói dữ liệu đã xác minh/giả định được chọn qua Messages API. Không gửi thư mục PDF, không gửi khóa trong gói phân tích. Bản diễn giải tách riêng, luôn kèm bằng chứng/phép tính tại máy; không được ghi trở lại dữ liệu tài chính. Chưa chạy thử API Claude với khóa/model thật trong môi trường này.
+1. Mở **Trợ lý AI → Model & API**.
+2. Nhập khóa Kilo của tài khoản bạn, bấm **Lấy danh sách model** và chọn model.
+3. Giữ **Chỉ model miễn phí** để chỉ dùng route miễn phí Kilo/OpenRouter; không tự chuyển trả phí khi hết hạn mức. Danh sách lấy từ API, giá/hạn mức và khả năng hỗ trợ tools có thể thay đổi.
+4. Chọn lưu khóa nếu muốn. Khóa được Windows DPAPI mã hóa theo tài khoản người dùng, tách riêng khỏi cấu hình model; không đưa khóa vào Git hoặc bản phát hành. Máy khác cần nhập khóa của máy đó. Không cần khóa AI để tải source, tự build hoặc dùng các chức năng BCTC thông thường.
+
+Khi gửi câu hỏi, các số đã xác minh và các đoạn tài liệu liên quan được gửi đến nhà cung cấp đã chọn. Câu trả lời yêu cầu dẫn `[F:...]`/`[PDF:Pn:Ln]`, ghi phần chưa xác minh, không suy đoán số liệu còn thiếu. Endpoint miễn phí có thể lưu nội dung theo điều khoản nhà cung cấp; không bảo đảm miễn phí không giới hạn.
+
+Trợ lý **đọc dữ liệu ứng dụng trong phạm vi cuộc trò chuyện** và có công cụ mở **biểu mẫu chỉnh dữ liệu**. Khi câu hỏi yêu cầu cập nhật/bổ sung/sửa dữ liệu, model hỗ trợ tools có thể mở biểu mẫu đúng mã/kỳ; nút **Bổ sung / chỉnh dữ liệu BCTC** cũng mở trực tiếp được. Việc lưu cần nguồn, đơn vị, phạm vi, cơ sở quý/lũy kế/năm và xác nhận trong biểu mẫu. Chỉ sửa ô thiếu/nhập tay, ghi lịch sử SQLite, tính lại chỉ số và đồng bộ file tổng hợp/Desktop; không ghi đè bằng chứng PDF đã xác minh. **Không có quyền sửa mã nguồn, chạy lệnh, truy cập đường dẫn tùy ý hoặc sửa PDF gốc.** Hiện chưa có tự động áp đề xuất giá trị của LLM vào dữ liệu.
+
+Tham khảo gateway chính thức: [Kilo models & providers](https://github.com/Kilo-Org/kilocode/blob/main/packages/kilo-docs/pages/gateway/models-and-providers.md). Danh sách API Kilo thực tế ngày 25/10/2026 trả 401 model, có `kilo-auto/free`, 17 model giá prompt/completion bằng 0 tại thời điểm kiểm tra. Chưa gọi chat có xác thực bằng khóa thật.
 
 ## Kiểm tra đã làm và kiểm tra còn lại
 
-Đã kiểm tra cấu trúc nguồn C#, XAML/handler, SQL truy vấn SQLite; đối chiếu độc lập phản hồi HTTP thật từ CafeF/VNDIRECT và bản OCR/PDF AAA người dùng gửi. VNDIRECT AAA Q1/2026 có 209 dòng chính: 142 BS, 26 IS, 41 CF; tổng tài sản 13.002.582.935.821 và doanh thu thuần 2.224.065.397.921 khớp PDF; LNST toàn doanh nghiệp khác phần của công ty mẹ. Bản OCR thật trang 3–10 có 294 dòng không trống để kiểm tra giữ dòng.
+Đã kiểm tra cú pháp nguồn C#, 82 XAML/handler, SQL truy vấn SQLite và các ràng buộc không OCR tự động/không model local; đối chiếu độc lập phản hồi HTTP thật từ CafeF/VNDIRECT và bản OCR/PDF AAA người dùng gửi. VNDIRECT AAA Q1/2026 có 209 dòng chính: 142 BS, 26 IS, 41 CF; tổng tài sản 13.002.582.935.821 và doanh thu thuần 2.224.065.397.921 khớp PDF; LNST toàn doanh nghiệp khác phần của công ty mẹ. Bản OCR thật trang 3–10 có 294 dòng không trống để kiểm tra giữ dòng.
 
 Thêm regression tests cho phân biệt chỉ tiêu, giữ mọi dòng nguồn thật, parser metadata CafeF và dữ liệu VNDIRECT thật. Các test thật yêu cầu:
 
@@ -80,4 +94,4 @@ Thêm regression tests cho phân biệt chỉ tiêu, giữ mọi dòng nguồn t
 - `VNFINANCE_TEST_VND_STATEMENTS` (phản hồi AAA Q1/2026)
 - `VNFINANCE_TEST_VND_MODELS`
 
-**Không build, không chạy .NET tests/Windows runtime**, theo yêu cầu chỉ sửa source. Kiểm tra cú pháp không thay cho kiểm tra biên dịch. Cần kiểm thử Windows sau khi người dùng tự build: luồng cập nhật/ngắt-tiếp tục, mở tất cả tab/nút, xác nhận đơn vị/cơ sở kỳ riêng, xuất Excel khi đang khóa, đổi kỳ sau định giá, cấu hình Claude, và PDF thật ngân hàng/chứng khoán/bảo hiểm trước khi khẳng định độ phủ đầy đủ cho các ngành đó.
+**Không build, không chạy .NET tests/Windows runtime**, theo yêu cầu chỉ sửa source. Kiểm tra cú pháp không thay cho kiểm tra biên dịch. Cần kiểm thử Windows sau khi người dùng tự build: luồng cập nhật/ngắt-tiếp tục, mở tất cả tab/nút, xác nhận đơn vị/cơ sở kỳ riêng, xuất Excel khi đang khóa, đổi kỳ sau định giá, cấu hình Kilo/khóa DPAPI/trò chuyện cloud/tools, và PDF thật ngân hàng/chứng khoán/bảo hiểm trước khi khẳng định độ phủ đầy đủ cho các ngành đó.

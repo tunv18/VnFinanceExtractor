@@ -20,7 +20,7 @@ public static class DataExporter
     private static readonly CultureInfo ViVn = new("vi-VN");
 
     public static string FormatMoney(decimal? value)
-        => value?.ToString("#,0.############################", ViVn) ?? "—";
+        => value?.ToString("#,0.############################", ViVn) ?? "-";
 
     /// <summary>
     /// Xuất trọn bộ BCTC của 1 mã vào 1 file Excel (.xlsx) duy nhất gồm 4 sheet chuẩn mực
@@ -37,7 +37,7 @@ public static class DataExporter
         AuditReport? audit,
         string filePath,
         MarketSummaryItem? financialContext = null, MarketSummaryItem? priorContext = null,
-        IReadOnlyList<VnFinanceExtractor.Infrastructure.Parsers.OcrPdfPage>? sourcePages = null)
+        IReadOnlyList<VnFinanceExtractor.Infrastructure.Parsers.OcrPdfPage>? sourcePages = null, FinancialDocument? document = null)
     {
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
@@ -45,6 +45,8 @@ public static class DataExporter
             Directory.CreateDirectory(dir);
         }
 
+        if (sourcePages == null && document != null)
+            sourcePages = document.Pages.Select(p => new VnFinanceExtractor.Infrastructure.Parsers.OcrPdfPage(p.PageNumber, p.Lines.ToArray())).ToArray();
         var bsRows = ExportSourceRows(bs == null ? [] : StandardBctcMapper.MapBalanceSheetRows(bs), bs?.Evidence);
         var incRows = ExportSourceRows(inc == null ? [] : StandardBctcMapper.MapIncomeStatementRows(inc), inc?.Evidence);
         var cfRows = ExportSourceRows(cf == null ? [] : StandardBctcMapper.MapCashFlowRows(cf), cf?.Evidence);
@@ -121,7 +123,7 @@ public static class DataExporter
 
         // Table-first, lossless text output. Keep every source line/cell even when no financial code is mapped.
         if (sourcePages != null)
-            foreach (var page in sourcePages)
+            foreach (var page in VnFinanceExtractor.Infrastructure.Parsers.PdfFinancialParser.PrimaryTablePages(sourcePages))
             {
                 var cells = page.Lines.Select(line => System.Text.RegularExpressions.Regex.Split(line.Trim(), @"\s{2,}|\t")).ToArray();
                 int width = Math.Max(1, cells.Select(row => row.Length).DefaultIfEmpty(1).Max());
@@ -134,6 +136,24 @@ public static class DataExporter
                 }
                 sheets[$"PDF trang {page.PageNumber:000}"] = originals;
             }
+
+        if (sourcePages != null)
+        {
+            var fullText = new DataTable(); fullText.Columns.Add("Trang PDF", typeof(int)); fullText.Columns.Add("Dòng", typeof(int)); fullText.Columns.Add("Văn bản nguyên nguồn");
+            foreach (var page in sourcePages)
+                for (int i = 0; i < page.Lines.Count; i++) fullText.Rows.Add(page.PageNumber, i + 1, page.Lines[i]);
+            sheets["Toàn Văn PDF"] = fullText;
+        }
+        if (document != null)
+        {
+            var notes = new DataTable();
+            foreach (string header in new[] { "Chủ đề", "Đánh giá", "Trang", "Dòng", "Trích đoạn" }) notes.Columns.Add(header);
+            foreach (var signal in document.Signals) notes.Rows.Add(signal.Topic, signal.Assessment, signal.Page, signal.Line, signal.Excerpt);
+            if (notes.Rows.Count == 0) notes.Rows.Add("Chưa nhận diện chủ đề đối chiếu", "Không đồng nghĩa đã loại trừ sai phạm/gian lận.", "", "", "");
+            sheets["Đối Chiếu Thuyết Minh"] = notes;
+            AddAudit("Toàn văn và thuyết minh", $"{document.Pages.Count}/{document.TotalPages} trang; SHA256={document.SourceSha256}; đầy đủ capture={document.CaptureComplete}");
+            foreach (string warning in document.QualityWarnings) AddAudit("Chất lượng trang cần đối chiếu", warning);
+        }
 
         string stagingFile = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
         try
@@ -236,6 +256,30 @@ public static class DataExporter
     /// Cột: Chỉ tiêu | Mã số | Thuyết minh | (mỗi kỳ một cột theo thứ tự thời gian).
     /// Gồm 4 sheet: Cân Đối Kế Toán, Kết Quả Kinh Doanh, Lưu Chuyển Tiền Tệ, Chỉ Số Tài Chính.
     /// </summary>
+    public static async Task ExportQuarterlySeriesWorkbookAsync(string ticker, ReportBatch batch, string filePath)
+    {
+        var qBatch = new ReportBatch
+        {
+            Ticker = batch.Ticker,
+            BalanceSheets = batch.BalanceSheets.Where(b => b.Quarter > 0).ToList(),
+            IncomeStatements = batch.IncomeStatements.Where(i => i.Quarter > 0).ToList(),
+            CashFlows = batch.CashFlows.Where(c => c.Quarter > 0).ToList()
+        };
+        await ExportPeriodSeriesWorkbookAsync(ticker, qBatch, filePath).ConfigureAwait(false);
+    }
+
+    public static async Task ExportAnnualSeriesWorkbookAsync(string ticker, ReportBatch batch, string filePath)
+    {
+        var aBatch = new ReportBatch
+        {
+            Ticker = batch.Ticker,
+            BalanceSheets = batch.BalanceSheets.Where(b => b.Quarter == 0).ToList(),
+            IncomeStatements = batch.IncomeStatements.Where(i => i.Quarter == 0).ToList(),
+            CashFlows = batch.CashFlows.Where(c => c.Quarter == 0).ToList()
+        };
+        await ExportPeriodSeriesWorkbookAsync(ticker, aBatch, filePath).ConfigureAwait(false);
+    }
+
     public static async Task ExportPeriodSeriesWorkbookAsync(string ticker, ReportBatch batch, string filePath)
     {
         var dir = Path.GetDirectoryName(filePath);
@@ -335,7 +379,7 @@ public static class DataExporter
                 }
                 else
                 {
-                    row[period.Label] = "";
+                    row[period.Label] = "-";
                 }
             }
 
@@ -392,12 +436,12 @@ public static class DataExporter
                     }
                     else
                     {
-                        row[period.Label] = "";
+                        row[period.Label] = "-";
                     }
                 }
                 else
                 {
-                    row[period.Label] = "";
+                    row[period.Label] = "-";
                 }
             }
             rows.Add(row);
