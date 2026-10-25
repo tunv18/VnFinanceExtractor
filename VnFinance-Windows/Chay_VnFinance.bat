@@ -1,3 +1,3 @@
 @echo off
 cd /d "%~dp0"
-start "" "%~dp0VnFinanceExtractor.Desktop.exe"
+start "" "%~dp0VnFinance.exe"

@@ -471,9 +471,17 @@ public class DigitalizedTickerSummary
     public decimal? LatestRevenue { get; set; }
     public decimal? LatestProfit { get; set; }
     public decimal? LatestAssets { get; set; }
+    public decimal? Roe { get; set; }
+    public decimal? Roa { get; set; }
+    public decimal? NetMargin { get; set; }
+    public decimal? DebtToEquity { get; set; }
     public string RevenueDisplay => LatestRevenue.HasValue ? $"{LatestRevenue.Value / 1_000_000_000m:N2}" : "—";
     public string ProfitDisplay => LatestProfit.HasValue ? $"{LatestProfit.Value / 1_000_000_000m:N2}" : "—";
     public string AssetsDisplay => LatestAssets.HasValue ? $"{LatestAssets.Value / 1_000_000_000m:N2}" : "—";
+    public string RoeDisplay => Roe.HasValue ? Roe.Value.ToString("P1", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) : "—";
+    public string RoaDisplay => Roa.HasValue ? Roa.Value.ToString("P1", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) : "—";
+    public string NetMarginDisplay => NetMargin.HasValue ? NetMargin.Value.ToString("P1", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) : "—";
+    public string DebtToEquityDisplay => DebtToEquity.HasValue ? DebtToEquity.Value.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")) : "—";
     public int PdfCount { get; set; }
     public string PdfDisplay => PdfCount > 0 ? $"{PdfCount} PDF" : "0 PDF";
     public bool HasExcel { get; set; }

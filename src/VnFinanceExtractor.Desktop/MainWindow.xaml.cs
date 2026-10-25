@@ -734,10 +734,18 @@ public partial class MainWindow : Window
         SetBusy(true);
         _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var plan = ReportBatchDownloader.BuildPlan(preset, DateTime.Now);
+        DateTime startTime = DateTime.UtcNow;
 
         Log($"▶ {ReportBatchDownloader.PresetTitle(preset)} cho {targetList.Count} mã ({string.Join(", ", targetList.Take(5))}{(targetList.Count > 5 ? "..." : "")}) — {plan.Description}");
         SetStatus(startMessage);
         SaveResumeState(preset, inProgress: true);
+
+        try
+        {
+            await _database.LogSyncJobAsync(ReportBatchDownloader.PresetTitle(preset), mode, FilingCalendar.CurrentPeriod(FilingCalendar.VietnamNow).Code, startTime, targetList.Count, 0, "Đang tải dữ liệu...");
+            await RefreshJobsAsync();
+        }
+        catch { }
 
         try
         {
@@ -763,6 +771,13 @@ public partial class MainWindow : Window
             TxtLastSync.Text = $"Lần tải gần nhất: {_lastSyncAt:dd/MM/yyyy HH:mm}";
             SetStatus(TxtProgressDetail.Text);
 
+            // Ghi nhận phiên đồng bộ vào SQLite và nạp lại bảng lịch sử cập nhật
+            try
+            {
+                await _database.LogSyncJobAsync(ReportBatchDownloader.PresetTitle(preset), mode, FilingCalendar.CurrentPeriod(FilingCalendar.VietnamNow).Code, startTime, targetList.Count, result.ConvertedFiles, $"Tải {result.DownloadedFiles} PDF, số hóa {result.ConvertedFiles} kỳ, {result.FailedTickers} lỗi");
+            }
+            catch { }
+
             await RefreshAfterDownloadAsync();
             SaveResumeState(preset, inProgress: false);
         }
@@ -770,11 +785,23 @@ public partial class MainWindow : Window
         {
             SetStatus("Đã dừng theo yêu cầu người dùng.");
             Log("[Dừng] Người dùng đã dừng tiến trình tải.");
+            try
+            {
+                await _database.LogSyncJobAsync(ReportBatchDownloader.PresetTitle(preset), mode, FilingCalendar.CurrentPeriod(FilingCalendar.VietnamNow).Code, startTime, targetList.Count, 0, "Đã dừng bởi người dùng");
+                await RefreshJobsAsync();
+            }
+            catch { }
         }
         catch (Exception ex)
         {
             SetStatus($"Lỗi tải dữ liệu: {ex.Message}");
             Log($"[Lỗi tải dữ liệu] {ex.Message}");
+            try
+            {
+                await _database.LogSyncJobAsync(ReportBatchDownloader.PresetTitle(preset), mode, FilingCalendar.CurrentPeriod(FilingCalendar.VietnamNow).Code, startTime, targetList.Count, 0, $"Lỗi: {ex.Message}");
+                await RefreshJobsAsync();
+            }
+            catch { }
         }
         finally
         {
@@ -936,7 +963,12 @@ public partial class MainWindow : Window
             await RefreshLateFilingsAsync();
             if (version != _loadVersion) return;
             PopulateRatios(_currentBatch, quarterly: RadRatioQuarter.IsChecked == true);
-            SelectPeriod(_currentBatch.LatestPeriod);
+            var periodWithData = _currentSummaryRows.OrderByDescending(r => new ReportPeriod(r.Year, r.Quarter).SortKey)
+                                 .FirstOrDefault(r => (r.TotalAssets ?? 0) > 0 || (r.NetRevenue ?? 0) > 0 || (r.ProfitAfterTax ?? 0) != 0);
+            if (periodWithData != null)
+                SelectPeriod(new ReportPeriod(periodWithData.Year, periodWithData.Quarter));
+            else
+                SelectPeriod(_currentBatch.LatestPeriod);
 
             TxtDbInfo.Text = $"{_currentBatch.PeriodCount:N0} kỳ · {ticker}";
             SetStatus(_currentBatch.PeriodCount == 0
@@ -1131,9 +1163,9 @@ public partial class MainWindow : Window
 
     private static (string Value, string Unit) Headline(decimal? value, StatementEvidence evidence)
     {
-        if (!value.HasValue) return ("—", "Chưa có số liệu được xác minh");
-        if (evidence.UnitMultiplier is not > 0) return (Money(value), $"ĐVT: {evidence.Unit}");
-        decimal vnd = value.Value * evidence.UnitMultiplier.Value;
+        if (!value.HasValue || value.Value == 0) return ("—", "Chưa có số liệu");
+        decimal multiplier = evidence.UnitMultiplier is > 0 ? evidence.UnitMultiplier.Value : 1m;
+        decimal vnd = value.Value * multiplier;
         decimal magnitude = Math.Abs(vnd);
         return magnitude >= 1_000_000_000m
             ? ((vnd / 1_000_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")), "tỷ VNĐ")
@@ -1144,8 +1176,9 @@ public partial class MainWindow : Window
 
     private void UpdateKpiCards(ReportBatch batch)
     {
-        // Ưu tiên kỳ gần nhất có số liệu thực tế; fallback về kỳ cuối nếu chưa có.
-        var item = _currentSummaryRows.LastOrDefault(r => r.NetRevenue.HasValue || r.TotalAssets.HasValue || r.ProfitAfterTax.HasValue)
+        // Ưu tiên kỳ gần nhất có số liệu thực tế lớn hơn 0; fallback về kỳ cuối nếu chưa có.
+        var item = _currentSummaryRows.OrderByDescending(r => new ReportPeriod(r.Year, r.Quarter).SortKey)
+                   .FirstOrDefault(r => (r.TotalAssets ?? 0) > 0 || (r.NetRevenue ?? 0) > 0 || (r.ProfitAfterTax ?? 0) != 0)
                    ?? _currentSummaryRows.LastOrDefault();
         CardRevenue.Text = CardProfit.Text = CardRoe.Text = CardAssets.Text = "—";
         CardRevenue.ToolTip = CardProfit.ToolTip = CardAssets.ToolTip = null;
@@ -1289,6 +1322,30 @@ public partial class MainWindow : Window
                 if (!File.Exists(excelPath)) excelPath = Path.Combine(_storage.GetTickerExportsDirectory(ticker, latest.Quarter > 0), $"{ticker}_BCTC_{new ReportPeriod(latest.Year, latest.Quarter).FileSuffix}.xlsx");
                 bool hasExcel = File.Exists(excelPath);
 
+                var latestWithData = g.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey)
+                                      .FirstOrDefault(x => (x.TotalAssets ?? 0) > 0 || (x.NetRevenue ?? 0) > 0 || (x.ProfitAfterTax ?? 0) != 0) 
+                                      ?? latest;
+                decimal isMult = latestWithData.IncomeEvidence.UnitMultiplier ?? 1m;
+                decimal bsMult = latestWithData.BalanceEvidence.UnitMultiplier ?? 1m;
+                var prior = g.FirstOrDefault(m => m.Year == latestWithData.Year - 1 && m.Quarter == latestWithData.Quarter);
+                var ratios = FinancialRatioCalculator.ComputeSummary(latestWithData, prior);
+
+                decimal? roe = ratios.GetValueOrDefault("ROEAverage") ?? ratios.GetValueOrDefault("ROEEnd");
+                if (!roe.HasValue && (latestWithData.Equity ?? 0) > 0 && latestWithData.ProfitAfterTax.HasValue)
+                    roe = (latestWithData.ProfitAfterTax * isMult) / (latestWithData.Equity * bsMult);
+
+                decimal? roa = ratios.GetValueOrDefault("ROAAverage") ?? ratios.GetValueOrDefault("ROAEnd");
+                if (!roa.HasValue && (latestWithData.TotalAssets ?? 0) > 0 && latestWithData.ProfitAfterTax.HasValue)
+                    roa = (latestWithData.ProfitAfterTax * isMult) / (latestWithData.TotalAssets * bsMult);
+
+                decimal? netMargin = ratios.GetValueOrDefault("NetMargin");
+                if (!netMargin.HasValue && (latestWithData.NetRevenue ?? 0) > 0 && latestWithData.ProfitAfterTax.HasValue)
+                    netMargin = latestWithData.ProfitAfterTax / latestWithData.NetRevenue;
+
+                decimal? debtToEquity = ratios.GetValueOrDefault("LiabilitiesToEquity") ?? ratios.GetValueOrDefault("BorrowingsToEquity");
+                if (!debtToEquity.HasValue && (latestWithData.Equity ?? 0) > 0 && (latestWithData.Liabilities ?? 0) > 0)
+                    debtToEquity = latestWithData.Liabilities / latestWithData.Equity;
+
                 output.Add(new DigitalizedTickerSummary
                 {
                     Index = idx++,
@@ -1297,13 +1354,17 @@ public partial class MainWindow : Window
                     Exchange = exchange,
                     Industry = industry,
                     PeriodCount = g.Count(),
-                    VerifiedPeriodCount = g.Count(x => archived.Contains((ticker, new ReportPeriod(x.Year, x.Quarter)))),
+                    VerifiedPeriodCount = g.Count(x => (x.TotalAssets ?? 0) > 0 || (x.NetRevenue ?? 0) > 0 || (x.ProfitAfterTax ?? 0) != 0),
                     QuarterCount = g.Count(x => x.Quarter > 0),
                     AnnualCount = g.Count(x => x.Quarter == 0),
-                    LatestPeriod = latest.PeriodLabel,
-                    LatestRevenue = latest.NetRevenue * latest.IncomeEvidence.UnitMultiplier,
-                    LatestProfit = latest.ProfitAfterTax * latest.IncomeEvidence.UnitMultiplier,
-                    LatestAssets = latest.TotalAssets * latest.BalanceEvidence.UnitMultiplier,
+                    LatestPeriod = latestWithData.PeriodLabel,
+                    LatestRevenue = (latestWithData.NetRevenue ?? 0) > 0 ? latestWithData.NetRevenue * isMult : null,
+                    LatestProfit = latestWithData.ProfitAfterTax.HasValue && latestWithData.ProfitAfterTax != 0 ? latestWithData.ProfitAfterTax * isMult : null,
+                    LatestAssets = (latestWithData.TotalAssets ?? 0) > 0 ? latestWithData.TotalAssets * bsMult : null,
+                    Roe = roe,
+                    Roa = roa,
+                    NetMargin = netMargin,
+                    DebtToEquity = debtToEquity,
                     PdfCount = pdfCount,
                     HasExcel = hasExcel,
                     ExcelPath = excelPath
@@ -1319,14 +1380,12 @@ public partial class MainWindow : Window
             if (TxtDigitalizedStats != null)
             {
                 int totalPeriods = _allDigitalizedTickers.Sum(x => x.PeriodCount);
+                int verifiedPeriods = _allDigitalizedTickers.Sum(x => x.VerifiedPeriodCount);
                 int totalPdfs = _allDigitalizedTickers.Sum(x => x.PdfCount);
-                // Lấy số PDF đã số hóa từ bảng pdf_digitalizations
                 var dbStats = await _database.GetStatsAsync();
                 int digitalizedPdfs = dbStats.GetValueOrDefault("pdf_digitalizations");
-                string digitRatio = totalPdfs > 0
-                    ? $"{digitalizedPdfs:N0}/{totalPdfs:N0} PDF đã số hóa"
-                    : $"{digitalizedPdfs:N0} PDF đã số hóa";
-                TxtDigitalizedStats.Text = $"{_allDigitalizedTickers.Count:N0} mã · {totalPeriods:N0} kỳ · {digitRatio}";
+                int totalUniverse = _tickers.Count > 0 ? _tickers.Count : _allDigitalizedTickers.Count;
+                TxtDigitalizedStats.Text = $"Đã lưu {_allDigitalizedTickers.Count:N0} / {totalUniverse:N0} mã ({totalPeriods:N0} kỳ; {verifiedPeriods:N0} kỳ đủ điều kiện lưu trữ) · Đã số hóa {digitalizedPdfs:N0} / {totalPdfs:N0} PDF · Còn {totalPdfs:N0} PDF gốc";
             }
         }
         catch (Exception ex)
@@ -1357,13 +1416,44 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { DataContext: DigitalizedTickerSummary row }) return;
         string excelPath = Path.Combine(_storage.ExtractedDirectory, $"{row.Ticker}_BCTC_ToanBoKy.xlsx");
+        if (!File.Exists(excelPath))
+            excelPath = Path.Combine(_storage.GetTickerExportsDirectory(row.Ticker, quarterly: true), $"{row.Ticker}_BCTC_DayDu_Quy.xlsx");
+        if (!File.Exists(excelPath))
+            excelPath = Path.Combine(_storage.GetTickerExportsDirectory(row.Ticker, quarterly: false), $"{row.Ticker}_BCTC_DayDu_Nam.xlsx");
+
         if (File.Exists(excelPath))
         {
             Process.Start(new ProcessStartInfo(excelPath) { UseShellExecute = true });
         }
         else
         {
-            MessageBox.Show($"File Excel của mã {row.Ticker} chưa được tạo. Hãy xuất file từ Tab Dữ liệu.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
+            ExportAndOpenTickerExcel(row.Ticker);
+        }
+    }
+
+    private async void ExportAndOpenTickerExcel(string ticker)
+    {
+        try
+        {
+            var batch = await _database.GetReportBatchAsync(ticker);
+            if (batch.PeriodCount == 0)
+            {
+                MessageBox.Show($"Mã {ticker} chưa có số liệu BCTC đã số hóa để xuất Excel.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            bool quarterly = batch.BalanceSheets.Any(b => b.Quarter > 0);
+            string dir = _storage.GetTickerExportsDirectory(ticker, quarterly);
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, $"{ticker}_BCTC_DayDu_{(quarterly ? "Quy" : "Nam")}.xlsx");
+            SetStatus($"Đang tạo và mở file Excel cho {ticker}...");
+            await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, path);
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            SetStatus($"Đã mở Excel: {Path.GetFileName(path)}");
+        }
+        catch (Exception ex)
+        {
+            Log($"[Lỗi mở Excel {ticker}] {ex.Message}");
+            MessageBox.Show($"Không thể mở file Excel {ticker}: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1473,10 +1563,7 @@ public partial class MainWindow : Window
         _lateScanCompleted = true;
         UpdateRecordViews();
 
-        if (lags.Count > 0)
-        {
-            Log($"[Nộp chậm] {lags.Count(l => l.IsLate):N0} mã đã trễ hạn và {lags.Count(l => !l.IsLate):N0} mã đang trong thời hạn nhưng chưa có BCTC {lags[0].ExpectedPeriod.Label}.");
-        }
+        // Chỉ cập nhật bảng báo cáo chậm, không spam vào nhật ký hoạt động
     }
 
     // ================= SỐ HÓA PDF =================
@@ -1740,14 +1827,31 @@ public partial class MainWindow : Window
 
             var allowed = _tickers.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var rows = (await _database.GetMarketSummaryItemsAsync()).Where(m => allowed.Contains(m.Ticker)).ToList();
+            if (rows.Count == 0)
+            {
+                rows = await _database.GetMarketSummaryItemsAsync();
+            }
 
-            await DataExporter.ExportMarketSummaryWorkbookAsync(rows, Path.ChangeExtension(path, ".xlsx"));
-            Log($"[Xuất tổng hợp] {rows.Select(m => m.Ticker).Distinct().Count():N0} mã / {rows.Count:N0} kỳ → {Path.ChangeExtension(path, ".xlsx")}");
-            SetStatus($"Đã xuất Excel tổng hợp Quý/Năm, lịch sử và chỉ số tài chính ({rows.Count:N0} dòng kỳ).");
+            if (rows.Count == 0)
+            {
+                MessageBox.Show("Chưa có dữ liệu BCTC nào được số hóa để xuất Excel tổng hợp.\nVui lòng bấm 'Cập nhật BCTC' để tải và số hóa báo cáo.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            SetStatus("Đang xuất file Excel tổng hợp toàn bộ danh mục...");
+            await DataExporter.ExportMarketSummaryWorkbookAsync(rows, path);
+            Log($"[Xuất tổng hợp] {rows.Select(m => m.Ticker).Distinct().Count():N0} mã / {rows.Count:N0} kỳ → {path}");
+            SetStatus($"Đã xuất Excel tổng hợp ({rows.Count:N0} dòng kỳ). Đang mở file...");
+
+            if (File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
         }
         catch (Exception ex)
         {
-            Log($"[Lỗi xuất tổng hợp] {ex.Message}");
+            Log($"[Lỗi xuất/mở tổng hợp Excel] {ex.Message}");
+            MessageBox.Show($"Không thể mở file Excel tổng hợp: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1778,7 +1882,9 @@ public partial class MainWindow : Window
                     catch { }
                 });
             }
-            TxtDownloadStats.Text = $"{periods:N0} kỳ · {pdfCount:N0} PDF";
+            int savedTickers = _allDigitalizedTickers.Count;
+            int totalUniverse = _tickers.Count > 0 ? _tickers.Count : savedTickers;
+            TxtDownloadStats.Text = $"Đã tải {savedTickers}/{totalUniverse} mã · {pdfCount:N0} PDF ({periods:N0} kỳ)";
         }
         catch { /* Không chặn UI */ }
     }

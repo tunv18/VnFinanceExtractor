@@ -515,6 +515,26 @@
                                                         <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/><Setter Property="FontFamily" Value="{StaticResource NumericFont}"/></Style>
                                                     </DataGridTextColumn.ElementStyle>
                                                 </DataGridTextColumn>
+                                                <DataGridTextColumn Header="ROE (%)" Binding="{Binding RoeDisplay}" Width="80">
+                                                    <DataGridTextColumn.ElementStyle>
+                                                        <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="{StaticResource Emerald}"/><Setter Property="FontFamily" Value="{StaticResource NumericFont}"/></Style>
+                                                    </DataGridTextColumn.ElementStyle>
+                                                </DataGridTextColumn>
+                                                <DataGridTextColumn Header="ROA (%)" Binding="{Binding RoaDisplay}" Width="80">
+                                                    <DataGridTextColumn.ElementStyle>
+                                                        <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/><Setter Property="FontFamily" Value="{StaticResource NumericFont}"/></Style>
+                                                    </DataGridTextColumn.ElementStyle>
+                                                </DataGridTextColumn>
+                                                <DataGridTextColumn Header="Biên LN (%)" Binding="{Binding NetMarginDisplay}" Width="85">
+                                                    <DataGridTextColumn.ElementStyle>
+                                                        <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/><Setter Property="FontFamily" Value="{StaticResource NumericFont}"/></Style>
+                                                    </DataGridTextColumn.ElementStyle>
+                                                </DataGridTextColumn>
+                                                <DataGridTextColumn Header="Nợ/VCSH" Binding="{Binding DebtToEquityDisplay}" Width="75">
+                                                    <DataGridTextColumn.ElementStyle>
+                                                        <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/><Setter Property="FontFamily" Value="{StaticResource NumericFont}"/></Style>
+                                                    </DataGridTextColumn.ElementStyle>
+                                                </DataGridTextColumn>
                                                 <DataGridTextColumn Header="PDF gốc" Binding="{Binding PdfDisplay}" Width="75">
                                                     <DataGridTextColumn.ElementStyle>
                                                         <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Center"/><Setter Property="Foreground" Value="{StaticResource TextSecondary}"/></Style>
@@ -810,48 +830,104 @@
                             <TextBlock Text="Trường chưa đủ dữ liệu được để trống. Không dùng số liệu mẫu để lấp chỗ trống." Style="{StaticResource Caption}" Margin="0,18,0,0"/>
                         </StackPanel>
                     </Border>
-                    <Grid x:Name="ActivityPanel" Visibility="Collapsed"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="230"/></Grid.RowDefinitions>
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,12"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                            <DockPanel Margin="0,0,0,12"><TextBlock Text="Nhật ký hoạt động" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/><Button Content="Xóa nhật ký hiển thị" Style="{StaticResource GhostBtn}" Padding="12,6" MinHeight="30" Click="BtnClearLogs_Click" HorizontalAlignment="Right"/></DockPanel>
-                            <TextBox x:Name="TxtLogs" Grid.Row="1" IsReadOnly="True" IsUndoEnabled="False" Background="#FAFAFC" BorderBrush="{StaticResource LineBrush}" FontFamily="Consolas" FontSize="11.5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"/>
-                        </Grid></Border>
-                        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock Text="Lịch sử các lần cập nhật" Style="{StaticResource SectionTitle}" Margin="14,12,14,10"/>
-                            <DataGrid x:Name="GridJobs" Grid.Row="1"><DataGrid.Columns><DataGridTextColumn Header="Chế độ" Binding="{Binding Preset}" Width="120"/><DataGridTextColumn Header="Nguồn" Binding="{Binding Mode}" Width="110"/><DataGridTextColumn Header="Số mã" Binding="{Binding Tickers}" Width="100"/><DataGridTextColumn Header="Kỳ mới" Binding="{Binding Periods}" Width="100"/><DataGridTextColumn Header="Kết quả" Binding="{Binding Result}" Width="*"/></DataGrid.Columns></DataGrid>
-                        </Grid></Border>
-                    <Border x:Name="StorageCleanPanel" Visibility="Collapsed" Style="{StaticResource Card}" MaxWidth="760" HorizontalAlignment="Left" VerticalAlignment="Top">
+                    <!-- Bảng Nhật ký hoạt động & Lịch sử cập nhật -->
+                    <Grid x:Name="ActivityPanel" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="230"/>
+                        </Grid.RowDefinitions>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Margin="0,0,0,12">
+                                    <TextBlock Text="Nhật ký hoạt động" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                                    <Button Content="Xóa nhật ký hiển thị" Style="{StaticResource GhostBtn}" Padding="12,6" MinHeight="30" Click="BtnClearLogs_Click" HorizontalAlignment="Right"/>
+                                </DockPanel>
+                                <TextBox x:Name="TxtLogs" Grid.Row="1" IsReadOnly="True" IsUndoEnabled="False" Background="#FAFAFC" BorderBrush="{StaticResource LineBrush}" FontFamily="Consolas" FontSize="11.5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"/>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Lịch sử các lần cập nhật" Style="{StaticResource SectionTitle}" Margin="14,12,14,10"/>
+                                <DataGrid x:Name="GridJobs" Grid.Row="1">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Chế độ" Binding="{Binding Preset}" Width="130"/>
+                                        <DataGridTextColumn Header="Nguồn" Binding="{Binding Mode}" Width="110"/>
+                                        <DataGridTextColumn Header="Số mã" Binding="{Binding Tickers}" Width="100"/>
+                                        <DataGridTextColumn Header="Kỳ mới" Binding="{Binding Periods}" Width="100"/>
+                                        <DataGridTextColumn Header="Kết quả" Binding="{Binding Result}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Quản lý dung lượng & Dọn dẹp ổ đĩa (Độc lập, không bị lồng vào ActivityPanel) -->
+                    <Border x:Name="StorageCleanPanel" Visibility="Collapsed" Style="{StaticResource Card}" MaxWidth="850" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="24">
                         <StackPanel>
-                            <TextBlock Text="Tối ưu dung lượng &amp; Dọn dẹp ổ đĩa" Style="{StaticResource SectionTitle}"/>
-                            <TextBlock Text="File PDF gốc của BCTC thường nặng từ 5 - 20 MB/file do chứa chữ ký và con dấu đỏ. Sau khi số hóa vào CSDL SQLite và Excel, bạn có thể xóa các file PDF gốc để giải phóng tới 99.9% dung lượng ổ cứng mà vẫn giữ nguyên 100% số liệu." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,20"/>
-                            <Border Background="#F7F8FA" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,20">
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="📁 THƯ MỤC TẢI VỀ (PDF)" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                                        <TextBlock x:Name="TxtPanelPdfSize" Text="0 MB (0 file)" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Rose}" Margin="0,4,0,0"/>
-                                        <TextBlock Text="data/download" FontSize="10" Foreground="{StaticResource TextMuted}" Margin="0,2,0,0"/>
+                            <DockPanel Margin="0,0,0,8">
+                                <TextBlock Text="Quản lý dung lượng &amp; Tối ưu ổ đĩa" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                                <Button Content="🔄 Làm mới số liệu" Style="{StaticResource GhostBtn}" Click="BtnRefreshStorageSize_Click" HorizontalAlignment="Right" Padding="12,6"/>
+                            </DockPanel>
+                            <TextBlock Text="Các tệp PDF gốc thường nặng 5 - 20 MB/file do con dấu đỏ. Khi đã số hóa an toàn vào CSDL SQLite và xuất Excel, bạn có thể dọn dẹp các tệp PDF gốc để tiết kiệm tới 98-99% dung lượng ổ cứng mà vẫn giữ nguyên 100% số liệu phân tích." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,20"/>
+                            
+                            <!-- 3 Thẻ Metric hiện đại -->
+                            <Grid Margin="0,0,0,24">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="14"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="14"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="#FFF5F5" BorderBrush="#FED7D7" BorderThickness="1" CornerRadius="8" Padding="16">
+                                    <StackPanel>
+                                        <TextBlock Text="📁 THƯ MỤC PDF GỐC" FontSize="11" FontWeight="Bold" Foreground="#E53E3E"/>
+                                        <TextBlock x:Name="TxtPanelPdfSize" Text="0 MB (0 file)" FontSize="18" FontWeight="Bold" Foreground="#C53030" Margin="0,6,0,0"/>
+                                        <TextBlock Text="Đường dẫn: data/download" FontSize="10" Foreground="#A0AEC0" Margin="0,4,0,0"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Text="💾 CSDL &amp; EXCEL ĐÃ SỐ HÓA" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                                        <TextBlock x:Name="TxtPanelDbSize" Text="0 MB" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Emerald}" Margin="0,4,0,0"/>
-                                        <TextBlock Text="data/extracted" FontSize="10" Foreground="{StaticResource TextMuted}" Margin="0,2,0,0"/>
+                                </Border>
+                                <Border Grid.Column="2" Background="#F0FFF4" BorderBrush="#C6F6D5" BorderThickness="1" CornerRadius="8" Padding="16">
+                                    <StackPanel>
+                                        <TextBlock Text="💾 CSDL SQLITE &amp; EXCEL" FontSize="11" FontWeight="Bold" Foreground="#38A169"/>
+                                        <TextBlock x:Name="TxtPanelDbSize" Text="0 MB" FontSize="18" FontWeight="Bold" Foreground="#2F855A" Margin="0,6,0,0"/>
+                                        <TextBlock Text="Đường dẫn: data/extracted" FontSize="10" Foreground="#A0AEC0" Margin="0,4,0,0"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="⚡ TIẾT KIỆM KHI DỌN DẸP" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                                        <TextBlock x:Name="TxtPanelSavings" Text="~99.9%" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Indigo}" Margin="0,4,0,0"/>
-                                        <TextBlock Text="Số liệu DB giữ nguyên 100%" FontSize="10" Foreground="{StaticResource TextMuted}" Margin="0,2,0,0"/>
+                                </Border>
+                                <Border Grid.Column="4" Background="#EBF8FF" BorderBrush="#BEE3F8" BorderThickness="1" CornerRadius="8" Padding="16">
+                                    <StackPanel>
+                                        <TextBlock Text="⚡ TIẾT KIỆM KHI DỌN DẸP" FontSize="11" FontWeight="Bold" Foreground="#3182CE"/>
+                                        <TextBlock x:Name="TxtPanelSavings" Text="~98.5%" FontSize="18" FontWeight="Bold" Foreground="#2B6CB0" Margin="0,6,0,0"/>
+                                        <TextBlock Text="Dữ liệu số hóa giữ 100%" FontSize="10" Foreground="#A0AEC0" Margin="0,4,0,0"/>
                                     </StackPanel>
-                                </Grid>
+                                </Border>
+                            </Grid>
+                            
+                            <!-- Tùy chọn an toàn -->
+                            <Border Background="#FAFAFC" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="16" Margin="0,0,0,20">
+                                <StackPanel>
+                                    <TextBlock Text="Tùy chọn dọn dẹp an toàn" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="ChkKeepRecentPdfs" Content="Giữ lại 4 quý gần nhất của mỗi mã (chỉ xóa các kỳ cũ hơn để tiết kiệm ổ cứng)" IsChecked="True" FontSize="12" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Khi chọn giữ 4 quý gần nhất, các kỳ vừa công bố vẫn còn nguyên PDF gốc để bạn tiện tra cứu con dấu khi cần." FontSize="10.5" Foreground="{StaticResource TextMuted}"/>
+                                </StackPanel>
                             </Border>
-                            <CheckBox x:Name="ChkKeepRecentPdfs" Content="Giữ lại 4 quý gần nhất của mỗi mã (chỉ xóa các kỳ cũ hơn để giải phóng dung lượng)" IsChecked="False" Margin="0,0,0,16"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <Button Content="🧹 Giải phóng ổ cứng ngay" Style="{StaticResource BaseBtn}" Click="BtnCleanDownloads_Click" Padding="20,8"/>
-                                <Button Content="🔄 Làm mới số liệu dung lượng" Style="{StaticResource GhostBtn}" Click="BtnRefreshStorageSize_Click" Margin="10,0,0,0"/>
-                                <Button Content="📁 Mở thư mục tải về (PDF)" Style="{StaticResource GhostBtn}" Click="BtnOpenDownloadsDir_Click" Margin="10,0,0,0"/>
+                            
+                            <!-- Các nút thao tác -->
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                                <Button Content="🧹 Giải phóng ổ cứng ngay" Style="{StaticResource BaseBtn}" Click="BtnCleanDownloads_Click" Padding="20,9" FontSize="12"/>
+                                <Button Content="📁 Mở thư mục PDF gốc" Style="{StaticResource GhostBtn}" Click="BtnOpenDownloadsDir_Click" Margin="12,0,0,0" Padding="14,8"/>
+                                <Button Content="📊 Mở thư mục CSDL &amp; Excel" Style="{StaticResource GhostBtn}" Click="BtnOpenDataDir_Click" Margin="12,0,0,0" Padding="14,8"/>
                             </StackPanel>
-                            <TextBlock Text="Lưu ý: Bạn có thể tải lại file PDF gốc của bất kỳ mã nào bất cứ lúc nào nếu cần đối chiếu con dấu/chữ ký." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                            <TextBlock Text="Lưu ý: Bạn có thể tải lại file PDF gốc bất kỳ lúc nào qua tính năng 'Tải theo mã chỉ định' nếu cần đối chiếu." Style="{StaticResource Caption}" FontSize="10.5"/>
                         </StackPanel>
                     </Border>
-                    </Grid>
                 </Grid>
             </Grid>
             <!-- Thanh trạng thái -->

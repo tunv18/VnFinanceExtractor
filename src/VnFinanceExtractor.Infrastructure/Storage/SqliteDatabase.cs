@@ -1204,7 +1204,7 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion != null && proof.ExtractionVersion != "pdf-v5" && proof.ExtractionVersion != "manual-v1" && proof.ExtractionVersion != "legacy" && proof.ExtractionVersion.StartsWith("unverified", StringComparison.OrdinalIgnoreCase)) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }
