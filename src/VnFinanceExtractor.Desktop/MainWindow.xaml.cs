@@ -1504,11 +1504,11 @@ public partial class MainWindow : Window
 
                 string industry = comp?.Industry.ToString() ?? latest.Industry;
 
-                string quyFile = File.Exists(Path.Combine(_storage.ExtractedDirectory, "bctc_quy", $"{ticker}_BCTC_TheoQuy.xlsx"))
-                    ? Path.Combine(_storage.ExtractedDirectory, "bctc_quy", $"{ticker}_BCTC_TheoQuy.xlsx")
+                string quyFile = File.Exists(Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Quy", $"{ticker}_BCTC_TheoQuy.xlsx"))
+                    ? Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Quy", $"{ticker}_BCTC_TheoQuy.xlsx")
                     : Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Quy", $"{ticker}_BCTC_TheoQuy.xlsx");
-                string namFile = File.Exists(Path.Combine(_storage.ExtractedDirectory, "bctc_nam", $"{ticker}_BCTC_TheoNam.xlsx"))
-                    ? Path.Combine(_storage.ExtractedDirectory, "bctc_nam", $"{ticker}_BCTC_TheoNam.xlsx")
+                string namFile = File.Exists(Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{ticker}_BCTC_TheoNam.xlsx"))
+                    ? Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{ticker}_BCTC_TheoNam.xlsx")
                     : Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{ticker}_BCTC_TheoNam.xlsx");
                 string allFile = Path.Combine(_storage.ExtractedDirectory, $"{ticker}_BCTC_ToanBoKy.xlsx");
                 bool hasQuy = File.Exists(quyFile);
@@ -1590,8 +1590,8 @@ public partial class MainWindow : Window
         if (sender is not Button { DataContext: DigitalizedTickerSummary row }) return;
         string path = row.QuyExcelPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            path = File.Exists(Path.Combine(_storage.ExtractedDirectory, "bctc_quy", $"{row.Ticker}_BCTC_TheoQuy.xlsx"))
-                ? Path.Combine(_storage.ExtractedDirectory, "bctc_quy", $"{row.Ticker}_BCTC_TheoQuy.xlsx")
+            path = File.Exists(Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Quy", $"{row.Ticker}_BCTC_TheoQuy.xlsx"))
+                ? Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Quy", $"{row.Ticker}_BCTC_TheoQuy.xlsx")
                 : Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Quy", $"{row.Ticker}_BCTC_TheoQuy.xlsx");
         if (File.Exists(path))
         {
@@ -1609,8 +1609,8 @@ public partial class MainWindow : Window
         if (sender is not Button { DataContext: DigitalizedTickerSummary row }) return;
         string path = row.NamExcelPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            path = File.Exists(Path.Combine(_storage.ExtractedDirectory, "bctc_nam", $"{row.Ticker}_BCTC_TheoNam.xlsx"))
-                ? Path.Combine(_storage.ExtractedDirectory, "bctc_nam", $"{row.Ticker}_BCTC_TheoNam.xlsx")
+            path = File.Exists(Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{row.Ticker}_BCTC_TheoNam.xlsx"))
+                ? Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{row.Ticker}_BCTC_TheoNam.xlsx")
                 : Path.Combine(_storage.ExtractedDirectory, "BCTC_Theo_Nam", $"{row.Ticker}_BCTC_TheoNam.xlsx");
         if (File.Exists(path))
         {
