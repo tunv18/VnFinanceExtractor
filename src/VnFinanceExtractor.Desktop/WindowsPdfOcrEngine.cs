@@ -12,7 +12,7 @@ namespace VnFinanceExtractor.Desktop;
 /// <summary>Windows 10/11 native PDF renderer and OCR; no external executables or generated financial values.</summary>
 public sealed class WindowsPdfOcrEngine : IPdfOcrEngine
 {
-    private static readonly SemaphoreSlim Workers = new(2, 2);
+    private static readonly SemaphoreSlim Workers = new(Math.Max(2, Environment.ProcessorCount / 2), Math.Max(2, Environment.ProcessorCount / 2));
 
     public async Task<IReadOnlyList<OcrPdfPage>> ReadAsync(string pdfPath, IProgress<string>? progress, CancellationToken ct)
     {

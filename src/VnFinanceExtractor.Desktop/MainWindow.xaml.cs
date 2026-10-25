@@ -61,6 +61,10 @@ public partial class MainWindow : Window
     private DateTime _lastSyncAt;
     private bool _isBusy;
 
+    // ================= NHẬT KÝ HOẠT ĐỘNG (LOG) =================
+    /// <summary>Đường dẫn file log theo ngày — không bao giờ tự xóa, chỉ xóa UI khi người dùng thao tác.</summary>
+    private string LogFilePath => Path.Combine(_storage.BaseDirectory, "logs", $"app_{DateTime.Now:yyyy-MM-dd}.log");
+
 
     public MainWindow()
     {
@@ -95,6 +99,7 @@ public partial class MainWindow : Window
         {
             await _database.InitializeSchemaAsync();
             Log($"Cơ sở dữ liệu SQLite: {_storage.DatabasePath}");
+            LoadLogFileToUi();
 
             LoadWatchlist();
             RefreshSeasonPanel();
@@ -671,9 +676,39 @@ public partial class MainWindow : Window
 
         DownloadPreset preset = DownloadPreset.Recent8QAnd5Y;
         if (RadioCustom5Y.IsChecked == true) preset = DownloadPreset.Latest5Years;
+        if (RadioCustomFull.IsChecked == true) preset = DownloadPreset.FullHistory;
 
 
         await RunDownloadAsync(preset, "CUSTOM", $"Đang tải BCTC cho {tickers.Count} mã ({string.Join(", ", tickers)})...", tickers);
+    }
+
+    private void MenuDownloadCustom_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleDownloadOptions.IsChecked = false;
+        PopupCustomDownload.IsOpen = true;
+        TxtCustomTickers.Focus();
+    }
+
+    private async void MenuDownloadRecent_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleDownloadOptions.IsChecked = false;
+        await RunDownloadAsync(DownloadPreset.Recent8QAnd5Y, "MANUAL", "Đang cập nhật BCTC 8 quý và 5 năm gần nhất cho toàn bộ danh mục...");
+    }
+
+    private async void BtnDownloadFull_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleDownloadOptions.IsChecked = false;
+        var confirm = MessageBox.Show(
+            "Bạn đang chọn tải TOÀN BỘ lịch sử BCTC từ năm 2009 đến nay cho toàn bộ danh mục.\n\n" +
+            "Tác vụ này sẽ tải số lượng lớn tệp PDF và có thể mất nhiều thời gian.\n\n" +
+            "Bạn có chắc chắn muốn bắt đầu tải toàn bộ lịch sử không?",
+            "Xác nhận tải toàn bộ lịch sử",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        await RunDownloadAsync(DownloadPreset.FullHistory, "MANUAL", "Đang tải toàn bộ lịch sử BCTC từ 2009 cho toàn bộ danh mục...");
     }
 
     private async void BtnDownloadRecent_Click(object sender, RoutedEventArgs e) =>
@@ -720,6 +755,9 @@ public partial class MainWindow : Window
             ProgressDownload.Value = 100;
             string errNote = result.FailedTickers > 0 ? $" · {result.FailedTickers} mã gặp lỗi tải/số hóa" : "";
             TxtProgressDetail.Text = $"Đã kiểm tra {result.CheckedTickers} mã · tải {result.DownloadedFiles} PDF · số hóa {result.ConvertedFiles} tệp ({result.CompleteFiles} đủ mô hình, {result.PartialFiles} cần đối chiếu) · còn {result.PendingPdfFiles} PDF chưa lấy được{errNote}.";
+            TxtDownloadStats.Text = result.FailedTickers > 0
+                ? $"✓ {result.DownloadedFiles:N0} PDF · ⚠ {result.FailedTickers:N0} mã lỗi"
+                : $"✓ {result.DownloadedFiles:N0} PDF tải về";
             foreach (var note in result.Messages.Take(20)) Log(note);
             _lastSyncAt = FilingCalendar.VietnamNow;
             TxtLastSync.Text = $"Lần tải gần nhất: {_lastSyncAt:dd/MM/yyyy HH:mm}";
@@ -832,7 +870,9 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         BtnDownloadRecent.IsEnabled = !busy;
-        BtnDownloadFull.IsEnabled = false;
+        ToggleDownloadOptions.IsEnabled = !busy;
+        BtnDownloadCustom.IsEnabled = !busy;
+        BtnDownloadFull.IsEnabled = !busy;
         BtnStop.IsEnabled = busy;
     }
 
@@ -1104,7 +1144,9 @@ public partial class MainWindow : Window
 
     private void UpdateKpiCards(ReportBatch batch)
     {
-        var item = _currentSummaryRows.LastOrDefault();
+        // Ưu tiên kỳ gần nhất có số liệu thực tế; fallback về kỳ cuối nếu chưa có.
+        var item = _currentSummaryRows.LastOrDefault(r => r.NetRevenue.HasValue || r.TotalAssets.HasValue || r.ProfitAfterTax.HasValue)
+                   ?? _currentSummaryRows.LastOrDefault();
         CardRevenue.Text = CardProfit.Text = CardRoe.Text = CardAssets.Text = "—";
         CardRevenue.ToolTip = CardProfit.ToolTip = CardAssets.ToolTip = null;
         CardRevenueSub.Text = CardProfitSub.Text = CardAssetsSub.Text = "Chưa có số liệu được xác minh";
@@ -1278,7 +1320,13 @@ public partial class MainWindow : Window
             {
                 int totalPeriods = _allDigitalizedTickers.Sum(x => x.PeriodCount);
                 int totalPdfs = _allDigitalizedTickers.Sum(x => x.PdfCount);
-                TxtDigitalizedStats.Text = $"Đã lưu {_allDigitalizedTickers.Count:N0} mã / {totalPeriods:N0} kỳ; {_allDigitalizedTickers.Sum(x => x.VerifiedPeriodCount):N0} kỳ đủ điều kiện lưu trữ. Còn {totalPdfs:N0} PDF gốc";
+                // Lấy số PDF đã số hóa từ bảng pdf_digitalizations
+                var dbStats = await _database.GetStatsAsync();
+                int digitalizedPdfs = dbStats.GetValueOrDefault("pdf_digitalizations");
+                string digitRatio = totalPdfs > 0
+                    ? $"{digitalizedPdfs:N0}/{totalPdfs:N0} PDF đã số hóa"
+                    : $"{digitalizedPdfs:N0} PDF đã số hóa";
+                TxtDigitalizedStats.Text = $"{_allDigitalizedTickers.Count:N0} mã · {totalPeriods:N0} kỳ · {digitRatio}";
             }
         }
         catch (Exception ex)
@@ -1293,6 +1341,16 @@ public partial class MainWindow : Window
         SelectTickerInCombo(row.Ticker);
         await LoadTickerAsync(row.Ticker);
         NavStatements.IsChecked = true;
+    }
+
+    /// <summary>Click vào dòng bảng → đồng bộ mã, KPI card và thông tin công ty lên trên.</summary>
+    private async void GridDigitalizedTickers_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (GridDigitalizedTickers.SelectedItem is not DigitalizedTickerSummary row) return;
+        // Tránh load lại nếu đang xem đúng mã này rồi
+        if (string.Equals(SelectedTicker, row.Ticker, StringComparison.OrdinalIgnoreCase)) return;
+        SelectTickerInCombo(row.Ticker);
+        await LoadTickerAsync(row.Ticker);
     }
 
     private void BtnOpenTickerExcel_Click(object sender, RoutedEventArgs e)
@@ -1698,6 +1756,31 @@ public partial class MainWindow : Window
         var stats = await _database.GetStatsAsync();
         int periods = stats.GetValueOrDefault("balance_sheets");
         TxtDbInfo.Text = $"{periods:N0} kỳ báo cáo";
+        await RefreshDownloadStatsAsync();
+    }
+
+    /// <summary>Cập nhật dòng thống kê tải (X kỳ · Y PDF) khi ở trạng thái nghỉ.</summary>
+    private async Task RefreshDownloadStatsAsync()
+    {
+        try
+        {
+            if (TxtDownloadStats == null) return;
+            // Chỉ cập nhật khi không đang trong tiến trình tải (đang tải thì progress handler tự cập nhật)
+            if (_isBusy) return;
+            var stats = await _database.GetStatsAsync();
+            int periods = stats.GetValueOrDefault("balance_sheets");
+            int pdfCount = 0;
+            if (Directory.Exists(_storage.DownloadsDirectory))
+            {
+                await Task.Run(() =>
+                {
+                    try { pdfCount = Directory.GetFiles(_storage.DownloadsDirectory, "*.pdf", SearchOption.AllDirectories).Length; }
+                    catch { }
+                });
+            }
+            TxtDownloadStats.Text = $"{periods:N0} kỳ · {pdfCount:N0} PDF";
+        }
+        catch { /* Không chặn UI */ }
     }
 
     private async Task RefreshJobsAsync()
@@ -1892,15 +1975,55 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo("explorer.exe", _storage.BaseDirectory) { UseShellExecute = true });
     }
 
-    private void BtnClearLogs_Click(object sender, RoutedEventArgs e) => TxtLogs.Clear();
+    private void BtnClearLogs_Click(object sender, RoutedEventArgs e)
+    {
+        // Chỉ xóa hiển thị — file log vật lý không bị xóa.
+        TxtLogs.Clear();
+        TxtLogs.AppendText($"[{DateTime.Now:HH:mm:ss}] Đã xóa hiển thị nhật ký. File log đầy đủ vẫn còn tại: {LogFilePath}\n");
+        TxtLogs.ScrollToEnd();
+    }
 
     private void SetStatus(string message) => TxtStatus.Text = message;
 
     private void Log(string message)
     {
-        if (TxtLogs.Text.Length > 150000) TxtLogs.Text = TxtLogs.Text[^100000..];
-        TxtLogs.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}\n");
+        string entry = $"[{DateTime.Now:HH:mm:ss}] {message}\n";
+
+        // Ghi ra file log — lịch sử đầy đủ, không tự xóa.
+        try
+        {
+            string logDir = Path.GetDirectoryName(LogFilePath)!;
+            if (!Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
+            File.AppendAllText(LogFilePath, entry, System.Text.Encoding.UTF8);
+        }
+        catch { /* Không chặn UI nếu ghi file thất bại */ }
+
+        // Hiển thị lên UI — giới hạn 500 KB để tránh treo WPF.
+        // File log vật lý luôn đầy đủ; UI chỉ là xem nhanh.
+        if (TxtLogs.Text.Length > 500_000)
+        {
+            TxtLogs.Text = $"[{DateTime.Now:HH:mm:ss}] [UI đã lướt bớt — xem file đầy đủ tại {LogFilePath}]\n"
+                         + TxtLogs.Text[^400_000..];
+        }
+        TxtLogs.AppendText(entry);
         TxtLogs.ScrollToEnd();
+    }
+
+    /// <summary>Load lại file log của ngày hôm nay vào UI khi khởi động (không mất lịch sử qua các lần mở app).</summary>
+    private void LoadLogFileToUi()
+    {
+        try
+        {
+            if (!File.Exists(LogFilePath)) return;
+            string existing = File.ReadAllText(LogFilePath, System.Text.Encoding.UTF8);
+            if (string.IsNullOrWhiteSpace(existing)) return;
+            // Chỉ lấy 400 KB cuối để UI không bị chậm khi file log lớn
+            if (existing.Length > 400_000)
+                existing = "[...log cũ lược bỏ trên UI — xem file đầy đủ tại: " + LogFilePath + "]\n" + existing[^400_000..];
+            TxtLogs.Text = existing;
+            TxtLogs.ScrollToEnd();
+        }
+        catch { /* Không chặn khởi động */ }
     }
 }
 

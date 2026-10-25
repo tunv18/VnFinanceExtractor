@@ -1,0 +1,44 @@
+VNFINANCE — BẢN WINDOWS X64 KÈM .NET
+
+Chạy trên Windows 11 x64 (Windows 10 cần build 19041 trở lên).
+Giải nén TOÀN BỘ ZIP, chạy Chay_VnFinance.bat hoặc VnFinanceExtractor.Desktop.exe.
+Không cần cài .NET riêng. Không chép riêng EXE mà bỏ các DLL.
+
+NÂNG CẤP VỚI DỮ LIỆU ĐÃ TẢI
+Giữ nguyên data/, SQLite, storage_settings.json và danh sách mã riêng của bạn.
+Thay các file chương trình trong thư mục cũ; không xóa hoặc ghi đè thư mục dữ liệu.
+Với kho PDF cũ, mở Số hóa PDF > Quét thư mục PDF đã tải một lần.
+Bộ đọc mới không tự quét lại toàn bộ kho 20 GB khi vừa mở phần mềm.
+PDF mới tải/chép vào thư mục download được giám sát tự động.
+
+NHẬP TAY VÀ FILE TỔNG HỢP
+Tiện ích > Bổ sung BCTC bằng tay: chọn kỳ, đơn vị từng dòng, phạm vi, cơ sở kỳ,
+ghi nguồn đối chiếu, xem trước số sẽ lưu và xác nhận.
+Dữ liệu được lưu riêng trong SQLite, không ghi đè số PDF đã xác minh.
+File tổng hợp: data/extracted/BCTC_TongHop_ToanDanhMuc.xlsx.
+Bản đồng bộ: Desktop/VnFinance/BCTC_TongHop_ToanDanhMuc.xlsx.
+Nếu Excel đang khóa, dữ liệu vẫn đã lưu; phần mềm thử đồng bộ lại.
+
+OCR VÀ XÓA PDF
+Bản scan dùng OCR tích hợp Windows; có thể cần gói ngôn ngữ OCR của Windows.
+Số OCR chưa đối chiếu giữ cờ chờ xác minh, không tự dùng để tính chỉ số.
+Chỉ trạng thái đủ 50 trường kỳ hiện tại của mô hình mới có hồ sơ lưu trữ;
+không xác nhận toàn bộ thuyết minh/cột so sánh OCR hoặc mẫu chuyên ngành.
+Sau khi đủ điều kiện và các bản Excel/JSON còn nguyên, xóa PDF không làm tải lại kỳ đó.
+Phần mềm không tự xóa PDF. Giữ SQLite và các bản xuất/bản sao lưu.
+
+NGUỒN BỔ SUNG
+Tiện ích > Đối chiếu nguồn: đọc phản hồi thật, lưu JSON/Excel tham chiếu.
+SSI đã kết nối nhưng thiếu metadata để tự bù; VCI/VNDIRECT có thể lỗi 403/503.
+KBSV chưa có ánh xạ/endpoint đã xác minh; không tự bịa số lấp chỗ trống.
+P/E/P/B giữ trống khi thiếu dữ liệu định giá; FCF cần CapEx thật, không suy từ CFI.
+
+KIỂM TRA
+EXE/WPF/SQLite đã qua kiểm tra khởi động trên Windows Server 2022 bằng GitHub Actions.
+Chưa kiểm tra tương tác trực tiếp/OCR Windows 11 hoặc hiệu năng toàn bộ kho 20 GB của bạn.
+Bộ kiểm thử Linux trên dữ liệu thật: 41 đạt, 8 kiểm thử cần dữ liệu/website khác được bỏ qua.
+Không kèm PDF hay dữ liệu tài chính mẫu.
+
+NẾU EXE KHÔNG MỞ
+Chạy ChanDoan_KhoiDong.bat. Nhật ký nằm trong:
+%LOCALAPPDATA%\VnFinanceExtractor\logs (host.log và startup-*.log).

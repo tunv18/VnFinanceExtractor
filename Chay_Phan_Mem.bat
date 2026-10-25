@@ -9,7 +9,12 @@ echo    Chuan muc ke toan Thong tu 200/2014/TT-BTC
 echo ==========================================================
 echo.
 
-set "APP=%~dp0src\VnFinanceExtractor.Desktop\bin\Debug\net8.0-windows\VnFinanceExtractor.Desktop.exe"
+set "APP=%~dp0VnFinance-Windows\VnFinance.exe"
+if not exist "%APP%" set "APP=%~dp0VnFinance-Windows\VnFinanceExtractor.Desktop.exe"
+
+if not exist "%APP%" (
+    set "APP=%~dp0src\VnFinanceExtractor.Desktop\bin\Debug\net8.0-windows10.0.19041.0\VnFinance.exe"
+)
 
 if not exist "%APP%" (
     echo Chua co ban bien dich, dang tu dong build lan dau...
