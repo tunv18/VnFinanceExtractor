@@ -822,7 +822,7 @@
                         </StackPanel>
                     </Border>
                     <Border x:Name="ExportMasterPanel" Visibility="Collapsed" Style="{StaticResource Card}" MaxWidth="760" HorizontalAlignment="Left" VerticalAlignment="Top">
-                        <StackPanel><TextBlock Text="File tổng hợp toàn danh mục" Style="{StaticResource SectionTitle}"/><TextBlock Text="Workbook 103 cột: STT, doanh nghiệp, kỳ, BCTC, chỉ số tài chính và nguồn dữ liệu." Style="{StaticResource Caption}" Margin="0,0,0,20"/>
+                        <StackPanel><TextBlock Text="File tổng hợp toàn danh mục" Style="{StaticResource SectionTitle}"/><TextBlock Text="Workbook gồm bảng quý/năm, lịch sử, biểu mẫu/phạm vi, chỉ số, nguồn và đối chiếu bất thường." Style="{StaticResource Caption}" Margin="0,0,0,20"/>
                             <TextBlock Text="01   Tổng hợp Quý — kỳ quý mới nhất từng mã" Margin="0,0,0,12"/>
                             <TextBlock Text="02   Tổng hợp Năm — năm mới nhất từng mã" Margin="0,0,0,12"/>
                             <TextBlock Text="03   Lịch sử BCTC — tách mã, năm và quý" Margin="0,0,0,12"/>

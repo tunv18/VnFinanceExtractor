@@ -4,6 +4,18 @@ public sealed record FinancialFieldDefinition(string Field, string Statement, st
 
 public static class FinancialFieldCatalog
 {
+    public static FinancialFieldDefinition? Find(string key)
+        => Fields.FirstOrDefault(f => f.Field == key) ?? SectorFinancialCatalog.Fields.Where(f => f.Key == key)
+            .Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label)).FirstOrDefault();
+
+    public static IEnumerable<FinancialFieldDefinition> EditableFields(FinancialReportingFamily family)
+    {
+        if (family == FinancialReportingFamily.Corporate) return Fields;
+        string[] common = ["TotalAssets", "TotalResources", "Liabilities", "Equity", "CashAndEquivalents", "ProfitBeforeTax", "ProfitAfterTax", "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "BeginningCash", "EndingCash"];
+        return Fields.Where(f => common.Contains(f.Field)).Concat(SectorFinancialCatalog.Fields.Where(f => f.Family == family)
+            .Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label)));
+    }
+
     public static IReadOnlyList<FinancialFieldDefinition> Fields { get; } = [
         new("ShortTermAssets", "BS", "100", "Tài sản ngắn hạn"),
         new("CashAndEquivalents", "BS", "110", "Tiền và tương đương tiền"),

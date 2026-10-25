@@ -1056,10 +1056,14 @@ public class SqliteDatabase
                 ?? new MarketSummaryItem { Ticker = group.Key.Ticker, Year = group.Key.Year, Quarter = group.Key.Quarter };
             foreach (var input in group)
             {
-                var field = FinancialFieldCatalog.Fields.Single(x => x.Field == input.Field);
+                var field = FinancialFieldCatalog.Find(input.Field)!;
                 var proof = field.Statement == "BS" ? report.BalanceEvidence : field.Statement == "IS" ? report.IncomeEvidence : report.CashFlowEvidence;
                 if (input.Provider == "MANUAL" && proof.SupplementarySources.TryGetValue(input.Field, out var source) && source.StartsWith("MANUAL:"))
-                    typeof(MarketSummaryItem).GetProperty(input.Field)!.SetValue(report, null);
+                {
+                    var property = typeof(MarketSummaryItem).GetProperty(input.Field);
+                    if (property != null) property.SetValue(report, null);
+                    else { proof.Fields.Remove(input.Field); proof.Values.Remove(input.Field); }
+                }
                 string? issue = FinancialSupplementMerger.Apply(report, input);
                 if (issue != null) throw new ArgumentException(input.Field + ": " + issue);
             }
@@ -1149,7 +1153,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.ticker,p.year,p.quarter,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " AS current_stamp FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:','evidence-v7:','manual-v2') AND (p.source_file=b.source_file OR p.source_file LIKE 'MANUAL:%');";
         using var reader = await command.ExecuteReaderAsync(ct);
         var periods = new HashSet<(string, ReportPeriod)>();
         while (await reader.ReadAsync(ct))
@@ -1171,7 +1175,7 @@ public class SqliteDatabase
         using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
         command.CommandText = "SELECT p.source_file,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
             + " FROM pdf_digitalizations p " + PeriodStampJoins
-            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:') AND p.source_file=b.source_file;";
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v7:') AND p.source_file=b.source_file;";
         using var reader = await command.ExecuteReaderAsync();
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         while (await reader.ReadAsync())
@@ -1223,7 +1227,7 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }

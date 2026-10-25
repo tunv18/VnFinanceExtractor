@@ -10,6 +10,7 @@ namespace VnFinanceExtractor.Infrastructure.Parsers;
 
 public class PdfExtractionResult
 {
+    public FinancialReportingFamily ReportingFamily { get; set; } = FinancialReportingFamily.Unknown;
     public string FilePath { get; set; } = string.Empty;
     public string DetectedTicker { get; set; } = string.Empty;
     public int DetectedYear { get; set; }
@@ -86,6 +87,7 @@ public class PdfFinancialParser
             }
 
             DetectMetadata(allPageTexts, result);
+            result.ReportingFamily = FinancialReportingClassifier.Detect(string.Join("\n", allPageTexts.Take(6).SelectMany(p => p.Lines.Take(8))));
 
             result.AuditorOpinion = ExtractAuditorOpinion(allPageTexts, result);
             result.BalanceSheet = ExtractBalanceSheet(allPageTexts, result);
@@ -117,6 +119,7 @@ public class PdfFinancialParser
         var text = pages.Select(p => (p.PageNumber, Text: string.Join("\n", p.Lines),
             NormalizedText: RemoveDiacritics(string.Join("\n", p.Lines)).ToUpperInvariant(), Lines: p.Lines.ToList())).ToList();
         DetectMetadata(text, result);
+        result.ReportingFamily = FinancialReportingClassifier.Detect(string.Join("\n", text.Take(6).SelectMany(p => p.Lines.Take(8))));
         result.AuditorOpinion = ExtractAuditorOpinion(text, result);
         if (result.AuditorOpinion != null) result.AuditorOpinion.OpinionTitle += " — OCR cần đối chiếu";
         result.BalanceSheet = ExtractBalanceSheet(text, result);
@@ -233,7 +236,8 @@ public class PdfFinancialParser
         var model = new BalanceSheet { Ticker = result.DetectedTicker, Year = result.DetectedYear, Quarter = result.DetectedQuarter,
             Evidence = ReadEvidence(selected) };
         model.Evidence.PeriodBasis = "Cuối kỳ";
-        bool specialized = selected.Any(p => Regex.IsMatch(RemoveDiacritics(string.Join(" ", p.Lines.Take(3))).ToUpperInvariant(), @"NGAN HANG|CHUNG KHOAN|BAO HIEM"));
+        model.Evidence.ReportingFamily = result.ReportingFamily;
+        bool specialized = FinancialReportingClassifier.IsSpecialized(result.ReportingFamily);
         if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
         var fields = new Dictionary<string, string>
         {
@@ -290,6 +294,7 @@ public class PdfFinancialParser
                 model.Evidence.Fields.Add(field);
                 model.Evidence.FieldCodes[field] = row.ItemCode;
             }
+        CaptureSectorFields(model, model.Evidence, model.StandardRows, "BS");
         result.ExtractionLogs.Add($"[BS] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
         return model;
     }
@@ -301,7 +306,8 @@ public class PdfFinancialParser
         var model = new IncomeStatement { Ticker = result.DetectedTicker, Year = result.DetectedYear, Quarter = result.DetectedQuarter,
             Evidence = ReadEvidence(selected) };
         model.Evidence.PeriodBasis = result.DetectedQuarter == 0 ? "Năm" : "Chưa xác minh";
-        bool specialized = selected.Any(p => Regex.IsMatch(RemoveDiacritics(string.Join(" ", p.Lines.Take(3))).ToUpperInvariant(), @"NGAN HANG|CHUNG KHOAN|BAO HIEM"));
+        model.Evidence.ReportingFamily = result.ReportingFamily;
+        bool specialized = FinancialReportingClassifier.IsSpecialized(result.ReportingFamily);
         if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
         var fields = new Dictionary<string, string>
         {
@@ -345,6 +351,7 @@ public class PdfFinancialParser
                 model.Evidence.Fields.Add(field);
                 model.Evidence.FieldCodes[field] = row.ItemCode;
             }
+        CaptureSectorFields(model, model.Evidence, model.StandardRows, "IS");
         result.ExtractionLogs.Add($"[IS] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
         return model;
     }
@@ -356,7 +363,8 @@ public class PdfFinancialParser
         var model = new CashFlowStatement { Ticker = result.DetectedTicker, Year = result.DetectedYear, Quarter = result.DetectedQuarter,
             Evidence = ReadEvidence(selected) };
         model.Evidence.PeriodBasis = result.DetectedQuarter == 0 ? "Năm" : "Chưa xác minh";
-        bool specialized = selected.Any(p => Regex.IsMatch(RemoveDiacritics(string.Join(" ", p.Lines.Take(3))).ToUpperInvariant(), @"NGAN HANG|CHUNG KHOAN|BAO HIEM"));
+        model.Evidence.ReportingFamily = result.ReportingFamily;
+        bool specialized = FinancialReportingClassifier.IsSpecialized(result.ReportingFamily);
         if (specialized) result.ExtractionLogs.Add("Mẫu chuyên ngành: giữ nguyên dòng nguồn, chưa gán mã theo mẫu doanh nghiệp phi tài chính.");
         var fields = new Dictionary<string, string>
         {
@@ -386,8 +394,31 @@ public class PdfFinancialParser
                 model.Evidence.Fields.Add(field);
                 model.Evidence.FieldCodes[field] = row.ItemCode;
             }
+        CaptureSectorFields(model, model.Evidence, model.StandardRows, "CF");
         result.ExtractionLogs.Add($"[CF] {model.StandardRows.Count} dòng từ PDF, {model.Evidence.Fields.Count} trường đã ánh xạ; không ước lượng phần thiếu.");
         return model;
+    }
+
+    private static void CaptureSectorFields<T>(T model, StatementEvidence evidence, List<BctcStandardRow> rows, string statement)
+    {
+        if (!FinancialReportingClassifier.IsSpecialized(evidence.ReportingFamily)) return;
+        var common = FinancialFieldCatalog.Fields.Where(f => f.Statement == statement && new[]
+        { "TotalAssets", "TotalResources", "Liabilities", "Equity", "CashAndEquivalents", "ProfitBeforeTax", "ProfitAfterTax",
+          "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "BeginningCash", "EndingCash" }.Contains(f.Field));
+        foreach (var field in common)
+        {
+            var aliases = new[] { field.Label, field.Field == "TotalAssets" ? "Tổng tài sản" : field.Label };
+            var row = rows.FirstOrDefault(r => r.CurrentPeriod.HasValue && aliases.Any(a => SectorFinancialCatalog.NormalizeLabel(a) == SectorFinancialCatalog.NormalizeLabel(r.ItemName)));
+            if (row == null) continue;
+            typeof(T).GetProperty(field.Field)!.SetValue(model, row.CurrentPeriod!.Value);
+            evidence.Fields.Add(field.Field); evidence.Values[field.Field] = row.CurrentPeriod.Value; evidence.FieldCodes[field.Field] = row.ItemCode;
+        }
+        foreach (var field in SectorFinancialCatalog.Fields.Where(f => f.Family == evidence.ReportingFamily && f.Statement == statement))
+        {
+            var row = rows.FirstOrDefault(r => r.CurrentPeriod.HasValue && field.SourceLabels.Any(a => SectorFinancialCatalog.NormalizeLabel(a) == SectorFinancialCatalog.NormalizeLabel(r.ItemName)));
+            if (row == null) continue;
+            evidence.Fields.Add(field.Key); evidence.Values[field.Key] = row.CurrentPeriod!.Value; evidence.FieldCodes[field.Key] = row.ItemCode;
+        }
     }
 
     private static bool PlausibleLabel(BctcStandardRow row, string? mappedField = null)
@@ -410,7 +441,7 @@ public class PdfFinancialParser
         string cover = NormalizeHeader(string.Join(" ", pages.Take(4).SelectMany(p => p.Lines)));
         string filename = NormalizeHeader(Path.GetFileNameWithoutExtension(result.FilePath).Replace('_', ' '));
         bool consolidated = cover.Contains("TAI CHINH HOP NHAT") || filename.Contains("HOPNHAT") || filename.Contains("HOP NHAT");
-        bool separate = cover.Contains("TAI CHINH RIENG") || filename.Contains("RIENGLE") || filename.Contains("RIENG LE");
+        bool separate = cover.Contains("TAI CHINH RIENG") || filename.Contains("RIENGLE") || filename.Contains("RIENG LE") || filename.Contains("CONGTYME") || filename.Contains("CONG TY ME");
         foreach (var evidence in new[] { result.BalanceSheet?.Evidence, result.IncomeStatement?.Evidence, result.CashFlowStatement?.Evidence })
             if (evidence != null && evidence.Scope == "Chưa xác minh" && consolidated != separate)
                 evidence.Scope = consolidated ? "Hợp nhất" : "Riêng lẻ";
@@ -524,6 +555,22 @@ public class PdfFinancialParser
                 CurrentPeriod = values[0], PreviousPeriod = values[1], SourceColumns = values,
                 SourcePage = page, SourceText = line, ReportType = report };
         }
+        // Several banking/insurance forms have Roman/blank row codes. Preserve their labeled numeric rows
+        // rather than forcing a corporate Arabic code. Sector mapping below uses exact labels and evidence.
+        var trailing = Regex.Match(cleaned, @"(?<cells>" + number + @"(?:\s+" + number + @"){1,4})\s*$");
+        if (trailing.Success)
+        {
+            string label = cleaned[..trailing.Index].Trim();
+            var cells = Regex.Split(trailing.Groups["cells"].Value, @"\s+");
+            string note = "";
+            if (cells.Length is 3 or 5 && Regex.IsMatch(cells[0], @"^\d{1,2}(?:\.\d+)*$")) { note = cells[0]; cells = cells.Skip(1).ToArray(); }
+            if (label.Count(char.IsLetter) >= 3 && cells.Length is 2 or 4 && cells.All(c => NumericCell.IsMatch(c)))
+            {
+                var values = cells.Select(ParseAmount).ToList();
+                return new() { ItemName = label, ReportType = report, Note = note, CurrentPeriod = values[0], PreviousPeriod = values[1],
+                    SourceColumns = values, SourcePage = page, SourceText = line };
+            }
+        }
         return null;
     }
 
@@ -548,7 +595,7 @@ public class PdfFinancialParser
     private static StatementEvidence ReadEvidence(List<(int PageNumber, string Text, string NormalizedText, List<string> Lines)> pages)
     {
         string header = NormalizeHeader(string.Join(" ", pages.SelectMany(p => p.Lines)));
-        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v6" };
+        var evidence = new StatementEvidence { ExtractionVersion = "pdf-v7" };
         string unitHeader = string.Join("\n", pages.SelectMany(p => p.Lines.Take(30))).ToUpperInvariant();
         unitHeader = NormalizeHeader(unitHeader);
         // "hoạt động" is not a declaration of the currency đồng.

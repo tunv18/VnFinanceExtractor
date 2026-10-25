@@ -45,6 +45,9 @@ public static class FinancialRatioCalculator
 
     public static bool UsesSpecialFinancialStatements(MarketSummaryItem item)
     {
+        if (new[] { item.BalanceEvidence.ReportingFamily, item.IncomeEvidence.ReportingFamily, item.CashFlowEvidence.ReportingFamily }
+            .Any(FinancialReportingClassifier.IsSpecialized)) return true;
+        if (FinancialReportingClassifier.IsSpecialized(FinancialReportingClassifier.Detect(item.CompanyName + "\n" + item.Industry))) return true;
         string name = new string((item.CompanyName + " " + item.Industry).Normalize(System.Text.NormalizationForm.FormD)
             .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray()).ToUpperInvariant();
         return name.Contains("NGAN HANG") || name.Contains("CHUNG KHOAN") || name.Contains("BAO HIEM");
@@ -53,10 +56,19 @@ public static class FinancialRatioCalculator
     /// <summary>Nullable ratios for the master workbook. Percentage values are fractions for native Excel percentage formatting.</summary>
     public static IReadOnlyDictionary<string, decimal?> ComputeSummary(MarketSummaryItem m, MarketSummaryItem? prior = null)
     {
+        try { return ComputeSummaryCore(m, prior); }
+        catch (OverflowException) { return SummaryDefinitions.ToDictionary(d => d.Key, _ => (decimal?)null); }
+    }
+
+    private static IReadOnlyDictionary<string, decimal?> ComputeSummaryCore(MarketSummaryItem m, MarketSummaryItem? prior)
+    {
+        m = VerifiedFinancialData.Snapshot(m);
+        if (prior != null) prior = VerifiedFinancialData.Snapshot(prior);
         static decimal? Divide(decimal? numerator, decimal? denominator)
             => numerator.HasValue && denominator > 0 ? numerator / denominator : null;
         static bool Compatible(StatementEvidence a, StatementEvidence b)
-            => a.UnitMultiplier > 0 && b.UnitMultiplier > 0 && !string.IsNullOrWhiteSpace(a.Scope) && a.Scope != "Chưa xác minh" && a.Scope == b.Scope;
+            => a.UnitMultiplier > 0 && b.UnitMultiplier > 0 && !string.IsNullOrWhiteSpace(a.Scope) && a.Scope != "Chưa xác minh" && a.Scope == b.Scope
+                && (a.ReportingFamily == FinancialReportingFamily.Unknown || b.ReportingFamily == FinancialReportingFamily.Unknown || a.ReportingFamily == b.ReportingFamily);
         decimal? bs(decimal? value) => value * m.BalanceEvidence.UnitMultiplier;
         decimal? income(decimal? value) => value * m.IncomeEvidence.UnitMultiplier;
         decimal? cash(decimal? value) => value * m.CashFlowEvidence.UnitMultiplier;

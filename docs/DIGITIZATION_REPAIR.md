@@ -80,3 +80,41 @@ Kiểm tra cú pháp C# bằng tree-sitter trên toàn bộ src/tests (không bi
 OCR là một phần trong ngân sách PDF, không cộng hai con số thành số file xử lý đồng thời. Cả PDF cũ và tải mới dùng chung gate của digitalizer. Giữ các khóa ghi SQLite, xuất master và từng kỳ để tránh ghi đè khi tăng mức song song. Có log cấu hình CPU khi mở phần mềm. Đây là chính sách giới hạn theo CPU, không phải tự đo tải CPU/RAM theo thời gian thực hay cam kết tốc độ thực tế. Chưa benchmark trên máy Windows của người dùng; không biên dịch trong lượt thay đổi này.
 
 Thêm `ProcessingParallelismTests` cho máy 1/2/4/8/16/32 luồng và giá trị CPU không hợp lệ. Kiểm tra source/XAML và cú pháp C#; unit tests .NET chưa chạy theo yêu cầu không biên dịch.
+
+## Biểu mẫu, file tổng hợp và phát hiện điểm bất thường
+
+Phân biệt VAS/chế độ và biểu mẫu báo cáo với phạm vi hợp nhất/riêng lẻ: cùng nhóm chuẩn mực không đồng nghĩa dùng chung mã số và chỉ số. `ReportingFamily` lưu riêng cho từng bảng: doanh nghiệp phi tài chính, tổ chức tín dụng (gồm ngân hàng/công ty tài chính tín dụng), chứng khoán, bảo hiểm, hoặc chưa xác định. Nhận dạng theo header pháp nhân/biểu mẫu, không dùng một dòng như “chứng khoán kinh doanh” hay “tiền gửi tại ngân hàng” để đổi ngành. Giữ raw tables cho mọi nhóm; chưa có mapper chuyên ngành đầy đủ thì không gán mã doanh nghiệp sản xuất hoặc chấm thiếu theo 50 trường doanh nghiệp thông thường.
+
+Master có sáu sheet: tổng hợp quý, năm, lịch sử, công thức/hướng dẫn, nguồn từng ô bổ sung và `Doi chieu bat thuong`. Bổ sung mẫu, phạm vi từng bảng, cơ sở kỳ KQKD/LCTT thực tế, số ô chưa xác minh, số phép kiểm tra thực hiện/bị thiếu đầu vào và số điểm cần theo dõi. Không dùng một nhãn phạm vi chung để che CĐKT/KQKD/LCTT khác nhau. Master vẫn chỉ chứa nguồn ưu tiên cho từng mã/kỳ; các bản PDF khác/pháp nhân khác không tự cộng hay trộn vào nguồn đó.
+
+`VerifiedFinancialData` chặn ô OCR chưa xác minh cả ở đầu vào tính chỉ số, phân tích và xuất master, kể cả caller đưa trực tiếp giá trị raw. Không sửa dữ liệu đầu vào. Nhập tay/nguồn bổ sung có provenance và cơ sở kỳ được xác nhận cũng được dùng, không bắt buộc phải có PDF khi tất cả trường liên quan đã xác nhận nguồn.
+
+Phép kiểm tra tự động:
+- Tổng tài sản/nguồn vốn; nợ + vốn chủ; tài sản ngắn + dài (phi tài chính).
+- Doanh thu thuần = doanh thu bán hàng - giảm trừ; lợi nhuận gộp = doanh thu thuần - giá vốn; LNST = LNTT - thuế hiện hành - thuế hoãn lại (phi tài chính).
+- LCTT thuần = CFO + CFI + CFF; tiền cuối kỳ LCTT so với CĐKT sau quy đổi và kiểm tra phạm vi/mẫu.
+- Vốn chủ sở hữu âm; LNST năm dương trong khi CFO năm không dương.
+- Phải thu/tồn kho tăng nhanh hơn doanh thu, chỉ so sánh năm liền kề cùng cơ sở/phạm vi/đơn vị, có nền dương; không đặt ngưỡng % tùy ý.
+
+Mỗi finding có phép kiểm tra, mức độ, chỉ tiêu, số quan sát, số đối chiếu, chênh lệch và nguồn. Sai lệch được phân biệt với tín hiệu kinh doanh cần theo dõi và thiếu dữ liệu. Biên làm tròn dùng tổng nửa đơn vị chữ số cuối được lưu của từng toán hạng; cross-check quy đổi biên theo đơn vị. Không áp đẳng thức tiền đầu/cuối kỳ khi chưa có ảnh hưởng tỷ giá. Không có cảnh báo không đồng nghĩa đã kiểm tra đủ, không kết luận gian lận hoặc thay thế kiểm toán. Không gán đạt bộ lọc tăng trưởng khi có sai lệch đẳng thức/đối chiếu đã phát hiện.
+
+Completeness và trạng thái audit được siết để không coi có đủ 50 trường nhưng lệch KQKD/LCTT là đã hoàn tất. Parser `pdf-v7` / manifest `evidence-v7` cho phép remap lại từ cache OCR hiện có. Receipt v5/v6 vẫn dùng tránh tải lại bản đã lưu trữ, nhưng nút dọn PDF chỉ xét receipt v7 đã qua các kiểm tra mới.
+
+**Giới hạn:** chưa triển khai đầy đủ mapper và chỉ số riêng NIM/NPL/CAR cho tổ chức tín dụng, tự doanh cho chứng khoán, phí/bồi thường cho bảo hiểm; cần PDF thật tương ứng để đối chiếu trước khi bật. Những nhóm này có raw tables và nhãn chuyên ngành, không tự điền số vào các cột doanh nghiệp sản xuất. Không phân tích chi tiết thuyết minh vì người dùng yêu cầu không số hóa phần đó. Chưa kiểm chứng runtime Windows hoặc chạy unit tests .NET vì yêu cầu không biên dịch vẫn giữ nguyên.
+
+## Bổ sung bộ đánh giá chuyên ngành (phạm vi cuối cùng của lượt này)
+
+Master hiện có **7 sheet**, thêm `Phan tich chuyen nganh`. Mỗi chỉ tiêu có loại hình, nhóm đánh giá, công thức, đơn vị, giá trị, trạng thái, đầu vào còn thiếu, cơ sở đánh giá và nguồn ba bảng. Phần phân tích năm trên giao diện dùng cùng engine.
+
+- Tổ chức tín dụng: nợ xấu/cho vay trước dự phòng, bao phủ nợ xấu, NIM năm trên tài sản sinh lãi bình quân, cho vay/tiền gửi khách hàng, CIR năm, CAR tham chiếu trên vốn đủ điều kiện và tài sản có rủi ro.
+- Chứng khoán: dư nợ ký quỹ/VCSH, FVTPL/tổng tài sản, cơ cấu doanh thu môi giới và ký quỹ, vốn khả dụng/tổng giá trị rủi ro.
+- Bảo hiểm: tỷ lệ bồi thường phát sinh thuần, chi phí khai thác/quản lý và tỷ lệ kết hợp trên phí thuần được hưởng; biên thanh toán thực có/mức tối thiểu nguồn công bố.
+- Phi tài chính (sản xuất/thương mại/dịch vụ): biên gộp/hoạt động/ròng, thanh khoản, nợ vay, khả năng trả lãi, CFO/LNST, FCF, tăng trưởng cùng kỳ. Bất thường phải thu/tồn kho được đối chiếu riêng trong sheet cảnh báo.
+
+Đây là bộ **chỉ tiêu và quy tắc phân tích**, không phải bảng ngưỡng pháp lý đã được xác minh cho mọi tổ chức/kỳ. Không gán mức ROE/NPL/CAR tùy ý để xếp hạng. LDR đơn giản trên số BCTC không tự coi là LDR pháp lý. Không thay vốn đủ điều kiện bằng VCSH, RWA bằng tổng tài sản, dư nợ trước dự phòng bằng số cho vay ròng, phí được hưởng bằng phí gốc, hoặc chi bồi thường bằng bồi thường phát sinh. Chỉ tiêu thiếu được nêu đích danh, không chấm 0 hay kết luận an toàn.
+
+`SectorFinancialCatalog` lưu nhãn nguồn tường minh. Bộ đọc nhận cả dòng mã La Mã/không mã, bảo toàn dòng/cột và ghi bằng chứng riêng; chỉ nhận custom sector facts khi khớp nhãn, loại hình, kỳ, phạm vi và đơn vị. Số OCR vẫn chờ xác minh. Dữ liệu chuyên biệt thường nằm ở thuyết minh/báo cáo tỷ lệ an toàn; do không OCR thuyết minh, không cam kết mọi chỉ tiêu tự có từ ba bảng chính.
+
+Cửa sổ nhập tay có lựa chọn loại hình và danh sách chỉ tiêu tương ứng. Có thể xác nhận/bổ sung sector facts với nguồn rõ ràng; không ép ngân hàng nhập tồn kho/giá vốn. Các bổ sung được lưu SQLite có lịch sử, áp dụng lên báo cáo, JSON, master/Desktop. Adapter nguồn chuẩn hóa nhận cả canonical sector keys nếu có metadata đủ; API SSI/VCI/VNDIRECT thực tế thiếu metadata vẫn chỉ tham chiếu như đã ghi, không tự bù bằng suy đoán.
+
+Kiểm tra cuối: 67 event bindings, cú pháp toàn bộ C# và SQL trên schema rỗng; bổ sung tests nhận dạng loại hình, thiếu dữ liệu không thành kết luận an toàn, loại OCR chưa xác minh, danh mục ngành/nhập tay và header 7 sheet. Tests .NET và chạy thực tế Windows chưa thực hiện vì yêu cầu không biên dịch. Chưa có PDF ngân hàng/chứng khoán/bảo hiểm thật trong lượt này để nghiệm thu toàn bộ ánh xạ; cần đối chiếu các mẫu thật trước khi coi các mapper đã bao phủ mọi biểu mẫu.

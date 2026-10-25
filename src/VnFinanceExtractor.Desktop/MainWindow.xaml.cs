@@ -364,7 +364,7 @@ public partial class MainWindow : Window
         if (item == null) { TxtPeriodHint.Text = "Chưa có bằng chứng đơn vị/phạm vi cho kỳ này"; return; }
         var evidence = TabStatements.SelectedIndex == 1 ? item.IncomeEvidence : TabStatements.SelectedIndex == 2 ? item.CashFlowEvidence : item.BalanceEvidence;
         string source = TabStatements.SelectedIndex == 1 ? item.IncomeStatementSource : TabStatements.SelectedIndex == 2 ? item.CashFlowSource : item.BalanceSheetSource;
-        TxtPeriodHint.Text = $"ĐVT: {evidence.Unit} · {evidence.Scope}" + (evidence.UnverifiedFields.Count > 0 ? $" · {evidence.UnverifiedFields.Count} ô OCR cần đối chiếu" : "");
+        TxtPeriodHint.Text = $"{FinancialReportingClassifier.Label(evidence.ReportingFamily)} · ĐVT: {evidence.Unit} · {evidence.Scope}" + (evidence.UnverifiedFields.Count > 0 ? $" · {evidence.UnverifiedFields.Count} ô OCR cần đối chiếu" : "");
         TxtPeriodHint.ToolTip = source.Length == 0 ? "Chưa có tài liệu cùng kỳ/phạm vi" : source;
     }
 
@@ -1362,7 +1362,9 @@ public partial class MainWindow : Window
                     QuarterCount = g.Count(x => x.Year >= 2000 && x.Quarter > 0),
                     AnnualCount = g.Count(x => x.Year >= 2000 && x.Quarter == 0),
                     LatestPeriod = latest.Year >= 2000 ? latest.PeriodLabel : "Chưa số hóa",
-                    StatementCoverage = $"CĐKT {latest.BalanceEvidence.Fields.Count}/24; KQKD {latest.IncomeEvidence.Fields.Count}/19; LCTT {latest.CashFlowEvidence.Fields.Count}/7; chờ xác minh {latest.BalanceEvidence.UnverifiedFields.Count + latest.IncomeEvidence.UnverifiedFields.Count + latest.CashFlowEvidence.UnverifiedFields.Count} ô",
+                    StatementCoverage = FinancialRatioCalculator.UsesSpecialFinancialStatements(latest)
+                        ? $"Mẫu chuyên ngành: giữ bảng gốc; cần ánh xạ/chỉ số riêng"
+                        : $"CĐKT {latest.BalanceEvidence.Fields.Count}/24; KQKD {latest.IncomeEvidence.Fields.Count}/19; LCTT {latest.CashFlowEvidence.Fields.Count}/7; chờ xác minh {latest.BalanceEvidence.UnverifiedFields.Count + latest.IncomeEvidence.UnverifiedFields.Count + latest.CashFlowEvidence.UnverifiedFields.Count} ô",
                     DownloadCoverage = $"Có PDF/lưu trữ {expected.Count(p => localPeriods.Contains((ticker, p)) || archived.Contains((ticker, p)))}/{expected.Count} kỳ mục tiêu (chưa xác nhận nguồn có bản mới hơn)",
                     LatestRevenue = latest.NetRevenue * latest.IncomeEvidence.UnitMultiplier,
                     LatestProfit = latest.ProfitAfterTax * latest.IncomeEvidence.UnitMultiplier,

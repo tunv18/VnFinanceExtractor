@@ -41,7 +41,7 @@ internal static class MarketSummaryWorkbook
         ("BeginningCash", "Tiền đầu kỳ", "LƯU CHUYỂN TIỀN TỆ"), ("EndingCash", "Tiền cuối kỳ", "LƯU CHUYỂN TIỀN TỆ")
     ];
 
-    private static Column[] Columns()
+    private static Column[] Columns(Func<MarketSummaryItem, FinancialReview> review)
     {
         var columns = new List<Column>
         {
@@ -53,7 +53,13 @@ internal static class MarketSummaryWorkbook
             new("ĐVT CĐKT", "KỲ VÀ ĐƠN VỊ", "text", m => m.BalanceEvidence.Unit),
             new("ĐVT KQKD", "KỲ VÀ ĐƠN VỊ", "text", m => m.IncomeEvidence.Unit),
             new("ĐVT LCTT", "KỲ VÀ ĐƠN VỊ", "text", m => m.CashFlowEvidence.Unit),
-            new("Cơ sở số liệu dòng tiền/lợi nhuận", "KỲ VÀ ĐƠN VỊ", "text", m => m.Quarter == 0 ? "Năm" : "Quý / lũy kế chưa xác minh")
+            new("Cơ sở số liệu dòng tiền/lợi nhuận", "KỲ VÀ ĐƠN VỊ", "text", m => $"KQKD: {m.IncomeEvidence.PeriodBasis}; LCTT: {m.CashFlowEvidence.PeriodBasis}"),
+            new("Mẫu CĐKT", "KỲ VÀ ĐƠN VỊ", "text", m => FinancialReportingClassifier.Label(m.BalanceEvidence.ReportingFamily)),
+            new("Mẫu KQKD", "KỲ VÀ ĐƠN VỊ", "text", m => FinancialReportingClassifier.Label(m.IncomeEvidence.ReportingFamily)),
+            new("Mẫu LCTT", "KỲ VÀ ĐƠN VỊ", "text", m => FinancialReportingClassifier.Label(m.CashFlowEvidence.ReportingFamily)),
+            new("Phạm vi CĐKT", "KỲ VÀ ĐƠN VỊ", "text", m => m.BalanceEvidence.Scope),
+            new("Phạm vi KQKD", "KỲ VÀ ĐƠN VỊ", "text", m => m.IncomeEvidence.Scope),
+            new("Phạm vi LCTT", "KỲ VÀ ĐƠN VỊ", "text", m => m.CashFlowEvidence.Scope)
         };
         foreach (var field in Fields)
         {
@@ -63,6 +69,9 @@ internal static class MarketSummaryWorkbook
         columns.AddRange(FinancialRatioCalculator.SummaryDefinitions.Select(d => new Column(d.Label + " (" + d.Unit + ")", "CHỈ SỐ TÀI CHÍNH", d.Unit == "%" ? "percent" : "number", RatioKey: d.Key)));
         columns.AddRange(new Column[]
         {
+            new("Kết quả đối chiếu tự động", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => review(m).Summary),
+            new("Điểm cần rà soát", "KIỂM ĐỊNH VÀ NGUỒN", "integer", m => review(m).Alerts),
+            new("Ô chưa xác minh", "KIỂM ĐỊNH VÀ NGUỒN", "integer", m => m.BalanceEvidence.UnverifiedFields.Count + m.IncomeEvidence.UnverifiedFields.Count + m.CashFlowEvidence.UnverifiedFields.Count),
             new("Kiểm định cân đối", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => m.BalanceStatus),
             new("Chênh lệch TS - nguồn vốn (ĐVT CĐKT)", "KIỂM ĐỊNH VÀ NGUỒN", "number", m => m.BalanceDiscrepancy),
             new("Công ty kiểm toán", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => m.AuditFirm),
@@ -79,11 +88,17 @@ internal static class MarketSummaryWorkbook
 
     public static async Task WriteAsync(IEnumerable<MarketSummaryItem> source, string path, IEnumerable<MarketSummaryItem>? comparisonContext = null)
     {
-        var items = source.OrderBy(m => m.Ticker, StringComparer.OrdinalIgnoreCase).ThenBy(m => new ReportPeriod(m.Year, m.Quarter).SortKey).ToList();
+        var items = source.Select(VerifiedFinancialData.Snapshot).OrderBy(m => m.Ticker, StringComparer.OrdinalIgnoreCase).ThenBy(m => new ReportPeriod(m.Year, m.Quarter).SortKey).ToList();
         if (items.GroupBy(m => (m.Ticker.ToUpperInvariant(), m.Year, m.Quarter)).Any(g => g.Count() > 1))
             throw new InvalidDataException("Trùng mã/năm/quý trong dữ liệu tổng hợp; cần đối chiếu nguồn trước khi xuất.");
-        var definitions = Columns();
         var lookup = items.Concat(comparisonContext ?? []).GroupBy(m => (m.Ticker.ToUpperInvariant(), m.Year, m.Quarter)).ToDictionary(g => g.Key, g => g.First());
+        (string, int, int) Key(MarketSummaryItem item) => (item.Ticker.ToUpperInvariant(), item.Year, item.Quarter);
+        var reviews = items.ToDictionary(Key, item =>
+        {
+            lookup.TryGetValue((item.Ticker.ToUpperInvariant(), item.Year - 1, item.Quarter), out var prior);
+            return FinancialAnomalyAnalyzer.Analyze(item, prior);
+        });
+        var definitions = Columns(item => reviews[Key(item)]);
         DataTable Table(IEnumerable<MarketSummaryItem> rows)
         {
             var table = new DataTable();
@@ -119,6 +134,9 @@ internal static class MarketSummaryWorkbook
             "Số liệu khác PDF hoặc chưa rõ hợp nhất/riêng lẻ không được ghép để tính chỉ số cần so sánh.",
             "Ngân hàng, chứng khoán, bảo hiểm cần mẫu biểu chuyên ngành; các tỷ số phi tài chính không tự động áp dụng.",
             "Dữ liệu cũ chưa lưu bằng chứng từng trường sẽ để trống và cần số hóa lại từ PDF thật.",
+            "Sheet Phan tich chuyen nganh: Giá trị có ĐVT % được lưu theo điểm phần trăm (20 nghĩa là 20%). Các cột tỷ số % ở bảng tổng hợp dùng định dạng phần trăm Excel.",
+            "Cảnh báo tự động là tín hiệu cần đối chiếu, không phải kết luận gian lận hay ý kiến kiểm toán. Không có cảnh báo không đồng nghĩa đã kiểm tra đủ.",
+            "Biên làm tròn của phép cộng/trừ là tổng nửa đơn vị nhỏ nhất được lưu của các số tham gia, không dùng ngưỡng tăng trưởng tùy ý.",
             "EPS, P/E, P/B, FCF thiếu dữ liệu chuyên biệt sẽ không được suy ra từ số liệu khác."
         }) guide.Rows.Add(++guideIndex, "Quy tắc dữ liệu", "", note);
         sheets["Cong thuc va huong dan"] = guide;
@@ -131,6 +149,33 @@ internal static class MarketSummaryWorkbook
                 foreach (var reference in group.Proof.SupplementarySources)
                     sources.Rows.Add(++sourceIndex, item.Ticker, item.Year, item.Quarter, group.Name, reference.Key, reference.Value);
         sheets["Nguon tung o"] = sources;
+        var findings = new DataTable();
+        foreach (string name in new[] { "STT", "Mã", "Kỳ", "Mẫu BCTC", "Mã phép kiểm tra", "Nhóm", "Trạng thái", "Nhận xét", "Chỉ tiêu", "Thực tế", "Đối chiếu", "Chênh lệch", "Nguồn" })
+            findings.Columns.Add(name, name == "STT" ? typeof(int) : typeof(string));
+        int findingIndex = 0;
+        foreach (var item in items)
+        {
+            var review = reviews[Key(item)];
+            findings.Rows.Add(++findingIndex, item.Ticker, item.PeriodLabel, FinancialReportingClassifier.Label(item.BalanceEvidence.ReportingFamily),
+                "COVERAGE", "Phạm vi kiểm tra", "Thông tin", review.Summary, "", "", "", "", "");
+            foreach (var finding in review.Findings)
+                findings.Rows.Add(++findingIndex, item.Ticker, item.PeriodLabel, FinancialReportingClassifier.Label(item.BalanceEvidence.ReportingFamily),
+                    finding.Code, finding.Group, finding.Severity, finding.Message, finding.Fields, finding.Observed, finding.Expected, finding.Difference, finding.Sources);
+        }
+        sheets["Doi chieu bat thuong"] = findings;
+        var sectors = new DataTable();
+        foreach (string name in new[] { "STT", "Mã", "Kỳ", "Loại hình", "Nhóm đánh giá", "Chỉ tiêu", "ĐVT", "Giá trị", "Trạng thái", "Đầu vào thiếu", "Công thức", "Cơ sở đánh giá", "Nguồn CĐKT", "Nguồn KQKD", "Nguồn LCTT" })
+            sectors.Columns.Add(name, name == "STT" ? typeof(int) : name == "Giá trị" ? typeof(decimal) : typeof(string));
+        int sectorIndex = 0;
+        foreach (var item in items)
+        {
+            lookup.TryGetValue((item.Ticker.ToUpperInvariant(), item.Year - 1, item.Quarter), out var prior);
+            foreach (var metric in SectorFinancialAnalyzer.Evaluate(item, prior))
+                sectors.Rows.Add(++sectorIndex, item.Ticker, item.PeriodLabel, SectorFinancialAnalyzer.ProfileLabel(item),
+                    metric.Group, metric.Label, metric.Unit, (object?)(metric.Unit == "%" ? metric.Value * 100m : metric.Value) ?? DBNull.Value,
+                    metric.Status, metric.Missing, metric.Formula, metric.RuleBasis, item.BalanceSheetSource, item.IncomeStatementSource, item.CashFlowSource);
+        }
+        sheets["Phan tich chuyen nganh"] = sectors;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
         try
@@ -138,7 +183,9 @@ internal static class MarketSummaryWorkbook
             await MiniExcel.SaveAsAsync(temp, sheets, overwriteFile: true);
             Style(temp, [definitions, definitions, definitions,
                 [new("STT", "CÔNG THỨC VÀ HƯỚNG DẪN", "integer"), new("Chỉ số / Quy tắc", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Đơn vị", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Công thức / Diễn giải", "CÔNG THỨC VÀ HƯỚNG DẪN", "text")],
-                [new("STT", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Mã", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Năm", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Quý", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Bảng", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Chỉ tiêu", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Nguồn / thời gian / cơ sở số liệu", "NGUỒN TỪNG Ô BỔ SUNG", "text")]]);
+                [new("STT", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Mã", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Năm", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Quý", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Bảng", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Chỉ tiêu", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Nguồn / thời gian / cơ sở số liệu", "NGUỒN TỪNG Ô BỔ SUNG", "text")],
+                findings.Columns.Cast<DataColumn>().Select(c => new Column(c.ColumnName, "ĐỐI CHIẾU VÀ DỮ LIỆU CÒN THIẾU", c.ColumnName == "STT" ? "integer" : "text")).ToArray(),
+                sectors.Columns.Cast<DataColumn>().Select(c => new Column(c.ColumnName, "ĐÁNH GIÁ THEO LOẠI HÌNH", c.ColumnName == "STT" ? "integer" : c.ColumnName == "Giá trị" ? "number" : "text")).ToArray()]);
             DataExporter.PreserveExcelPrecision(temp);
             File.Move(temp, path, true);
         }
@@ -189,7 +236,7 @@ internal static class MarketSummaryWorkbook
             foreach (var row in data.Elements(ns + "row"))
             {
                 int number = int.Parse(row.Attribute("r")!.Value) + 1;
-                row.SetAttributeValue("r", number); row.SetAttributeValue("ht", number == 2 ? 60 : 32); row.SetAttributeValue("customHeight", 1);
+                row.SetAttributeValue("r", number); row.SetAttributeValue("ht", number == 2 ? 60 : index >= 5 ? 72 : 32); row.SetAttributeValue("customHeight", 1);
                 foreach (var cell in row.Elements(ns + "c"))
                 {
                     string address = cell.Attribute("r")!.Value;
@@ -220,7 +267,7 @@ internal static class MarketSummaryWorkbook
                 new XElement(ns + "pane", new XAttribute("xSplit", frozen), new XAttribute("ySplit", 2), new XAttribute("topLeftCell", Letter(frozen + 1) + "3"), new XAttribute("activePane", "bottomRight"), new XAttribute("state", "frozen"))));
             var dimension = root.Element(ns + "dimension"); if (dimension != null) dimension.AddAfterSelf(views); else root.AddFirst(views);
             root.Element(ns + "cols")?.Remove();
-            data.AddBeforeSelf(new XElement(ns + "cols", defs.Select((d, i) => new XElement(ns + "col", new XAttribute("min", i + 1), new XAttribute("max", i + 1), new XAttribute("customWidth", 1), new XAttribute("width", d.Header == "STT" ? 7 : d.Header == "Mã CP" ? 12 : index == 3 && i == 3 ? 100 : d.Kind == "text" ? 28 : 20)))));
+            data.AddBeforeSelf(new XElement(ns + "cols", defs.Select((d, i) => new XElement(ns + "col", new XAttribute("min", i + 1), new XAttribute("max", i + 1), new XAttribute("customWidth", 1), new XAttribute("width", d.Header == "STT" ? 7 : d.Header == "Mã CP" ? 12 : (index == 3 && i == 3 || index == 5 && i == 7) ? 100 : index == 5 && i == 12 ? 70 : d.Kind == "text" ? 28 : 20)))));
             root.Element(ns + "autoFilter")?.Remove(); root.Element(ns + "mergeCells")?.Remove();
             var filter = new XElement(ns + "autoFilter", new XAttribute("ref", range)); data.AddAfterSelf(filter);
             if (merges.HasElements) { merges.SetAttributeValue("count", merges.Elements().Count()); filter.AddAfterSelf(merges); }

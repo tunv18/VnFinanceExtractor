@@ -4,13 +4,13 @@ namespace VnFinanceExtractor.Core.Analytics;
 
 public sealed record FinancialSupplement(string Ticker, int Year, int Quarter, string Field, decimal Value,
     string Unit, decimal UnitMultiplier, string Scope, string PeriodBasis, string Provider, string Source, DateTime EnteredAtUtc,
-    bool BasisConfirmed = false, string Currency = "VND");
+    bool BasisConfirmed = false, string Currency = "VND", FinancialReportingFamily ReportingFamily = FinancialReportingFamily.Unknown);
 
 public static class FinancialSupplementMerger
 {
     public static string? Apply(MarketSummaryItem target, FinancialSupplement input)
     {
-        var definition = FinancialFieldCatalog.Fields.FirstOrDefault(f => f.Field == input.Field);
+        var definition = FinancialFieldCatalog.Find(input.Field);
         if (definition == null) return "Không có ánh xạ chỉ tiêu đã xác minh";
         if (!input.Ticker.Equals(target.Ticker, StringComparison.OrdinalIgnoreCase) || input.Year != target.Year || input.Quarter != target.Quarter)
             return "Khác mã hoặc kỳ báo cáo";
@@ -23,12 +23,21 @@ public static class FinancialSupplementMerger
         var evidence = definition.Statement == "BS" ? target.BalanceEvidence : definition.Statement == "IS" ? target.IncomeEvidence : target.CashFlowEvidence;
         if (evidence.Scope is "Hợp nhất" or "Riêng lẻ" && evidence.Scope != input.Scope) return "Khác phạm vi báo cáo";
         if (evidence.PeriodBasis != "Chưa xác minh" && evidence.PeriodBasis != expectedBasis) return "Khác cơ sở kỳ hoặc quý/lũy kế";
-        var property = typeof(MarketSummaryItem).GetProperty(input.Field)!;
+        var sector = SectorFinancialCatalog.Fields.FirstOrDefault(f => f.Key == input.Field);
+        if (sector != null && input.ReportingFamily != FinancialReportingFamily.Unknown && input.ReportingFamily != sector.Family)
+            return "Chỉ tiêu và loại hình đã chọn không khớp";
+        var incomingFamily = sector?.Family ?? input.ReportingFamily;
+        if (incomingFamily != FinancialReportingFamily.Unknown && evidence.ReportingFamily != FinancialReportingFamily.Unknown && evidence.ReportingFamily != incomingFamily)
+            return "Chỉ tiêu khác loại hình báo cáo; không ghép ngân hàng/chứng khoán/bảo hiểm";
+        var property = typeof(MarketSummaryItem).GetProperty(input.Field);
         decimal factor = evidence.UnitMultiplier is > 0 ? evidence.UnitMultiplier.Value : input.UnitMultiplier;
         decimal normalized = input.Value * input.UnitMultiplier / factor;
-        if (property.GetValue(target) is decimal present)
+        decimal? existing = property != null ? (decimal?)property.GetValue(target)
+            : VerifiedFinancialData.Has(evidence, input.Field) && evidence.Values.TryGetValue(input.Field, out var amount) ? amount : null;
+        if (existing is decimal present)
             return present == normalized ? null : "Xung đột với số đã xác minh; giữ nguyên dữ liệu gốc";
-        property.SetValue(target, normalized);
+        property?.SetValue(target, normalized);
+        if (incomingFamily != FinancialReportingFamily.Unknown) evidence.ReportingFamily = incomingFamily;
         if (evidence.UnitMultiplier is not > 0) { evidence.UnitMultiplier = input.UnitMultiplier; evidence.Unit = input.Unit; }
         evidence.Scope = input.Scope; evidence.PeriodBasis = expectedBasis;
         if (evidence.ExtractionVersion == "legacy") evidence.ExtractionVersion = "manual-v1";
@@ -48,13 +57,16 @@ public static class FinancialSupplementMerger
             foreach (var value in group) Apply(summary, value);
             void Update<T>(T statement, StatementEvidence evidence, List<BctcStandardRow> rows, string type)
             {
-                foreach (var field in FinancialFieldCatalog.Fields.Where(f => f.Statement == type && evidence.SupplementarySources.ContainsKey(f.Field)))
+                foreach (var field in FinancialFieldCatalog.Fields.Concat(SectorFinancialCatalog.Fields.Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label)))
+                    .Where(f => f.Statement == type && evidence.SupplementarySources.ContainsKey(f.Field)))
                 {
-                    var amount = (decimal?)typeof(MarketSummaryItem).GetProperty(field.Field)!.GetValue(summary);
+                    var property = typeof(MarketSummaryItem).GetProperty(field.Field);
+                    var amount = property != null ? (decimal?)property.GetValue(summary) : evidence.Values.TryGetValue(field.Field, out var raw) ? raw : (decimal?)null;
                     if (!amount.HasValue) continue;
-                    typeof(T).GetProperty(field.Field)!.SetValue(statement, amount.Value);
+                    typeof(T).GetProperty(field.Field)?.SetValue(statement, amount.Value);
                     string sourceCode = evidence.FieldCodes.GetValueOrDefault(field.Field, field.Code);
-                    var row = rows.FirstOrDefault(x => x.ItemCode == sourceCode);
+                    var row = rows.FirstOrDefault(x => sourceCode.Length > 0 ? x.ItemCode == sourceCode
+                        : SectorFinancialCatalog.NormalizeLabel(x.ItemName) == SectorFinancialCatalog.NormalizeLabel(field.Label));
                     if (row == null) { row = new() { RowIndex = rows.Count + 1, ItemCode = sourceCode, ItemName = field.Label, ReportType = type }; rows.Add(row); }
                     if (!row.CurrentPeriod.HasValue || row.RequiresReview) { row.RequiresReview = false; row.CurrentPeriod = amount; row.SourceText = evidence.SupplementarySources[field.Field]; }
                 }

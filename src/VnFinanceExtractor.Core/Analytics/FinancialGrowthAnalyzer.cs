@@ -79,6 +79,8 @@ public static class FinancialGrowthAnalyzer
         GrowthCriteria criteria, DateTime asOf)
     {
         criteria.Validate();
+        if (current != null) current = VerifiedFinancialData.Snapshot(current);
+        if (prior != null) prior = VerifiedFinancialData.Snapshot(prior);
         if (year < 2000 || year > 2100) throw new ArgumentOutOfRangeException(nameof(year));
         bool completeYear = new DateTime(year, 12, 31) <= asOf.Date;
         bool currentIdentity = current?.Ticker.Equals(ticker, StringComparison.OrdinalIgnoreCase) == true && current.Year == year && current.Quarter == 0;
@@ -128,6 +130,9 @@ public static class FinancialGrowthAnalyzer
             if (!result.Roe.HasValue) result.Missing.Add("Thiếu ROE năm trên VCSH bình quân cùng phạm vi");
             else if (result.Roe < criteria.MinRoe) result.FailedRules.Add($"ROE thấp hơn {Pct(criteria.MinRoe.Value)}");
         }
+        if (currentIdentity && completeYear && current != null
+            && FinancialAnomalyAnalyzer.Analyze(current, prior).Findings.Any(f => f.Severity == "Sai lệch cần đối chiếu"))
+            result.Missing.Add("Có sai lệch đẳng thức/đối chiếu báo cáo; xác minh số liệu trước khi chấp nhận kết quả bộ lọc");
         if (current != null && FinancialRatioCalculator.UsesSpecialFinancialStatements(current)) result.Status = "Cần mẫu chuyên ngành";
         else if (result.Missing.Count > 0 || !result.RevenueGrowth.HasValue || !result.ProfitGrowth.HasValue) result.Status = "Thiếu dữ liệu";
         else result.Status = result.FailedRules.Count == 0 ? "Đạt tiêu chí" : "Chưa đạt";
@@ -136,16 +141,18 @@ public static class FinancialGrowthAnalyzer
     }
 
     private static bool SameScope(StatementEvidence a, StatementEvidence b)
-        => a.UnitMultiplier > 0 && b.UnitMultiplier > 0 && !string.IsNullOrWhiteSpace(a.Scope) && a.Scope != "Chưa xác minh" && a.Scope == b.Scope;
+        => a.UnitMultiplier > 0 && b.UnitMultiplier > 0 && !string.IsNullOrWhiteSpace(a.Scope) && a.Scope != "Chưa xác minh" && a.Scope == b.Scope
+            && (a.ReportingFamily == FinancialReportingFamily.Unknown || b.ReportingFamily == FinancialReportingFamily.Unknown || a.ReportingFamily == b.ReportingFamily);
     private static bool VerifiedIncome(MarketSummaryItem m)
-        => m.Quarter == 0 && m.IncomeStatementSource.Length > 0 && m.IncomeEvidence.UnitMultiplier > 0
+        => m.Quarter == 0 && (m.IncomeStatementSource.Length > 0 || m.IncomeEvidence.SupplementarySources.ContainsKey("NetRevenue") && m.IncomeEvidence.SupplementarySources.ContainsKey("ProfitAfterTax")) && m.IncomeEvidence.UnitMultiplier > 0
             && m.IncomeEvidence.Scope is "Hợp nhất" or "Riêng lẻ"
-            && m.IncomeEvidence.Fields.Contains(nameof(IncomeStatement.NetRevenue)) && m.IncomeEvidence.Fields.Contains(nameof(IncomeStatement.ProfitAfterTax))
+            && m.IncomeEvidence.PeriodBasis == "Năm"
+            && VerifiedFinancialData.Has(m.IncomeEvidence, nameof(IncomeStatement.NetRevenue)) && VerifiedFinancialData.Has(m.IncomeEvidence, nameof(IncomeStatement.ProfitAfterTax))
             && m.NetRevenue.HasValue && m.ProfitAfterTax.HasValue;
     private static bool VerifiedCash(MarketSummaryItem m)
-        => m.Quarter == 0 && m.CashFlowSource.Length > 0 && m.CashFlowEvidence.UnitMultiplier > 0
+        => m.Quarter == 0 && (m.CashFlowSource.Length > 0 || m.CashFlowEvidence.SupplementarySources.ContainsKey("OperatingCashFlow")) && m.CashFlowEvidence.UnitMultiplier > 0
             && m.CashFlowEvidence.Scope is "Hợp nhất" or "Riêng lẻ"
-            && m.CashFlowEvidence.Fields.Contains(nameof(CashFlowStatement.OperatingCashFlow)) && m.OperatingCashFlow.HasValue;
+            && m.CashFlowEvidence.PeriodBasis == "Năm" && VerifiedFinancialData.Has(m.CashFlowEvidence, nameof(CashFlowStatement.OperatingCashFlow)) && m.OperatingCashFlow.HasValue;
     private static string Pct(decimal value) => value.ToString("P2", CultureInfo.GetCultureInfo("vi-VN"));
     private static void CheckGrowth(decimal? growth, decimal threshold, string label, GrowthAnalysis result)
     {
@@ -183,6 +190,19 @@ public static class FinancialGrowthAnalyzer
             if (m.BalanceSheetSource.Length > 0) Add("Nguồn CĐKT", m.BalanceSheetSource);
             if (m.IncomeStatementSource.Length > 0) Add("Nguồn KQKD", m.IncomeStatementSource);
             if (m.CashFlowSource.Length > 0) Add("Nguồn LCTT", m.CashFlowSource);
+        }
+        if (validCurrent && result.Current != null)
+        {
+            var review = FinancialAnomalyAnalyzer.Analyze(result.Current, result.Prior);
+            Add("Kiểm tra bất thường", review.Summary);
+            foreach (var metric in SectorFinancialAnalyzer.Evaluate(result.Current, result.Prior))
+            {
+                string value = metric.Value.HasValue ? (metric.Unit == "%" ? (metric.Value.Value * 100m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")) : metric.Value.Value.ToString("N2", CultureInfo.GetCultureInfo("vi-VN"))) + " " + metric.Unit : "Chưa đủ dữ liệu";
+                Add("Chuyên ngành / " + metric.Group, metric.Label + ": " + value + ". " + metric.Status + " | " + metric.Formula + " | Thiếu: " + metric.Missing + " | " + metric.RuleBasis);
+            }
+            foreach (var finding in review.Findings)
+                Add(finding.Severity + " / " + finding.Group, finding.Message + " | Chỉ tiêu: " + finding.Fields
+                    + " | Thực tế: " + finding.Observed + " | Đối chiếu: " + finding.Expected + " | Nguồn: " + finding.Sources);
         }
         foreach (string missing in result.Missing) Add("Thiếu dữ liệu", missing);
         foreach (string failed in result.FailedRules) Add("Chưa đạt bộ lọc", failed);

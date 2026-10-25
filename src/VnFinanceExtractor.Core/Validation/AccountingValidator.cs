@@ -45,6 +45,10 @@ public static class AccountingValidator
             AuditCrossCheck(bs, cf, report);
         }
 
+        if (report.Findings.Any(f => f.StartsWith("[KQKD]") || f.StartsWith("[BẤT THƯỜNG")
+            || f.StartsWith("[LƯU CHUYỂN TIỀN]") || f.StartsWith("[ĐỐI CHIẾU CHÉO]")))
+            report.Status = IntegrityStatus.CriticalDiscrepancy;
+
         return report;
     }
 

@@ -36,6 +36,11 @@ public sealed class ManualFinancialEntryWindow : Window
     private readonly CheckBox _confirm = new() { Content = "Tôi xác nhận số nhập cùng mã, kỳ, phạm vi và cơ sở cột số liệu của báo cáo đang bổ sung.", Margin = new(0, 6, 0, 10) };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 5, 0, 8) };
     private readonly DataGrid _grid = new() { AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false, HeadersVisibility = DataGridHeadersVisibility.Column, RowHeight = 34, Background = Brushes.White, SelectionMode = DataGridSelectionMode.Single };
+    private readonly ComboBox _family = new() { Width = 205, Margin = new(10, 0, 0, 0),
+        ItemsSource = Enum.GetValues<FinancialReportingFamily>().Select(f => new KeyValuePair<FinancialReportingFamily, string>(f, FinancialReportingClassifier.Label(f))).ToArray(),
+        DisplayMemberPath = "Value", SelectedValuePath = "Key", SelectedValue = FinancialReportingFamily.Unknown };
+    private bool _settingFamily, _familyInitialized;
+    private int _loadVersion;
     private List<InputRow> _rows = [];
     private bool _loading = true;
     public bool Saved { get; private set; }
@@ -55,7 +60,7 @@ public sealed class ManualFinancialEntryWindow : Window
         var filters = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (int value in Enumerable.Range(2000, Math.Max(DateTime.Now.Year, year) - 1999).Reverse()) _year.Items.Add(value);
         _year.SelectedItem = year; _quarter.ItemsSource = new[] { "BCTC năm", "Quý 1", "Quý 2", "Quý 3", "Quý 4" }; _quarter.SelectedIndex = quarter;
-        filters.Children.Add(_year); filters.Children.Add(_quarter); filters.Children.Add(_scope); filters.Children.Add(_basis); top.Children.Add(filters);
+        filters.Children.Add(_year); filters.Children.Add(_quarter); filters.Children.Add(_scope); filters.Children.Add(_basis); filters.Children.Add(_family); top.Children.Add(filters);
         top.Children.Add(new TextBlock { Text = "Nguồn đối chiếu / trang PDF / URL / ghi chú người nhập (bắt buộc)", Margin = new(0, 12, 0, 0) });
         top.Children.Add(_source);
         top.Children.Add(new TextBlock { Text = "Nhập số theo đơn vị từng dòng. Không dùng dấu phân tách hàng nghìn; dùng dấu phẩy hoặc chấm cho phần thập phân. Chỉ số tài chính được tính tự động.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray });
@@ -72,7 +77,9 @@ public sealed class ManualFinancialEntryWindow : Window
         _grid.Columns.Add(new DataGridTextColumn { Header = "Giá trị nhập tay", Binding = new Binding(nameof(InputRow.ValueText)) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
         ReadOnly("Xem trước số sẽ lưu", nameof(InputRow.Preview), 160);
         root.Children.Add(_grid); Content = root;
-        _year.SelectionChanged += Reload_Changed; _quarter.SelectionChanged += Reload_Changed;
+        _family.SelectionChanged += (sender, args) => { if (!_settingFamily) Reload_Changed(sender, args); };
+        _year.SelectionChanged += (sender, args) => { _familyInitialized = false; Reload_Changed(sender, args); };
+        _quarter.SelectionChanged += (sender, args) => { _familyInitialized = false; Reload_Changed(sender, args); };
         Loaded += async (_, _) => { _loading = false; await LoadRowsAsync(); };
     }
 
@@ -85,16 +92,24 @@ public sealed class ManualFinancialEntryWindow : Window
     {
         try
         {
+            int version = ++_loadVersion;
             int year = SelectedYear, quarter = SelectedQuarter;
             _basis.IsEnabled = quarter > 0;
             var data = await _db.GetMarketSummaryItemsAsync(year, _ticker);
-            if (year != SelectedYear || quarter != SelectedQuarter) return;
+            if (version != _loadVersion || year != SelectedYear || quarter != SelectedQuarter) return;
             var report = data.FirstOrDefault(x => x.Quarter == quarter) ?? new MarketSummaryItem { Ticker = _ticker, Year = year, Quarter = quarter };
+            if (!_familyInitialized)
+            {
+                var family = SectorFinancialAnalyzer.Family(report);
+                _settingFamily = true; _family.SelectedValue = family; _settingFamily = false; _familyInitialized = true;
+            }
+            var selectedFamily = _family.SelectedValue is FinancialReportingFamily value ? value : FinancialReportingFamily.Unknown;
             _rows = [];
-            foreach (var field in FinancialFieldCatalog.Fields)
+            foreach (var field in FinancialFieldCatalog.EditableFields(selectedFamily))
             {
                 var proof = field.Statement == "BS" ? report.BalanceEvidence : field.Statement == "IS" ? report.IncomeEvidence : report.CashFlowEvidence;
-                var existing = (decimal?)typeof(MarketSummaryItem).GetProperty(field.Field)!.GetValue(report);
+                var property = typeof(MarketSummaryItem).GetProperty(field.Field);
+                var existing = property != null ? (decimal?)property.GetValue(report) : VerifiedFinancialData.Has(proof, field.Field) && proof.Values.TryGetValue(field.Field, out var exact) ? exact : (decimal?)null;
                 bool editableManual = proof.SupplementarySources.TryGetValue(field.Field, out var reference) && reference.StartsWith("MANUAL:");
                 if (existing.HasValue && !editableManual) continue;
                 string unit = Units.FirstOrDefault(x => x.Value == proof.UnitMultiplier).Key ?? "Chưa chọn";
@@ -123,7 +138,8 @@ public sealed class ManualFinancialEntryWindow : Window
                     throw new ArgumentException($"{row.Label}: nhập số không có phân tách hàng nghìn.");
                 entries.Add(new(_ticker, SelectedYear, SelectedQuarter, row.Field, value, row.Unit, Units[row.Unit],
                     _scope.SelectedItem!.ToString()!, row.Statement == "BS" ? "Cuối kỳ" : SelectedQuarter == 0 ? "Năm" : _basis.SelectedItem!.ToString()!,
-                    "MANUAL", _source.Text.Trim(), DateTime.UtcNow, true));
+                    "MANUAL", _source.Text.Trim(), DateTime.UtcNow, true,
+                    ReportingFamily: _family.SelectedValue is FinancialReportingFamily family ? family : FinancialReportingFamily.Unknown));
             }
             if (entries.Count == 0) throw new ArgumentException("Chưa nhập giá trị nào.");
             IsEnabled = false;

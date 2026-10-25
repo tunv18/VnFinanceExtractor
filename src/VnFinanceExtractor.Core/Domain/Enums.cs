@@ -26,10 +26,10 @@ public enum FinancialReportType
 /// </summary>
 public enum IndustryType
 {
-    NonFinancial = 1, // Doanh nghiệp sản xuất, thương mại, dịch vụ (TT 200/2014)
-    Bank = 2,         // Ngân hàng thương mại (QĐ 479/2004/QĐ-NHNN & TT 49/2014)
-    Securities = 3,   // Công ty chứng khoán (TT 334/2016/TT-BTC)
-    Insurance = 4     // Công ty bảo hiểm (TT 232/2012/TT-BTC)
+    NonFinancial = 1, // Sản xuất, thương mại, dịch vụ; biểu mẫu có thể thay đổi theo kỳ áp dụng.
+    Bank = 2,         // Ngân hàng / tổ chức tín dụng: cần mẫu và chỉ số chuyên ngành.
+    Securities = 3,   // Công ty chứng khoán: cần mẫu và chỉ số chuyên ngành.
+    Insurance = 4     // Công ty bảo hiểm: cần mẫu và chỉ số chuyên ngành.
 }
 
 /// <summary>

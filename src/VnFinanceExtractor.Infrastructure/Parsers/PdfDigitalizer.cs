@@ -55,7 +55,7 @@ public class PdfDigitalizer
     private readonly SemaphoreSlim _gate = new(ProcessingParallelism.Current.PdfWorkers);
     private readonly SemaphoreSlim _sweepGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileGates = new(StringComparer.OrdinalIgnoreCase);
-    private const string CacheVersion = "evidence-v6:";
+    private const string CacheVersion = "evidence-v7:";
     private readonly IPdfOcrEngine? _ocr;
     public Func<string, CancellationToken, Task<SourceCheckResult>>? CollectSourcesAsync { get; set; }
     private readonly SemaphoreSlim _sourceGate = new(ProcessingParallelism.Current.SourceWorkers, ProcessingParallelism.Current.SourceWorkers);

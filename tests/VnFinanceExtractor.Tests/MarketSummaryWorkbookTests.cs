@@ -30,7 +30,7 @@ public class MarketSummaryWorkbookTests
             XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
             XDocument Read(string entry) { using var stream = zip.GetEntry(entry)!.Open(); return XDocument.Load(stream); }
             var workbook = Read("xl/workbook.xml");
-            Assert.Equal(new[] { "Tong hop Quy", "Tong hop Nam", "Lich su BCTC", "Cong thuc va huong dan", "Nguon tung o" },
+            Assert.Equal(new[] { "Tong hop Quy", "Tong hop Nam", "Lich su BCTC", "Cong thuc va huong dan", "Nguon tung o", "Doi chieu bat thuong", "Phan tich chuyen nganh" },
                 workbook.Descendants(ns + "sheet").Select(s => (string)s.Attribute("name")!).ToArray());
             string[] shared = zip.GetEntry("xl/sharedStrings.xml") == null ? [] : Read("xl/sharedStrings.xml")
                 .Descendants(ns + "si").Select(si => string.Concat(si.Descendants(ns + "t").Select(t => t.Value))).ToArray();
@@ -45,6 +45,10 @@ public class MarketSummaryWorkbookTests
                 Assert.Equal("STT", headers[0]);
                 Assert.Equal("Mã CP", headers[1]);
                 Assert.Contains("ĐVT CĐKT", headers);
+                Assert.Contains("Mẫu CĐKT", headers);
+                Assert.Contains("Phạm vi KQKD", headers);
+                Assert.Contains("Kết quả đối chiếu tự động", headers);
+                Assert.Contains("Ô chưa xác minh", headers);
                 Assert.Contains("Chi phí lãi vay", headers);
                 Assert.Contains("ROA năm trên TS bình quân (%)", headers);
                 Assert.Contains("ROE DuPont năm (%)", headers);

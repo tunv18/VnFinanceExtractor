@@ -5,6 +5,7 @@ namespace VnFinanceExtractor.Core.Domain;
 /// <summary>Fields actually extracted from a PDF; absent fields are not financial zeroes.</summary>
 public sealed class StatementEvidence
 {
+    public FinancialReportingFamily ReportingFamily { get; set; } = FinancialReportingFamily.Unknown;
     public string ExtractionVersion { get; set; } = "legacy";
     public Dictionary<string, string> FieldCodes { get; set; } = [];
     public HashSet<string> Fields { get; set; } = [];

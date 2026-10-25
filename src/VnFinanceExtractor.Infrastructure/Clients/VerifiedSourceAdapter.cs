@@ -24,13 +24,14 @@ public static class VerifiedSourceAdapter
                 System.Globalization.CultureInfo.InvariantCulture, out decimal multiplier) && multiplier > 0
             && Text("scope") is "Hợp nhất" or "Riêng lẻ")
         {
-            foreach (var definition in FinancialFieldCatalog.Fields)
+            foreach (var definition in FinancialFieldCatalog.Fields.Concat(SectorFinancialCatalog.Fields.Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label))))
             {
                 if (!root.TryGetProperty(definition.Field, out var amount) || amount.ValueKind != JsonValueKind.Number || !amount.TryGetDecimal(out decimal value)) continue;
                 string basis = definition.Statement == "BS" ? "Cuối kỳ" : Text("periodBasis");
                 if (definition.Statement != "BS" && (quarter == 0 ? basis != "Năm" : basis is not ("Quý đơn lẻ" or "Lũy kế"))) continue;
                 yield return new(ticker, year, quarter, definition.Field, value, Text("unit"), multiplier,
-                    Text("scope"), basis, provider, url, DateTime.UtcNow, true);
+                    Text("scope"), basis, provider, url, DateTime.UtcNow, true,
+                    ReportingFamily: Enum.TryParse<FinancialReportingFamily>(Text("reportingFamily"), true, out var family) ? family : FinancialReportingFamily.Unknown);
             }
         }
         foreach (var child in root.EnumerateObject().Where(x => x.Value.ValueKind is JsonValueKind.Array or JsonValueKind.Object))
