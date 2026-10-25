@@ -46,3 +46,14 @@ Tiện ích `Sửa trang OCR…`: chọn PDF gốc hoặc kỳ đang xem, nhập
 Ý kiến kiểm toán/soát xét cũng được đọc khi OCR; không còn bỏ qua như luồng OCR cũ. Giữ nguyên trang báo cáo kiểm toán trong sheet nguồn; trích đoạn/kết luận và nhấn mạnh không bị cắt cứng 8/4 dòng. Nội dung OCR được đánh dấu cần đối chiếu. Phân loại kết luận soát xét riêng và sửa nhầm từ UNQUALIFIED thành QUALIFIED.
 
 Kiểm tra cú pháp C# bằng tree-sitter trên toàn bộ src/tests (không biên dịch) đã qua; các kiểm tra XAML/SQL được chạy lại sau merge.
+
+## Kiểm tra nút bấm và lượt rà cuối
+
+- Script `python scripts/check_ui_wiring.py`: 67 event bindings có handler, names không trùng ngoài template, tải full được ẩn/khóa, có lựa chọn Tất cả.
+- Tree-sitter: 44 file C# src/tests parse được về cú pháp; không phải kiểm tra type/build/runtime.
+- SQL tổng hợp và các bộ lọc year/ticker/pdfOnly chạy trên production schema rỗng. Không sinh số liệu tài chính mẫu.
+- Sửa thoát im lặng khi bận/thiếu dữ liệu, bắt lỗi mở thư mục/Excel và nhập tay, dùng pipeline master/Desktop chung cho nút mở tổng hợp.
+- Nút Dừng hủy được watcher sweep đang OCR. File lỗi không bị lấy ra khỏi hàng đợi như đã hoàn tất. Mark master dirty trước lưu và giữ revision để không mất lượt cập nhật khi OCR và xuất master cùng chạy hoặc bị hủy.
+- Giữ 0 thật khác ô thiếu, bỏ fallback mặc định đơn vị và công thức ROE/ROA ngoài bộ canonical.
+- Dọn PDF chỉ xét đúng source receipt đầy đủ, basis stamp hiện tại, workbook/JSON còn tồn tại, và SHA-256 khớp snapshot. Chặn dọn khi tác vụ đang chạy, bỏ tuyên bố an toàn 100% cho file thiếu/OCR chưa xác minh. Giữ 4 quý theo kỳ báo cáo, không theo mtime.
+- Chưa chạy ứng dụng/bấm nút thực tế trên Windows, chưa chạy unit tests .NET, chưa benchmark 20 GB. Các giới hạn nguồn SSI/VCI/VNDIRECT nêu trên vẫn áp dụng.

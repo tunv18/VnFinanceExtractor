@@ -71,6 +71,7 @@ public class PdfDigitalizer
     }
     public IProgress<string>? OcrProgress { get; set; }
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _periodGates = new(StringComparer.OrdinalIgnoreCase);
+    private int _dataRevision;
     private readonly SemaphoreSlim _masterGate = new(1, 1);
     private readonly PdfFinancialParser _parser;
     private readonly Lazy<Task<string>> _databaseIdentity;
@@ -318,6 +319,7 @@ public class PdfDigitalizer
             if (existing.Source.Equals(sourceFile, StringComparison.OrdinalIgnoreCase)) preferred = true;
             if (preferred)
             {
+                MarkMasterDirty();
                 if (parsed.BalanceSheet != null) await _database.SaveBalanceSheetAsync(parsed.BalanceSheet, sourceFile);
                 if (parsed.IncomeStatement != null) await _database.SaveIncomeStatementAsync(parsed.IncomeStatement, sourceFile);
                 if (parsed.CashFlowStatement != null) await _database.SaveCashFlowAsync(parsed.CashFlowStatement, sourceFile);
@@ -337,6 +339,7 @@ public class PdfDigitalizer
             // A PDF containing only IS/CF must still be saved when the preferred balance PDF lacks those tables.
             if (!preferred && incomingScope == existing.Scope && incomingScope is "Hợp nhất" or "Riêng lẻ")
             {
+                MarkMasterDirty();
                 var saved = await _database.GetReportBatchAsync(result.Ticker);
                 if (parsed.IncomeStatement?.Evidence.Fields.Count > 0 && !saved.IncomeStatements.Any(x => x.Year == result.Period.Year && x.Quarter == result.Period.Quarter && x.Evidence.Fields.Count > 0))
                     await _database.SaveIncomeStatementAsync(parsed.IncomeStatement, sourceFile);
@@ -419,12 +422,23 @@ public class PdfDigitalizer
         return rank;
     }
 
+    private void MarkMasterDirty()
+    {
+        Interlocked.Increment(ref _dataRevision);
+        lock (_manifestLock)
+        {
+            Directory.CreateDirectory(_storageConfig.ExtractedDirectory);
+            File.WriteAllText(Path.Combine(_storageConfig.ExtractedDirectory, "master_refresh_pending.txt"), "master|" + DateTime.UtcNow.ToString("O"));
+        }
+    }
+
     public async Task<bool> RefreshMasterWorkbookAsync(CancellationToken ct = default, bool retryPendingOnly = false)
     {
         await _masterGate.WaitAsync(ct);
         string pending = Path.Combine(_storageConfig.ExtractedDirectory, "master_refresh_pending.txt");
         string sourceFile = Path.Combine(_storageConfig.ExtractedDirectory, "BCTC_TongHop_ToanDanhMuc.xlsx");
         string stage = "master";
+        int revision = Volatile.Read(ref _dataRevision);
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -448,7 +462,11 @@ public class PdfDigitalizer
                     File.Copy(sourceFile, staging, true); File.Move(staging, desktopFile, true);
                 }
             }
-            if (File.Exists(pending)) File.Delete(pending);
+            lock (_manifestLock)
+            {
+                if (revision == Volatile.Read(ref _dataRevision)) { if (File.Exists(pending)) File.Delete(pending); }
+                else File.WriteAllText(pending, "master|" + DateTime.UtcNow.ToString("O"));
+            }
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -1166,6 +1166,25 @@ public class SqliteDatabase
         return periods;
     }
 
+    public async Task<Dictionary<string, string>> GetDeletablePdfSourcesAsync()
+    {
+        using var connection = await CreateOpenConnectionAsync(); using var command = connection.CreateCommand();
+        command.CommandText = "SELECT p.source_file,p.workbook_path,p.snapshot_path,p.basis_stamp," + PeriodStamp
+            + " FROM pdf_digitalizations p " + PeriodStampJoins
+            + " WHERE p.is_complete=1 AND p.parser_version IN ('evidence-v5:','evidence-v6:') AND p.source_file=b.source_file;";
+        using var reader = await command.ExecuteReaderAsync();
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        while (await reader.ReadAsync())
+        {
+            if (reader.GetString(3) != reader.GetString(4)) continue;
+            string workbook = Path.GetFullPath(reader.GetString(1), Path.GetDirectoryName(DatabasePath)!);
+            string snapshot = Path.GetFullPath(reader.GetString(2), Path.GetDirectoryName(DatabasePath)!);
+            if (File.Exists(workbook) && new FileInfo(workbook).Length > 0 && File.Exists(snapshot) && new FileInfo(snapshot).Length > 0)
+                files[Path.GetFullPath(reader.GetString(0))] = snapshot;
+        }
+        return files;
+    }
+
     public async Task<Dictionary<string, int>> GetStatsAsync()
     {
         var stats = new Dictionary<string, int>();

@@ -415,7 +415,7 @@
                                         <Separator Margin="6,6" Background="{StaticResource LineBrush}"/>
 
                                         <!-- Nút tải full dữ liệu được ẩn an toàn bên dưới menu này để tránh ấn nhầm -->
-                                        <Button x:Name="BtnDownloadFull" Style="{StaticResource GhostBtn}" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="0" Click="BtnDownloadFull_Click">
+                                        <Button x:Name="BtnDownloadFull" Visibility="Collapsed" IsEnabled="False" IsTabStop="False" Style="{StaticResource GhostBtn}" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="0" Click="BtnDownloadFull_Click">
                                             <StackPanel>
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="⚠️" Foreground="{StaticResource Rose}" FontWeight="Bold" Margin="0,0,8,0"/>

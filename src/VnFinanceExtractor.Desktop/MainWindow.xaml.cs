@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Globalization;
 using System.Net.Http;
+using System.Text.Json;
 using System.Windows.Input;
 using System.Windows;
 using System.Windows.Controls;
@@ -32,6 +33,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _autoTimer;
     private DispatcherTimer? _pdfTimer;
     private bool _pdfSweepBusy;
+    private CancellationTokenSource? _pdfSweepCts;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _pendingPdfs = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FileSystemWatcher> _pdfWatchers = [];
     private bool _watcherReconcileNeeded;
@@ -229,7 +231,9 @@ public partial class MainWindow : Window
 
     private void SelectTickerInCombo(string ticker)
     {
-        CboTicker.SelectedItem = _tickers.Contains(ticker) ? ticker : _tickers.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(ticker)) return;
+        if (!CboTicker.Items.Contains(ticker)) CboTicker.Items.Add(ticker);
+        CboTicker.SelectedItem = ticker;
     }
 
     private string SelectedTicker =>
@@ -498,7 +502,7 @@ public partial class MainWindow : Window
             SetStatus($"Đã xuất {snapshot.Length} kết quả bộ lọc: {dialog.FileName}");
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) { Log($"[Xuất bộ lọc] {ex.Message}"); }
+        catch (Exception ex) { SetStatus("Không xuất được bộ lọc: " + ex.Message); Log(TxtStatus.Text); }
     }
 
     private bool IncludeRatio(string key) => _ratioGroup switch
@@ -606,19 +610,20 @@ public partial class MainWindow : Window
             finally { _pdfSweepBusy = false; }
             return;
         }
-        _pdfSweepBusy = true;
+        _pdfSweepBusy = true; SetBusy(true);
+        _pdfSweepCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         try
         {
             _watcherReconcileNeeded = false;
-            var result = await Task.Run(() => _digitalizer.ProcessAllDownloadsAsync(_lifetime.Token, files: reconcile ? null : pending.Select(x => x.Key)));
+            var result = await Task.Run(() => _digitalizer.ProcessAllDownloadsAsync(_pdfSweepCts.Token, files: reconcile ? null : pending.Select(x => x.Key)));
             foreach (var file in pending)
-                if (_pendingPdfs.TryGetValue(file.Key, out var latest) && latest == file.Value) _pendingPdfs.TryRemove(file.Key, out _);
+                if (result.FailedCount == 0 && (_pendingPdfs.TryGetValue(file.Key, out var latest) && latest == file.Value)) _pendingPdfs.TryRemove(file.Key, out _);
             if (result.DigitalizedCount > 0 || result.ScannedCount > 0 || result.FailedCount > 0)
             { Log(result.Message); await RefreshAfterDigitalizeAsync(SelectedTicker); }
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_pdfSweepCts.IsCancellationRequested) { SetStatus("Đã dừng số hóa PDF mới; giữ checkpoint."); }
         catch (Exception ex) { _watcherReconcileNeeded = true; Log($"[Quét PDF mới] {ex.Message}"); }
-        finally { _pdfSweepBusy = false; }
+        finally { _pdfSweepCts.Dispose(); _pdfSweepCts = null; _pdfSweepBusy = false; SetBusy(false); }
     }
 
     private async Task RunSeasonalAutoSyncAsync(bool manual)
@@ -717,7 +722,7 @@ public partial class MainWindow : Window
 
     private async Task RunDownloadAsync(DownloadPreset preset, string mode, string startMessage, IEnumerable<string>? customTickers = null)
     {
-        if (_isBusy) return;
+        if (_isBusy || _pdfSweepBusy) { SetStatus("Đang có tác vụ. Bấm Dừng hoặc chờ hoàn tất trước khi tải."); return; }
 
         var targetList = customTickers?.Select(t => t.Trim().ToUpperInvariant()).Distinct().ToList();
         if (targetList == null || targetList.Count == 0)
@@ -890,9 +895,11 @@ public partial class MainWindow : Window
 
     private void BtnStop_Click(object sender, RoutedEventArgs e)
     {
-        _downloadCts?.Cancel();
+        var cancel = _downloadCts ?? _pdfSweepCts;
+        if (cancel == null) { SetStatus("Không có tác vụ tải/số hóa cần dừng."); return; }
+        cancel.Cancel();
         ClearResumeState();
-        SetStatus("Đang dừng tiến trình tải...");
+        SetStatus("Đang dừng tải/số hóa; giữ các kết quả và checkpoint đã lưu.");
     }
 
     private void SetBusy(bool busy)
@@ -900,7 +907,7 @@ public partial class MainWindow : Window
         BtnDownloadRecent.IsEnabled = !busy;
         ToggleDownloadOptions.IsEnabled = !busy;
         BtnDownloadCustom.IsEnabled = !busy;
-        BtnDownloadFull.IsEnabled = !busy;
+        BtnDownloadFull.IsEnabled = false;
         BtnStop.IsEnabled = busy;
     }
 
@@ -938,7 +945,7 @@ public partial class MainWindow : Window
 
     private async Task LoadTickerAsync(string ticker)
     {
-        if (string.IsNullOrEmpty(ticker)) return;
+        if (string.IsNullOrEmpty(ticker)) { SetStatus("Chọn một mã để nạp dữ liệu."); return; }
         int version = ++_loadVersion;
 
         try
@@ -1409,7 +1416,8 @@ public partial class MainWindow : Window
 
         if (File.Exists(excelPath))
         {
-            Process.Start(new ProcessStartInfo(excelPath) { UseShellExecute = true });
+            try { Process.Start(new ProcessStartInfo(excelPath) { UseShellExecute = true }); }
+            catch (Exception ex) { SetStatus("Không mở được Excel: " + ex.Message); Log(TxtStatus.Text); }
         }
         else
         {
@@ -1630,7 +1638,7 @@ public partial class MainWindow : Window
 
     private async void BtnDigitalizeFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy || _pdfSweepBusy) return;
+        if (_isBusy || _pdfSweepBusy) { SetStatus("Đang có tác vụ chạy. Bấm Dừng hoặc chờ hoàn tất trước khi quét thư mục."); return; }
         _isBusy = true; SetBusy(true);
         _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         try
@@ -1762,7 +1770,7 @@ public partial class MainWindow : Window
         _isBusy = true; SetBusy(true);
         bool accepted;
         try { accepted = dialog.ShowDialog() == true && dialog.Saved; }
-        catch { _isBusy = false; SetBusy(false); throw; }
+        catch (Exception ex) { _isBusy = false; SetBusy(false); SetStatus("Không mở được nhập tay: " + ex.Message); Log(TxtStatus.Text); return; }
         if (!accepted) { _isBusy = false; SetBusy(false); return; }
         try
         {
@@ -1807,7 +1815,7 @@ public partial class MainWindow : Window
             var batch = await _database.GetReportBatchAsync(ticker);
             if (batch.PeriodCount == 0)
             {
-                Log($"[Xuất Excel] Mã {ticker} chưa có dữ liệu.");
+                SetStatus($"Mã {ticker} chưa có dữ liệu để xuất Excel."); Log(TxtStatus.Text);
                 return;
             }
 
@@ -1821,7 +1829,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Log($"[Lỗi xuất Excel] {ex.Message}");
+            SetStatus("Không xuất được Excel: " + ex.Message); Log(TxtStatus.Text);
         }
     }
 
@@ -1833,7 +1841,7 @@ public partial class MainWindow : Window
             var batch = await _database.GetReportBatchAsync(ticker);
             if (batch.PeriodCount == 0)
             {
-                Log($"[Xuất CSV] Mã {ticker} chưa có dữ liệu.");
+                SetStatus($"Mã {ticker} chưa có dữ liệu để xuất CSV."); Log(TxtStatus.Text);
                 return;
             }
 
@@ -1846,7 +1854,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Log($"[Lỗi xuất CSV] {ex.Message}");
+            SetStatus("Không xuất được CSV: " + ex.Message); Log(TxtStatus.Text);
         }
     }
 
@@ -1858,7 +1866,7 @@ public partial class MainWindow : Window
             var batch = await _database.GetReportBatchAsync(ticker);
             if (batch.PeriodCount == 0)
             {
-                Log($"[Xuất JSON] Mã {ticker} chưa có dữ liệu.");
+                SetStatus($"Mã {ticker} chưa có dữ liệu để xuất JSON."); Log(TxtStatus.Text);
                 return;
             }
 
@@ -1871,7 +1879,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Log($"[Lỗi xuất JSON] {ex.Message}");
+            SetStatus("Không xuất được JSON: " + ex.Message); Log(TxtStatus.Text);
         }
     }
 
@@ -1879,38 +1887,16 @@ public partial class MainWindow : Window
     {
         try
         {
-            string dir = _storage.ExtractedDirectory;
-            Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, "BCTC_TongHop_ToanDanhMuc.xlsx");
-
-            var allowed = _tickers.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var rows = (await _database.GetMarketSummaryItemsAsync()).Where(m => allowed.Contains(m.Ticker)).ToList();
-            if (rows.Count == 0)
-            {
-                rows = await _database.GetMarketSummaryItemsAsync();
-            }
-
-            if (rows.Count == 0)
-            {
-                MessageBox.Show("Chưa có dữ liệu BCTC nào được số hóa để xuất Excel tổng hợp.\nVui lòng bấm 'Cập nhật BCTC' để tải và số hóa báo cáo.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            SetStatus("Đang xuất file Excel tổng hợp toàn bộ danh mục...");
-            await DataExporter.ExportMarketSummaryWorkbookAsync(rows, path);
-            Log($"[Xuất tổng hợp] {rows.Select(m => m.Ticker).Distinct().Count():N0} mã / {rows.Count:N0} kỳ → {path}");
-            SetStatus($"Đã xuất Excel tổng hợp ({rows.Count:N0} dòng kỳ). Đang mở file...");
-
-            if (File.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            }
+            SetStatus("Đang cập nhật Excel tổng hợp…");
+            if (!await _digitalizer.RefreshMasterWorkbookAsync(_lifetime.Token))
+            { SetStatus("Chưa ghi được Excel tổng hợp. Đóng file đang mở để phần mềm thử lại; dữ liệu SQLite vẫn giữ nguyên."); return; }
+            string path = Path.Combine(_storage.ExtractedDirectory, "BCTC_TongHop_ToanDanhMuc.xlsx");
+            if (!File.Exists(path)) { SetStatus("Chưa có file tổng hợp. Hãy số hóa hoặc bổ sung BCTC trước."); return; }
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            SetStatus("Đã cập nhật và mở Excel tổng hợp; bản Desktop được đồng bộ cùng lượt.");
         }
-        catch (Exception ex)
-        {
-            Log($"[Lỗi xuất/mở tổng hợp Excel] {ex.Message}");
-            MessageBox.Show($"Không thể mở file Excel tổng hợp: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { SetStatus("Không mở được Excel tổng hợp: " + ex.Message); Log(TxtStatus.Text); }
     }
 
     private async Task RefreshWatchlistStatsAsync()
@@ -2025,93 +2011,42 @@ public partial class MainWindow : Window
 
     private async void BtnCleanDownloads_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy || _pdfSweepBusy) { SetStatus("Dừng tác vụ đang chạy trước khi dọn PDF."); return; }
+        _isBusy = true; SetBusy(true);
         try
         {
-            if (!Directory.Exists(_storage.DownloadsDirectory))
+            var eligible = await _database.GetDeletablePdfSourcesAsync();
+            var files = _storage.EnumeratePdfFiles().Where(p => eligible.ContainsKey(Path.GetFullPath(p))).ToList();
+            if (ChkKeepRecentPdfs?.IsChecked == true)
             {
-                MessageBox.Show("Thư mục download hiện không có tệp nào.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                var keep = files.Select(path => { var m = new PdfExtractionResult(); PdfFinancialParser.DetectMetadataFromFileName(path, m); return (Path: path, Meta: m); })
+                    .Where(x => x.Meta.DetectedQuarter > 0).GroupBy(x => x.Meta.DetectedTicker)
+                    .SelectMany(g => g.OrderByDescending(x => new ReportPeriod(x.Meta.DetectedYear, x.Meta.DetectedQuarter).SortKey).Take(4))
+                    .Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                files.RemoveAll(keep.Contains);
             }
-
-            var pdfFiles = Directory.EnumerateFiles(_storage.DownloadsDirectory, "*.pdf", SearchOption.AllDirectories).ToList();
-            if (pdfFiles.Count == 0)
+            if (files.Count == 0) { MessageBox.Show(this, "Chưa có PDF đủ điều kiện dọn: phải số hóa đầy đủ, xác minh và có workbook/JSON tương ứng. Các file thiếu hoặc OCR chờ xác minh được giữ lại.", "Dọn PDF"); return; }
+            if (MessageBox.Show(this, $"Dọn {files.Count} PDF có bản số hóa đủ điều kiện? Nội dung file sẽ được kiểm tra khớp SHA-256 trong snapshot trước khi xóa. File thiếu dữ liệu được giữ lại.",
+                "Xác nhận dọn PDF", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            int deleted = 0, skipped = 0;
+            foreach (var path in files)
             {
-                MessageBox.Show("Thư mục download hiện không có tệp PDF nào.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                try
+                {
+                    using var snapshot = JsonDocument.Parse(await File.ReadAllTextAsync(eligible[Path.GetFullPath(path)]));
+                    if (!snapshot.RootElement.TryGetProperty("SourceSha256", out var expected)) { skipped++; continue; }
+                    await using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
+                    string hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(source)).ToLowerInvariant();
+                    if (!hash.Equals(expected.GetString(), StringComparison.OrdinalIgnoreCase)) { skipped++; continue; }
+                    source.Close(); File.Delete(path); deleted++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { skipped++; Log("[Giữ PDF] " + ex.Message); }
             }
-
-            long totalBytes = pdfFiles.Sum(f => {
-                try { return new FileInfo(f).Length; }
-                catch { return 0L; }
-            });
-            double mb = Math.Round((double)totalBytes / (1024 * 1024), 1);
-            string sizeStr = mb >= 1024 ? $"{mb / 1024:N2} GB" : $"{mb:N1} MB";
-
-            bool keepRecent = ChkKeepRecentPdfs?.IsChecked == true;
-            string confirmMsg = keepRecent
-                ? $"Dọn dẹp các tệp PDF cũ, GIỮ LẠI 4 quý gần nhất của mỗi mã?\n\n" +
-                  $"• Tổng dung lượng PDF hiện tại: {sizeStr} ({pdfFiles.Count:N0} file).\n" +
-                  "• Toàn bộ số liệu đã số hóa vẫn được lưu an toàn trong CSDL SQLite và Excel.\n" +
-                  "• Thao tác này sẽ giải phóng phần lớn dung lượng ổ cứng."
-                : $"XÓA TOÀN BỘ {pdfFiles.Count:N0} tệp PDF ({sizeStr}) trong thư mục tải về?\n\n" +
-                  "• LƯU Ý: Toàn bộ số liệu BCTC đã được số hóa và lưu an toàn 100% trong CSDL SQLite và các tệp Excel.\n" +
-                  $"• Việc xóa PDF gốc sẽ giải phóng ngay lập tức {sizeStr} ổ cứng mà KHÔNG làm mất bất kỳ số liệu nào đã trích xuất.\n" +
-                  "• Bạn có thể tải lại file PDF gốc bất cứ lúc nào nếu cần đối chiếu con dấu/chữ ký.";
-
-            var confirm = MessageBox.Show(confirmMsg, "Xác nhận giải phóng ổ cứng", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
-
-            int deleted = 0;
-            long freedBytes = 0;
-            await Task.Run(() =>
-            {
-                if (keepRecent)
-                {
-                    var groups = pdfFiles.GroupBy(f => Path.GetDirectoryName(f) ?? "");
-                    foreach (var g in groups)
-                    {
-                        var ordered = g.Select(p => new FileInfo(p)).OrderByDescending(fi => fi.LastWriteTimeUtc).ToList();
-                        foreach (var fi in ordered.Skip(4))
-                        {
-                            try
-                            {
-                                freedBytes += fi.Length;
-                                fi.Delete();
-                                deleted++;
-                            }
-                            catch { }
-                        }
-                    }
-                }
-                else
-                {
-                    foreach (var f in pdfFiles)
-                    {
-                        try
-                        {
-                            var fi = new FileInfo(f);
-                            freedBytes += fi.Length;
-                            fi.Delete();
-                            deleted++;
-                        }
-                        catch { }
-                    }
-                }
-            });
-
-            double freedMb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-            string freedStr = freedMb >= 1024 ? $"{freedMb / 1024:N2} GB" : $"{freedMb:N1} MB";
-
-            Log($"[Dọn dẹp] Đã xóa {deleted:N0} tệp PDF gốc, giải phóng thành công {freedStr} ổ cứng.");
-            SetStatus($"Đã xóa {deleted:N0} tệp PDF, giải phóng thành công {freedStr} ổ cứng.");
-            RefreshStorageSizeInfo();
-            await RefreshWatchlistStatsAsync();
-            MessageBox.Show($"Đã dọn dẹp thành công {deleted:N0} tệp PDF!\nĐã giải phóng: {freedStr} ổ cứng.", "Hoàn tất", MessageBoxButton.OK, MessageBoxImage.Information);
+            SetStatus($"Đã dọn {deleted} PDF, giữ lại {skipped} file không khớp/chưa kiểm tra được."); Log(TxtStatus.Text);
+            RefreshStorageSizeInfo(); await LoadDigitalizedTickersSummaryAsync();
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Lỗi dọn dẹp: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        catch (Exception ex) { SetStatus("Không dọn được PDF: " + ex.Message); Log(TxtStatus.Text); }
+        finally { _isBusy = false; SetBusy(false); }
     }
 
     private void BtnRefreshStorageSize_Click(object sender, RoutedEventArgs e)
@@ -2124,8 +2059,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (Directory.Exists(_storage.DownloadsDirectory))
-                Process.Start(new ProcessStartInfo("explorer.exe", _storage.DownloadsDirectory) { UseShellExecute = true });
+            Directory.CreateDirectory(_storage.DownloadsDirectory);
+            Process.Start(new ProcessStartInfo(_storage.DownloadsDirectory) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -2135,8 +2070,8 @@ public partial class MainWindow : Window
 
     private void BtnOpenDataDir_Click(object sender, RoutedEventArgs e)
     {
-        Directory.CreateDirectory(_storage.BaseDirectory);
-        Process.Start(new ProcessStartInfo("explorer.exe", _storage.BaseDirectory) { UseShellExecute = true });
+        try { Directory.CreateDirectory(_storage.BaseDirectory); Process.Start(new ProcessStartInfo(_storage.BaseDirectory) { UseShellExecute = true }); }
+        catch (Exception ex) { SetStatus("Không mở được thư mục dữ liệu: " + ex.Message); Log(TxtStatus.Text); }
     }
 
     private void BtnClearLogs_Click(object sender, RoutedEventArgs e)
