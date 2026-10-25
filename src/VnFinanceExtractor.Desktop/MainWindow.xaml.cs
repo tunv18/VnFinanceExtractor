@@ -90,6 +90,7 @@ public partial class MainWindow : Window
         _reportHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         _reportHttp.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "*/*");
         _automatic = new AutomaticReportService(_storage, _database, _digitalizer, new PublicReportPdfSource(_reportHttp));
+        _automatic.LiveProgress = new Progress<AutomaticReportProgress>(ApplyLiveDownloadProgress);
         _downloader = new ReportBatchDownloader(new VnStockApiClient(_database), _database, _storage, _digitalizer);
 
         Loaded += MainWindow_Loaded;
@@ -717,6 +718,19 @@ public partial class MainWindow : Window
         await RunDownloadAsync(DownloadPreset.FullHistory, "MANUAL", "Đang tải toàn bộ lịch sử BCTC từ 2009 cho toàn bộ danh mục...");
     }
 
+    private long _lastDownloadProgressSequence;
+    private void ApplyLiveDownloadProgress(AutomaticReportProgress update)
+    {
+        if (update.Sequence <= _lastDownloadProgressSequence) return;
+        _lastDownloadProgressSequence = update.Sequence;
+        int have = update.Existing + update.AvailableFiles;
+        int known = update.Existing + update.FoundFiles;
+        ProgressDownload.IsIndeterminate = !update.DiscoveryComplete;
+        ProgressDownload.Value = known == 0 ? 0 : Math.Min(100, 100d * have / known);
+        TxtDownloadStats.Text = $"Đã có {have:N0}/{known:N0} BCTC{(update.DiscoveryComplete ? "" : " (đang tìm tổng số)")} · số hóa mới {update.Digitized:N0} · lỗi {update.FailedTickers:N0} mã";
+        TxtProgressDetail.Text = $"{update.Status} · Mục tiêu {update.TargetPeriods:N0} kỳ · PDF cũ đã kiểm tra {update.LocalProcessed:N0}/{update.LocalTotal:N0}.";
+    }
+
     private async void BtnDownloadRecent_Click(object sender, RoutedEventArgs e) =>
         await RunDownloadAsync(DownloadPreset.Recent8QAnd5Y, "MANUAL", "Đang cập nhật BCTC 8 quý và 5 năm gần nhất cho toàn bộ danh mục...");
 
@@ -757,21 +771,12 @@ public partial class MainWindow : Window
         {
             var progress = new Progress<(int Downloaded, int Total, string Status)>(update =>
         {
-            int current = update.Downloaded;
-            int total = update.Total;
-            int pct = total > 0 ? Math.Min(100, (int)((double)current / total * 100)) : 0;
-            ProgressDownload.Value = pct;
-            TxtProgressDetail.Text = update.Status;
-            TxtDownloadStats.Text = $"Đã tải: {current} / {total} file ({pct}%)";
-            SetStatus($"{update.Status} — Đã tải: {current}/{total} ({pct}%)");
+            SetStatus(update.Status);
         });
         var result = await _automatic.RunAsync(FilingCalendar.VietnamNow, preset, targetList, progress, _downloadCts.Token);
-            ProgressDownload.Value = 100;
+            ProgressDownload.IsIndeterminate = false;
             string errNote = result.FailedTickers > 0 ? $" · {result.FailedTickers} mã gặp lỗi tải/số hóa" : "";
             TxtProgressDetail.Text = $"Đã kiểm tra {result.CheckedTickers} mã · tải {result.DownloadedFiles} PDF · số hóa {result.ConvertedFiles} tệp ({result.CompleteFiles} đủ mô hình, {result.PartialFiles} cần đối chiếu) · còn {result.PendingPdfFiles} PDF chưa lấy được{errNote}.";
-            TxtDownloadStats.Text = result.FailedTickers > 0
-                ? $"✓ {result.DownloadedFiles:N0} PDF · ⚠ {result.FailedTickers:N0} mã lỗi"
-                : $"✓ {result.DownloadedFiles:N0} PDF tải về";
             foreach (var note in result.Messages.Take(20)) Log(note);
             _lastSyncAt = FilingCalendar.VietnamNow;
             TxtLastSync.Text = $"Lần tải gần nhất: {_lastSyncAt:dd/MM/yyyy HH:mm}";
@@ -909,6 +914,7 @@ public partial class MainWindow : Window
         BtnDownloadCustom.IsEnabled = !busy;
         BtnDownloadFull.IsEnabled = false;
         BtnStop.IsEnabled = busy;
+        if (!busy) ProgressDownload.IsIndeterminate = false;
     }
 
     private async Task RefreshAfterDownloadAsync()

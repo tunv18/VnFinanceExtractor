@@ -57,3 +57,11 @@ Kiểm tra cú pháp C# bằng tree-sitter trên toàn bộ src/tests (không bi
 - Giữ 0 thật khác ô thiếu, bỏ fallback mặc định đơn vị và công thức ROE/ROA ngoài bộ canonical.
 - Dọn PDF chỉ xét đúng source receipt đầy đủ, basis stamp hiện tại, workbook/JSON còn tồn tại, và SHA-256 khớp snapshot. Chặn dọn khi tác vụ đang chạy, bỏ tuyên bố an toàn 100% cho file thiếu/OCR chưa xác minh. Giữ 4 quý theo kỳ báo cáo, không theo mtime.
 - Chưa chạy ứng dụng/bấm nút thực tế trên Windows, chưa chạy unit tests .NET, chưa benchmark 20 GB. Các giới hạn nguồn SSI/VCI/VNDIRECT nêu trên vẫn áp dụng.
+
+## Tiến độ trực tiếp và tải tiếp khi bị ngắt
+
+- Dòng số đếm xuất hiện ngay dưới cụm nút Cập nhật, cập nhật theo discovery, file nhận xong, OCR từng file và byte đang truyền (tối đa khoảng 4 lần/giây/file).
+- Hiện `Đã có X/Y BCTC`, số hóa, lỗi; Y là số đã có/lưu trữ và số PDF thực sự tìm được, ghi rõ khi vẫn đang tìm tổng số. Mục tiêu kỳ 8 quý/5 năm hiển thị riêng. Không báo tải đủ 100% theo tổng ước lượng khi còn kỳ chưa tìm được nguồn.
+- Hàng đợi là đường dẫn trên đĩa, không giữ nội dung PDF. Dung lượng hàng đợi theo số kỳ trong kế hoạch, tránh OCR chặn toàn bộ tải mạng sau 8 file như trước. Giữ tối đa 6 mã tải song song, không tạo nhiều kết nối cho từng PDF kiểu IDM.
+- `.part` và metadata được giữ khi hủy/mất mạng. Lượt sau bỏ qua PDF hoàn tất, tiếp tục byte còn thiếu với Range + If-Range khi có strong ETag hoặc Last-Modified. Khi server trả 200/đổi file thì truncate riêng file đó, không append sai. Kiểm tra Content-Range, giới hạn chiều dài và header/EOF PDF trước khi đổi tên. Không nối hai mirror CDN có validator khác nhau. Không có validator đáng tin cậy thì không thể tải nối an toàn, phải tải lại riêng file dở.
+- Thêm test Range 206 và server bỏ qua Range trả 200 trên bytes PDF thật qua `VNFINANCE_TEST_RESUME_PDF`. Chưa chạy tests .NET theo yêu cầu không biên dịch.

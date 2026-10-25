@@ -140,7 +140,7 @@ public class PdfDigitalizer
 
     /// <summary>Quét toàn bộ thư mục tải về và số hóa các PDF chưa được xử lý.</summary>
     public async Task<PdfDigitalizeResult> ProcessAllDownloadsAsync(CancellationToken cancellationToken = default,
-        bool refreshMaster = true, IProgress<(int Processed, string Status)>? progress = null, IEnumerable<string>? files = null)
+        bool refreshMaster = true, IProgress<(int Processed, string Status)>? progress = null, IEnumerable<string>? files = null, IProgress<PdfDigitalizeResult>? fileProgress = null)
     {
         await _sweepGate.WaitAsync(cancellationToken);
         var watch = Stopwatch.StartNew();
@@ -154,6 +154,7 @@ public class PdfDigitalizer
                 try
                 {
                     var result = await DigitalizeFileInternalAsync(pdf, token, saveManifest: false);
+                    fileProgress?.Report(result);
                     if (result.IsCached) Interlocked.Increment(ref cached);
                     else if (result.IsDigitalized)
                     { Interlocked.Increment(ref digitalized); if (result.IsComplete) Interlocked.Increment(ref complete); else Interlocked.Increment(ref partial); }

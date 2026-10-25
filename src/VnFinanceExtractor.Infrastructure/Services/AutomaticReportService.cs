@@ -8,6 +8,9 @@ using VnFinanceExtractor.Infrastructure.Storage;
 
 namespace VnFinanceExtractor.Infrastructure.Services;
 
+public sealed record AutomaticReportProgress(long Sequence, int Existing, int FoundFiles, int AvailableFiles, int Downloaded,
+    int Digitized, int LocalProcessed, int LocalTotal, int FailedTickers, int TargetPeriods, bool DiscoveryComplete, string Status);
+
 public sealed class AutomaticReportResult
 {
     public int CheckedTickers { get; set; }
@@ -30,6 +33,12 @@ public sealed class AutomaticReportResult
 /// </summary>
 public sealed class AutomaticReportService
 {
+    private sealed class CallbackProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+    public IProgress<AutomaticReportProgress>? LiveProgress { get; set; }
+    private long _progressSequence;
     private readonly StorageConfig _storage;
     private readonly SqliteDatabase _db;
     private readonly PdfDigitalizer _digitalizer;
@@ -50,6 +59,7 @@ public sealed class AutomaticReportService
         await _gate.WaitAsync(ct);
         using var pipeline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ct = pipeline.Token;
+        Action<DownloadTransfer>? transferHandler = null;
         try
         {
             var result = new AutomaticReportResult();
@@ -82,12 +92,32 @@ public sealed class AutomaticReportService
             int checkedTickers = 0, downloadedFiles = 0, convertedFiles = 0, completeFiles = 0, partialFiles = 0, availableFiles = 0;
             var messages = new ConcurrentQueue<string>();
             var failedTickers = new ConcurrentDictionary<string, byte>();
+            int foundFiles = 0, localProcessed = 0, localDigitized = 0;
+            bool discoveryComplete = false;
+            void Publish(string status)
+            {
+                LiveProgress?.Report(new(Interlocked.Increment(ref _progressSequence), alreadyDownloaded,
+                    Volatile.Read(ref foundFiles), Volatile.Read(ref availableFiles), Volatile.Read(ref downloadedFiles),
+                    Volatile.Read(ref convertedFiles) + Volatile.Read(ref localDigitized), Volatile.Read(ref localProcessed), localPaths.Count, failedTickers.Count,
+                    expected.Count * tickersList.Count, discoveryComplete, status));
+            }
+            transferHandler = transfer => Publish($"{(transfer.Resuming ? "Tải tiếp" : "Đang tải")} {transfer.Ticker}: {transfer.Bytes / 1048576d:N1}/{(transfer.TotalBytes.HasValue ? (transfer.TotalBytes.Value / 1048576d).ToString("N1") : "?")} MiB");
+            if (_source is IDownloadProgressSource transfers) transfers.TransferProgress += transferHandler;
+            Publish("Đang rà danh sách PDF từ nguồn…");
+            var localProgress = new CallbackProgress<(int Processed, string Status)>(p => { Interlocked.Exchange(ref localProcessed, p.Processed); Publish(p.Status); });
+            var localFileProgress = new CallbackProgress<PdfDigitalizeResult>(file =>
+            {
+                if (file.IsDigitalized) Interlocked.Increment(ref localDigitized);
+                Publish(file.Message);
+            });
             var stampsLock = new object();
-            var queue = Channel.CreateBounded<(string Ticker, string Path)>(new BoundedChannelOptions(8)
+            var queue = Channel.CreateBounded<(string Ticker, string Path)>(new BoundedChannelOptions(Math.Clamp(totalEstimated, 8, 100000))
             { FullMode = BoundedChannelFullMode.Wait, SingleWriter = false, SingleReader = false });
+            // Queue contains paths, never PDF bytes. Capacity covers the finite download plan so slow OCR
+            // does not stall the network after the first eight downloaded files.
             // Local 20 GB archives cannot delay discovery/download of missing reports.
             var localConversion = manualPreset.HasValue
-                ? Task.Run(() => _digitalizer.ProcessAllDownloadsAsync(ct, refreshMaster: false, files: localPaths), ct)
+                ? Task.Run(() => _digitalizer.ProcessAllDownloadsAsync(ct, refreshMaster: false, files: localPaths, progress: localProgress, fileProgress: localFileProgress), ct)
                 : Task.FromResult(new PdfDigitalizeResult { Message = "Lượt tự động chỉ số hóa PDF tải mới; PDF cũ dùng Quét thư mục khi cần." });
             var consumers = Enumerable.Range(0, 2).Select(async _ =>
             {
@@ -101,6 +131,7 @@ public sealed class AutomaticReportService
                         if (!converted.IsCached && messages.Count < 200) messages.Enqueue(converted.Message);
                         if (!converted.IsDigitalized && !converted.IsCached && !converted.IsScanned)
                             failedTickers.TryAdd(item.Ticker, 0);
+                        Publish($"[{item.Ticker}] Số hóa xong; tiếp tục xử lý các file còn lại.");
                         progress?.Report((Volatile.Read(ref downloadedFiles), Math.Max(1, totalEstimated),
                             $"[{item.Ticker}] Đã tải {downloadedFiles}, số hóa mới {convertedFiles} PDF; tải và số hóa chạy song song."));
                     }
@@ -120,6 +151,8 @@ public sealed class AutomaticReportService
                 catch { pipeline.Cancel(); throw; }
             }
             result.LocalFiles = await localConversion;
+            Interlocked.Exchange(ref localDigitized, result.LocalFiles.DigitalizedCount);
+            Publish($"Hoàn tất lượt chạy: còn {Math.Max(0, expected.Count * tickersList.Count - alreadyDownloaded - availableFiles)} kỳ chưa có PDF/lưu trữ đủ điều kiện.");
             result.CheckedTickers = checkedTickers;
             result.DownloadedFiles = downloadedFiles;
             result.ConvertedFiles = convertedFiles + result.LocalFiles.DigitalizedCount;
@@ -151,8 +184,11 @@ public sealed class AutomaticReportService
                             progress?.Report((Volatile.Read(ref downloadedFiles), Math.Max(1, totalEstimated),
                                 $"[{ticker}] Tìm {missing.Length} kỳ còn thiếu ({currentChecked}/{planItems.Count} mã)…"));
                             var reports = await _source.FindAsync(ticker, missing, token);
-                            foreach (var report in reports.Where(r => r.Ticker.Equals(ticker, StringComparison.OrdinalIgnoreCase) && missing.Contains(r.Period))
-                                .GroupBy(r => r.Period).Select(g => g.OrderByDescending(r => r.Priority).First()))
+                            var selected = reports.Where(r => r.Ticker.Equals(ticker, StringComparison.OrdinalIgnoreCase) && missing.Contains(r.Period))
+                                .GroupBy(r => r.Period).Select(g => g.OrderByDescending(r => r.Priority).First()).ToArray();
+                            Interlocked.Add(ref foundFiles, selected.Length);
+                            Publish($"[{ticker}] Tìm được {selected.Length}/{missing.Length} PDF còn thiếu.");
+                            foreach (var report in selected)
                             {
                                 token.ThrowIfCancellationRequested();
                                 string dir = _storage.GetTickerDownloadsDirectory(ticker, !report.Period.IsAnnual);
@@ -170,8 +206,9 @@ public sealed class AutomaticReportService
                                         Interlocked.Increment(ref downloadedFiles);
                                         messages.Enqueue($"[Tải BCTC] {ticker}: Đã tải {report.Period.Label} ({Path.GetFileName(path)})");
                                     }
-                                    await queue.Writer.WriteAsync((ticker, path), token);
                                     Interlocked.Increment(ref availableFiles);
+                                    Publish($"[{ticker}] Đã nhận đủ PDF {report.Period.Label}; đang chờ số hóa.");
+                                    await queue.Writer.WriteAsync((ticker, path), token);
                                     progress?.Report((Volatile.Read(ref downloadedFiles), Math.Max(1, totalEstimated),
                                         $"[{ticker}] Đã tải {report.Period.Label}; đang tiếp tục tải các kỳ khác."));
                                 }
@@ -195,11 +232,15 @@ public sealed class AutomaticReportService
                         }
                     });
                 }
-                finally { queue.Writer.TryComplete(); }
+                finally { discoveryComplete = true; Publish("Đã kết thúc lượt rà/tải; đang hoàn tất hàng đợi số hóa."); queue.Writer.TryComplete(); }
             }
             return result;
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            if (transferHandler != null && _source is IDownloadProgressSource transfers) transfers.TransferProgress -= transferHandler;
+            _gate.Release();
+        }
     }
 
     private HashSet<(string Ticker, ReportPeriod Period)> IndexLocalPdfs(CancellationToken ct, HashSet<string> tickers, HashSet<ReportPeriod> periods, List<string> paths, HashSet<(string Ticker, ReportPeriod Period)> archived)

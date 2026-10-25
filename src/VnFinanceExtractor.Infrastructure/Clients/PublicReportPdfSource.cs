@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using VnFinanceExtractor.Core.Domain;
+using VnFinanceExtractor.Infrastructure.Storage;
 
 namespace VnFinanceExtractor.Infrastructure.Clients;
 
@@ -30,9 +32,15 @@ public interface IReportPdfSource
 /// - Mỗi kỳ báo cáo chỉ chọn DUY NHẤT 1 bản báo cáo chuẩn nhất có giá trị pháp lý cao nhất (Kiểm toán > Soát xét > Tự lập).
 /// - Tránh tình trạng tải đè bản riêng lẻ lên bản hợp nhất hoặc tải nhầm file giải trình.
 /// </summary>
-public sealed class PublicReportPdfSource : IReportPdfSource
+public sealed record DownloadTransfer(string Ticker, string FilePath, long Bytes, long? TotalBytes, bool Resuming);
+public interface IDownloadProgressSource { event Action<DownloadTransfer>? TransferProgress; }
+
+public sealed class PublicReportPdfSource : IReportPdfSource, IDownloadProgressSource
 {
     private readonly HttpClient _http;
+    public event Action<DownloadTransfer>? TransferProgress;
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> DownloadLocks = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record ResumeMetadata(string Url, string? ETag, DateTimeOffset? LastModified, long? Length);
     private readonly ConcurrentDictionary<string, (DateTime Expires, IReadOnlyList<ReportPdf> Reports)> _discoveryCache = new();
     private readonly SemaphoreSlim _discoveryGate = new(6, 6);
 
@@ -293,6 +301,14 @@ public sealed class PublicReportPdfSource : IReportPdfSource
 
     public async Task DownloadAsync(ReportPdf report, string destination, CancellationToken ct)
     {
+        var gate = DownloadLocks.GetOrAdd(Path.GetFullPath(destination), _ => new(1, 1));
+        await gate.WaitAsync(ct);
+        try { await DownloadWithRetriesAsync(report, destination, ct); }
+        finally { gate.Release(); }
+    }
+
+    private async Task DownloadWithRetriesAsync(ReportPdf report, string destination, CancellationToken ct)
+    {
         var candidate = report;
         for (int attempt = 0; ; attempt++)
         {
@@ -303,6 +319,10 @@ public sealed class PublicReportPdfSource : IReportPdfSource
                 await DownloadOnceAsync(candidate, destination, deadline.Token);
                 return;
             }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && attempt < 1)
+            { await Task.Delay(TimeSpan.FromSeconds(1), ct); }
+            catch (IOException ex) when (ex is not InvalidDataException && attempt < 1 && !ct.IsCancellationRequested)
+            { await Task.Delay(TimeSpan.FromSeconds(1), ct); }
             catch (HttpRequestException ex) when (attempt < 1 && !ct.IsCancellationRequested
                 && (ex.StatusCode == null || ex.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))
             {
@@ -320,39 +340,86 @@ public sealed class PublicReportPdfSource : IReportPdfSource
     private async Task DownloadOnceAsync(ReportPdf report, string destination, CancellationToken ct)
     {
         if (!IsPdf(report.Url)) throw new InvalidDataException("Nguồn tải phải là liên kết PDF HTTPS.");
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".part";
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination))!);
+        // Keep mirrors separate: their byte representations/validators may differ.
+        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(report.Url.AbsoluteUri)))[..12];
+        string temporary = destination + "." + key + ".part";
+        string metadataPath = temporary + ".json";
+        const long maxBytes = 100 * 1024 * 1024;
+        ResumeMetadata? saved = null;
+        if (File.Exists(metadataPath))
+            try { saved = JsonSerializer.Deserialize<ResumeMetadata>(await File.ReadAllTextAsync(metadataPath, ct)); }
+            catch (Exception ex) when (ex is IOException or JsonException) { }
+        long offset = File.Exists(temporary) ? new FileInfo(temporary).Length : 0;
+        bool strongEtag = saved?.ETag != null && !saved.ETag.StartsWith("W/", StringComparison.Ordinal);
+        if (offset > maxBytes || saved?.Url != report.Url.AbsoluteUri || !strongEtag && saved?.LastModified == null)
+        { offset = 0; saved = null; }
         try
         {
-            using var response = await _http.GetAsync(report.Url, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
-            const long maxBytes = 100 * 1024 * 1024;
-            if (response.Content.Headers.ContentLength > maxBytes) throw new InvalidDataException("PDF vượt quá giới hạn 100 MiB.");
-            await using (var input = await response.Content.ReadAsStreamAsync(ct))
-            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            if (offset > 0 && saved?.Length == offset && PdfFileValidation.IsComplete(temporary))
+            { File.Move(temporary, destination, true); File.Delete(metadataPath); return; }
+            using var request = new HttpRequestMessage(HttpMethod.Get, report.Url);
+            request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
+            if (offset > 0)
             {
-                byte[] buffer = new byte[65536]; long total = 0; int count;
+                request.Headers.Range = new RangeHeaderValue(offset, null);
+                request.Headers.IfRange = strongEtag ? new RangeConditionHeaderValue(EntityTagHeaderValue.Parse(saved!.ETag!))
+                    : new RangeConditionHeaderValue(saved!.LastModified!.Value);
+            }
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && offset > 0)
+            { File.Delete(temporary); File.Delete(metadataPath); throw new IOException("Máy chủ từ chối phần tải dở; lượt thử sau sẽ tải bản hiện tại."); }
+            response.EnsureSuccessStatusCode();
+            bool append = response.StatusCode == HttpStatusCode.PartialContent && offset > 0;
+            if (response.StatusCode == HttpStatusCode.PartialContent)
+            {
+                var range = response.Content.Headers.ContentRange;
+                if (!append || range?.From != offset || range.Unit != "bytes" || range.To == null
+                    || range.Length == null || range.To < range.From || range.To >= range.Length
+                    || response.Content.Headers.ContentLength != null && response.Content.Headers.ContentLength != range.To - range.From + 1)
+                    throw new InvalidDataException("Content-Range không khớp; không ghép dữ liệu khác vị trí.");
+                if (strongEtag && response.Headers.ETag?.ToString() != null && response.Headers.ETag.ToString() != saved!.ETag)
+                    throw new InvalidDataException("ETag đổi khi tải tiếp; không ghép hai bản PDF.");
+                if (!strongEtag && response.Content.Headers.LastModified != null && response.Content.Headers.LastModified != saved!.LastModified)
+                    throw new InvalidDataException("Last-Modified đổi khi tải tiếp; không ghép hai bản PDF.");
+            }
+            if (!append) offset = 0; // A server ignoring Range returns 200: truncate instead of corrupt append.
+            long? expected = append ? response.Content.Headers.ContentRange?.Length : response.Content.Headers.ContentLength;
+            if (expected > maxBytes) throw new InvalidDataException("PDF vượt quá giới hạn 100 MiB.");
+            var metadata = new ResumeMetadata(report.Url.AbsoluteUri, response.Headers.ETag?.ToString() ?? (append ? saved?.ETag : null),
+                response.Content.Headers.LastModified ?? (append ? saved?.LastModified : null), expected);
+            await using (var input = await response.Content.ReadAsStreamAsync(ct))
+            await using (var output = new FileStream(temporary, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                // Truncate stale bytes before changing the validator metadata.
+                string metaTemp = metadataPath + ".tmp";
+                await File.WriteAllTextAsync(metaTemp, JsonSerializer.Serialize(metadata), ct); File.Move(metaTemp, metadataPath, true);
+                byte[] buffer = new byte[65536]; long total = offset; int count;
+                long notified = 0;
+                TransferProgress?.Invoke(new(report.Ticker, destination, total, expected, append));
                 while ((count = await input.ReadAsync(buffer, ct)) != 0)
                 {
                     total += count;
-                    if (total > maxBytes) throw new InvalidDataException("PDF vượt quá giới hạn 100 MiB.");
+                    if (total > maxBytes || expected.HasValue && total > expected.Value) throw new InvalidDataException("Kích thước tải vượt chiều dài PDF công bố.");
                     await output.WriteAsync(buffer.AsMemory(0, count), ct);
+                    long now = Environment.TickCount64;
+                    if (now - notified >= 250) { TransferProgress?.Invoke(new(report.Ticker, destination, total, expected, append)); notified = now; }
                 }
+                await output.FlushAsync(ct);
+                if (expected.HasValue && total != expected.Value) throw new IOException("PDF chưa nhận đủ byte; giữ phần đã tải để tiếp tục.");
+                TransferProgress?.Invoke(new(report.Ticker, destination, total, expected, append));
             }
-            await using (var file = File.OpenRead(temporary))
-            {
-                byte[] magic = new byte[5];
-                await file.ReadExactlyAsync(magic, ct);
-                if (!magic.AsSpan().SequenceEqual("%PDF-"u8)) throw new InvalidDataException("Nguồn trả về nội dung không phải PDF.");
-                file.Seek(Math.Max(0, file.Length - 1024), SeekOrigin.Begin);
-                byte[] tail = new byte[file.Length - file.Position];
-                await file.ReadExactlyAsync(tail, ct);
-                if (!Encoding.ASCII.GetString(tail).Contains("%%EOF", StringComparison.Ordinal))
-                    throw new InvalidDataException("Tệp PDF bị cắt ngắn, chưa tải xong.");
-            }
+            if (!PdfFileValidation.IsComplete(temporary)) throw new InvalidDataException("Tệp chưa phải PDF hoàn chỉnh; không đổi tên thành file đã tải xong.");
             ct.ThrowIfCancellationRequested();
             File.Move(temporary, destination, overwrite: true);
+            File.Delete(metadataPath);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        catch (InvalidDataException)
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+            if (File.Exists(metadataPath)) File.Delete(metadataPath);
+            throw;
+        }
+        // Cancellation/network failure preserves .part and validators for the next run.
     }
 }

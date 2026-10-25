@@ -345,7 +345,7 @@
                     </ListBox>
                 </Border>
                 <Border Padding="20,17,20,12" Background="#F5F5F8">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <TextBlock x:Name="TxtPageTitle" Text="Tổng quan báo cáo tài chính" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         <Grid Grid.Column="1" VerticalAlignment="Center" Margin="8,0,10,0">
                             <ToggleButton x:Name="UtilitiesToggle" Content="Tiện ích  ▾" Style="{StaticResource UtilityToggle}"/>
@@ -429,6 +429,7 @@
                             </Popup>
                         </Grid>
                         <Button x:Name="BtnStop" Grid.Column="4" Content="Dừng" Style="{StaticResource GhostBtn}" Click="BtnStop_Click" IsEnabled="False" Foreground="{StaticResource Rose}"/>
+                        <TextBlock Grid.Row="1" Grid.ColumnSpan="5" Text="{Binding Text, ElementName=TxtDownloadStats}" HorizontalAlignment="Right" FontSize="11" Foreground="{StaticResource Accent}" Margin="0,7,0,0" TextWrapping="Wrap"/>
                     </Grid>
                 </Border>
             </StackPanel>
