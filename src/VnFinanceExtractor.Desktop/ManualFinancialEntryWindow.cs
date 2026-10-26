@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -68,7 +68,7 @@ public sealed class ManualFinancialEntryWindow : Window
         top.Children.Add(new TextBlock { Text = "Nguồn đối chiếu / trang PDF / URL / ghi chú người nhập (bắt buộc)", Margin = new(0, 12, 0, 0) });
         top.Children.Add(_source);
         top.Children.Add(new TextBlock { Text = "Nhập số theo đơn vị từng dòng. Không dùng dấu phân tách hàng nghìn; dùng dấu phẩy hoặc chấm cho phần thập phân. Chỉ số tài chính được tính tự động.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray });
-        var pending = new Button { Content = "Nạp các ô nguồn đang chờ xác minh", Padding = new(10, 6), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 10, 0, 8) };
+        var pending = new Button { Content = "Nạp các ô nguồn đang chờ xác minh", Padding = new(10, 6, 10, 6), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 10, 0, 8) };
         pending.Click += (_, _) =>
         {
             int count = 0;
@@ -82,7 +82,7 @@ public sealed class ManualFinancialEntryWindow : Window
         bulk.Children.Add(new TextBlock { Text = "ĐVT chung: ", VerticalAlignment = VerticalAlignment.Center }); bulk.Children.Add(_bulkUnit);
         bulk.Children.Add(new TextBlock { Text = "KQKD: ", VerticalAlignment = VerticalAlignment.Center }); bulk.Children.Add(_isBasis);
         bulk.Children.Add(new TextBlock { Text = "LCTT: ", VerticalAlignment = VerticalAlignment.Center }); bulk.Children.Add(_cfBasis);
-        var apply = new Button { Content = "Áp dụng lựa chọn", Padding = new(8, 5) };
+        var apply = new Button { Content = "Áp dụng lựa chọn", Padding = new(8, 5, 8, 5) };
         apply.Click += (_, _) =>
         {
             foreach (var row in _rows)

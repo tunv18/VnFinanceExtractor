@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -44,7 +44,7 @@ public sealed class CompanyValuationWindow : Window
     }
     private static void Button(Panel panel, string label, RoutedEventHandler click)
     {
-        var button = new Button { Content = label, Padding = new(14, 9), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 5, 0, 8) };
+        var button = new Button { Content = label, Padding = new(14, 9, 14, 9), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 5, 0, 8) };
         button.Click += click; panel.Children.Add(button);
     }
     public CompanyValuationWindow(MarketSummaryItem latest, MarketSummaryItem? previous, string path, bool showHealth = false, IEnumerable<MarketSummaryItem>? history = null)

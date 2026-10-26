@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -28,7 +28,7 @@ public sealed class FinancialChatWindow : Window
         DisplayMemberPath = "Value", SelectedValuePath = "Key", SelectedValue = AssistantProvider.Kilo, Margin = new(0, 5, 0, 10)
     };
     private readonly TextBlock _providerHint = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new(0, 0, 0, 10) };
-    private readonly Button _test = new() { Content = "Kiểm tra API / model", Padding = new(10, 7), Margin = new(0, 0, 0, 8) };
+    private readonly Button _test = new() { Content = "Kiểm tra API / model", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 8) };
     private readonly TextBox _endpoint = new() { Text = "https://ai-gateway.kilo.ai/api/v1", Margin = new(0, 5, 0, 10) };
     private readonly ComboBox _model = new() { IsEditable = true, Text = "kilo-auto/free", Margin = new(0, 5, 0, 10), DisplayMemberPath = "Id" };
     private readonly PasswordBox _key = new() { Margin = new(0, 5, 0, 10) };
@@ -37,8 +37,8 @@ public sealed class FinancialChatWindow : Window
     private readonly TextBlock _status = new() { Text = "Nhập API key Kilo và lấy danh sách model cloud.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray };
     private readonly TextBox _transcript = new() { IsReadOnly = true, IsUndoEnabled = false, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontSize = 14, BorderThickness = new(0), Padding = new(18), Background = Brushes.White };
     private readonly TextBox _question = new() { AcceptsReturn = true, MaxLength = 3000, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MinHeight = 75, Padding = new(10), FontSize = 14 };
-    private readonly Button _send = new() { Content = "Gửi câu hỏi", Padding = new(18, 9), Margin = new(8, 0, 0, 0), Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)), Foreground = Brushes.White };
-    private readonly Button _stop = new() { Content = "Dừng", IsEnabled = false, Padding = new(14, 9), Margin = new(8, 0, 0, 0) };
+    private readonly Button _send = new() { Content = "Gửi câu hỏi", Padding = new(18, 9, 18, 9), Margin = new(8, 0, 0, 0), Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)), Foreground = Brushes.White };
+    private readonly Button _stop = new() { Content = "Dừng", IsEnabled = false, Padding = new(14, 9, 14, 9), Margin = new(8, 0, 0, 0) };
     private bool _loading;
     private readonly Func<CancellationToken, Task<string>>? _dataEditor;
 
@@ -60,7 +60,7 @@ public sealed class FinancialChatWindow : Window
         void Label(string text) => settings.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray });
         if (_dataEditor != null)
         {
-            var edit = new Button { Content = "Bổ sung / chỉnh dữ liệu BCTC…", Padding = new(10, 7), Margin = new(0, 0, 0, 12) };
+            var edit = new Button { Content = "Bổ sung / chỉnh dữ liệu BCTC…", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 12) };
             edit.Click += async (_, _) =>
             {
                 try { _status.Text = await OpenDataEditorAsync(_lifetime.Token); }
@@ -69,19 +69,19 @@ public sealed class FinancialChatWindow : Window
             settings.Children.Add(edit);
         }
         Label("Nhà cung cấp"); settings.Children.Add(_provider);
-        var kiloModel = new Button { Content = "Nhập model khác trong Kilo…", Padding = new(10, 7), Margin = new(0, 0, 0, 10) };
+        var kiloModel = new Button { Content = "Nhập model khác trong Kilo…", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 10) };
         kiloModel.Click += (_, _) => { _provider.SelectedValue = AssistantProvider.Kilo; _model.Focus(); };
         settings.Children.Add(kiloModel);
-        var custom = new Button { Content = "API nhà cung cấp khác…", Padding = new(10, 7), Margin = new(0, 0, 0, 10) };
+        var custom = new Button { Content = "API nhà cung cấp khác…", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 10) };
         custom.Click += (_, _) => { _provider.SelectedValue = AssistantProvider.OpenAICompatible; _endpoint.Focus(); };
         settings.Children.Add(custom); settings.Children.Add(_providerHint);
         Label("Base URL hoặc URL chat/completions (HTTPS)"); settings.Children.Add(_endpoint);
         Label("API key của tài khoản bạn"); settings.Children.Add(_key); settings.Children.Add(_remember);
         Label("Model ID (chọn hoặc nhập tay)"); settings.Children.Add(_model); settings.Children.Add(_free);
-        var refresh = new Button { Content = "Lấy danh sách model", Padding = new(10, 7), Margin = new(0, 0, 0, 8) }; refresh.Click += async (_, _) => await ModelsAsync(); settings.Children.Add(refresh);
+        var refresh = new Button { Content = "Lấy danh sách model", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 8) }; refresh.Click += async (_, _) => await ModelsAsync(); settings.Children.Add(refresh);
         _test.Click += async (_, _) => await TestConnectionAsync(); settings.Children.Add(_test);
-        var save = new Button { Content = "Lưu cấu hình", Padding = new(10, 7), Margin = new(0, 0, 0, 8) }; save.Click += (_, _) => SaveSettings(); settings.Children.Add(save);
-        var export = new Button { Content = "Lưu cuộc trò chuyện…", Padding = new(10, 7), Margin = new(0, 0, 0, 12) }; export.Click += Export_Click; settings.Children.Add(export);
+        var save = new Button { Content = "Lưu cấu hình", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 8) }; save.Click += (_, _) => SaveSettings(); settings.Children.Add(save);
+        var export = new Button { Content = "Lưu cuộc trò chuyện…", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 12) }; export.Click += Export_Click; settings.Children.Add(export);
         Label("Kilo/OpenRouter có route miễn phí nhưng vẫn có giới hạn tài khoản. Danh sách lấy trực tiếp từ API, không đảm bảo mọi model luôn sẵn sàng. Với API cloud, câu hỏi và các đoạn BCTC liên quan được gửi đến nhà cung cấp đã chọn. Kilo miễn phí có hạn mức; một số endpoint miễn phí có thể lưu nội dung để cải thiện dịch vụ. Chỉ gửi dữ liệu bạn đồng ý chia sẻ."); settings.Children.Add(_status);
         tabs.Items.Add(new TabItem { Header = "Model & API", Content = new ScrollViewer { Content = settings, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
         var source = new DockPanel { Margin = new(10) };
