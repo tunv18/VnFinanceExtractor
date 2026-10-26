@@ -702,17 +702,27 @@ public class SqliteDatabase
 
     // --- TRUY VẤN CHUỖI THỜI GIAN (đọc lại toàn bộ số liệu đã lưu từ SQLite) ---
 
-    public async Task<ReportBatch> GetReportBatchAsync(string ticker, ReportPeriodFilter? filter = null, bool pdfOnly = true)
+    public async Task<ReportBatch> GetReportBatchAsync(string ticker, ReportPeriodFilter? filter = null, bool pdfOnly = true, ReportPeriod? exactPeriod = null)
     {
         filter ??= ReportPeriodFilter.All;
         var batch = new ReportBatch { Ticker = ticker };
 
         using var connection = await CreateOpenConnectionAsync();
+        string periodClause = exactPeriod.HasValue ? " AND year = $year AND quarter = $quarter" : "";
+        void Bind(SqliteCommand command)
+        {
+            command.Parameters.AddWithValue("$ticker", ticker);
+            if (exactPeriod.HasValue)
+            {
+                command.Parameters.AddWithValue("$year", exactPeriod.Value.Year);
+                command.Parameters.AddWithValue("$quarter", exactPeriod.Value.Quarter);
+            }
+        }
 
         using (var cmd = new SqliteCommand("SELECT * FROM balance_sheets WHERE ticker = $ticker"
-            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + " ORDER BY year, quarter;", connection))
+            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + periodClause + " ORDER BY year, quarter;", connection))
         {
-            cmd.Parameters.AddWithValue("$ticker", ticker);
+            Bind(cmd);
             using var reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
@@ -722,9 +732,9 @@ public class SqliteDatabase
         }
 
         using (var cmd = new SqliteCommand("SELECT * FROM income_statements WHERE ticker = $ticker"
-            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + " ORDER BY year, quarter;", connection))
+            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + periodClause + " ORDER BY year, quarter;", connection))
         {
-            cmd.Parameters.AddWithValue("$ticker", ticker);
+            Bind(cmd);
             using var reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
@@ -734,9 +744,9 @@ public class SqliteDatabase
         }
 
         using (var cmd = new SqliteCommand("SELECT * FROM cash_flows WHERE ticker = $ticker"
-            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + " ORDER BY year, quarter;", connection))
+            + (pdfOnly ? " AND source_file IS NOT NULL AND source_file <> ''" : "") + periodClause + " ORDER BY year, quarter;", connection))
         {
-            cmd.Parameters.AddWithValue("$ticker", ticker);
+            Bind(cmd);
             using var reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
@@ -745,7 +755,8 @@ public class SqliteDatabase
             }
         }
 
-        FinancialSupplementMerger.ApplyToBatch(batch, (await GetSupplementsAsync(ticker)).Where(x => filter.Accept(new ReportPeriod(x.Year, x.Quarter))));
+        FinancialSupplementMerger.ApplyToBatch(batch, (await GetSupplementsAsync(ticker)).Where(x => filter.Accept(new ReportPeriod(x.Year, x.Quarter))
+            && (!exactPeriod.HasValue || new ReportPeriod(x.Year, x.Quarter) == exactPeriod.Value)));
 
         batch.BalanceSheets.Sort((a, b) => new ReportPeriod(a.Year, a.Quarter).CompareTo(new ReportPeriod(b.Year, b.Quarter)));
         batch.IncomeStatements.Sort((a, b) => new ReportPeriod(a.Year, a.Quarter).CompareTo(new ReportPeriod(b.Year, b.Quarter)));
@@ -1233,7 +1244,7 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "pdf-v8" or "pdf-v9" or "structured-v1" or "cafef-v2" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "pdf-v8" or "pdf-v9" or "structured-v1" or "cafef-v2" or "cafef-v3" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }

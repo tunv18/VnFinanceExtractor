@@ -226,3 +226,5 @@ Xem [hướng dẫn nguồn dữ liệu, ánh xạ BCTC, định giá và trợ 
 Trong **Trợ lý AI → Model & API**, model nhập tay vẫn có thể dùng qua **Kilo Gateway** với khóa Kilo: bấm **Nhập model khác trong Kilo**, gõ Model ID và **Kiểm tra API / model**. Có thêm cấu hình API tương thích OpenAI của nhà cung cấp khác; không bắt buộc lấy danh sách model.
 
 Đánh giá/định giá bổ sung: **CASA, CoR, NIM năm/TTM, ROIC, DSO/DIO/DPO/CCC**, beta OLS từ CSV giá thật, CAPM/Ke/WACC, cầu nối FCFF, dự báo từng năm và thu nhập thặng dư. Xem [nguồn đầu vào, công thức và giới hạn](docs/VALUATION_AND_RISK.md). Không tự điền beta/lãi suất hay coi đầu vào chưa xác minh là dữ liệu thật.
+
+Ghép toàn bộ lịch sử dữ liệu bảng CafeF: [quy tắc dòng/cột, dữ liệu đã tải và kiểm thử nguồn thật](docs/CAFEF_TABLE_MAPPING.md).

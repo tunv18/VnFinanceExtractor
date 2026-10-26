@@ -54,10 +54,10 @@ public static class DataExporter
         // A failed extraction must never look like a successfully digitized empty worksheet.
         void EnsureStatus(List<Dictionary<string, object>> rows, StatementEvidence? evidence, string name)
         {
-            if (rows.Count == 0) rows.Add(new() { ["Chỉ tiêu"] = $"CHƯA TRÍCH XUẤT ĐƯỢC {name}; chưa hoàn tất số hóa. Giữ PDF để đọc bổ sung.", ["Kiểm định ô"] = "Thiếu bảng nguồn" });
+            if (rows.Count == 0) rows.Add(new() { ["Chỉ tiêu"] = $"CHƯA CÓ BẢNG {name}; cần cập nhật hoặc đối chiếu nguồn dữ liệu.", ["Kiểm định ô"] = "Thiếu bảng nguồn" });
             var metadata = rows.SelectMany(r => r.Keys).Distinct().ToDictionary(key => key, _ => (object)"");
             metadata["Chỉ tiêu"] = $"ĐVT: {evidence?.Unit ?? "Chưa xác minh"} | {evidence?.Scope ?? "Chưa xác minh"} | {evidence?.PeriodBasis ?? "Chưa xác minh"}";
-            metadata["Dòng gốc PDF"] = evidence == null ? "" : evidence.ColumnMappingStatus + " | " + string.Join(" | ", evidence.SourceColumnHeaders);
+            metadata["Dòng gốc nguồn"] = evidence == null ? "" : evidence.ColumnMappingStatus + " | " + string.Join(" | ", evidence.SourceColumnHeaders);
             metadata["Kiểm định ô"] = $"{evidence?.Fields.Count ?? 0} trường nhận dạng; {evidence?.UnverifiedFields.Count ?? 0} trường cần đối chiếu; giữ cả dòng chưa ánh xạ";
             rows.Insert(0, metadata);
         }
@@ -111,7 +111,7 @@ public static class DataExporter
         AddAudit("Đơn vị gốc CĐKT / KQKD / LCTT", $"{bs?.Evidence.Unit} / {inc?.Evidence.Unit} / {cf?.Evidence.Unit}");
         AddAudit("Phạm vi CĐKT / KQKD / LCTT", $"{bs?.Evidence.Scope} / {inc?.Evidence.Scope} / {cf?.Evidence.Scope}");
         AddAudit("Nguồn CĐKT", context.BalanceSheetSource); AddAudit("Nguồn KQKD", context.IncomeStatementSource); AddAudit("Nguồn LCTT", context.CashFlowSource);
-        AddAudit("Cột dữ liệu", "Giữ thứ tự các cột số theo PDF; không tự gán quý/lũy kế hoặc đầu năm/năm trước khi chưa xác minh tiêu đề.");
+        AddAudit("Cột dữ liệu", "Giữ thứ tự các cột số theo nguồn; không tự gán quý/lũy kế hoặc đầu năm/năm trước khi chưa xác minh metadata.");
         var sheets = new Dictionary<string, object>
         {
             ["Cân Đối Kế Toán"] = bsRows,
@@ -178,14 +178,14 @@ public static class DataExporter
             };
             for (int i = 0; i < numericWidth; i++)
                 row[$"{(proof?.SourceColumnHeaders.Count > i ? proof.SourceColumnHeaders[i] : "Cột số liệu " + (i + 1) + " theo nguồn")} [cột {i + 1}]"] =
-                    (object?)(r.SourceColumns.Count > i ? r.SourceColumns[i] : i == 0 ? r.CurrentPeriod : i == 1 ? r.PreviousPeriod : null) ?? "";
+                    (object?)(r.SourceColumns.Count > i ? r.SourceColumns[i] : i == 0 ? r.CurrentPeriod : i == 1 ? r.PreviousPeriod : null) ?? "-";
             row["Giá trị chỉ tiêu chuẩn đã xác nhận"] = (object?)r.ConfirmedValue ?? "";
             row["Nguồn xác nhận / điều chỉnh"] = r.ConfirmationSource;
             row["Kiểm định ô"] = r.IsSourceOnly ? "Giữ dòng gốc — chưa tách/ánh xạ số; xem các cột nguyên văn"
                 : r.RequiresReview ? (r.HasOcrSource ? "OCR — cần đối chiếu" : "Số nguồn — chưa xác minh đơn vị/phạm vi/cơ sở kỳ") : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn";
             row["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "";
             row["Dòng trên trang"] = r.SourceLineNumber > 0 ? r.SourceLineNumber : "";
-            row["Dòng gốc PDF"] = r.SourceText;
+            row["Dòng gốc nguồn"] = r.SourceText;
             for (int i = 0; i < rawWidth; i++) row[$"Ô nguyên văn {i + 1}"] = r.SourceCells.Count > i ? r.SourceCells[i] : "";
             return row;
         }).ToList();
@@ -296,16 +296,19 @@ public static class DataExporter
                 periods,
                 batch.BalanceSheets,
                 b => new ReportPeriod(b.Year, b.Quarter),
+                b => b.Evidence,
                 b => StandardBctcMapper.MapBalanceSheetRows(b)),
             ["Kết Quả Kinh Doanh"] = BuildSeriesRows(
                 periods,
                 batch.IncomeStatements,
                 i => new ReportPeriod(i.Year, i.Quarter),
+                i => i.Evidence,
                 i => StandardBctcMapper.MapIncomeStatementRows(i)),
             ["Lưu Chuyển Tiền Tệ"] = BuildSeriesRows(
                 periods,
                 batch.CashFlows,
                 c => new ReportPeriod(c.Year, c.Quarter),
+                c => c.Evidence,
                 c => StandardBctcMapper.MapCashFlowRows(c)),
             ["Chỉ Số Tài Chính"] = BuildRatioSeriesRows(batch),
             ["Chỉ Tiêu Chuyên Ngành"] = SectorRows(batch.Periods.Select(p => FinancialStatementSnapshot.Create(ticker, p.Year, p.Quarter,
@@ -315,9 +318,14 @@ public static class DataExporter
             ["Dong nguon cac ky"] = SourceSeriesTable(batch)
         };
 
-        await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
-        AutoFitColumns(filePath);
-        PreserveExcelPrecision(filePath);
+        string stagingFile = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
+        try
+        {
+            await MiniExcel.SaveAsAsync(stagingFile, sheets, overwriteFile: true);
+            AutoFitColumns(stagingFile); PreserveExcelPrecision(stagingFile);
+            File.Move(stagingFile, filePath, true);
+        }
+        finally { if (File.Exists(stagingFile)) File.Delete(stagingFile); }
     }
 
     private static DataTable SectorRows(IEnumerable<MarketSummaryItem> reports, IEnumerable<MarketSummaryItem>? comparison = null)
@@ -352,64 +360,37 @@ public static class DataExporter
     }
 
     private static List<Dictionary<string, object>> BuildSeriesRows<T>(
-        List<ReportPeriod> periods,
-        List<T> reports,
-        Func<T, ReportPeriod> periodOf,
-        Func<T, List<BctcStandardRow>> mapRows)
+        List<ReportPeriod> periods, List<T> reports, Func<T, ReportPeriod> periodOf,
+        Func<T, StatementEvidence> proofOf, Func<T, List<BctcStandardRow>> mapRows)
     {
         var rows = new List<Dictionary<string, object>>();
-        if (reports.Count == 0) return rows;
-
-        var latestPeriod = periods.Count > 0 ? periods[^1] : periodOf(reports[^1]);
-        var latest = reports.FirstOrDefault(r => periodOf(r).Equals(latestPeriod)) ?? reports[^1];
-        var templates = mapRows(latest).Concat(reports.SelectMany(mapRows)).GroupBy(x => (x.ReportType, x.ItemCode, x.ItemName)).Select(g => g.First()).ToList();
-
-        // Match by statement/code/label, never by row position: issuers may insert/reorder line items between periods.
-        var byPeriod = reports.Select(r => (Period: periodOf(r), Rows: mapRows(r))).ToList();
-        var units = new Dictionary<string, object> { ["Chỉ tiêu"] = "Đơn vị / phạm vi / cơ sở kỳ (theo từng cột)", ["Mã số"] = "", ["Thuyết minh"] = "" };
-        foreach (var report in reports)
+        var units = new Dictionary<string, object>
         {
-            var proof = typeof(T).GetProperty("Evidence")?.GetValue(report) as StatementEvidence;
-            units[periodOf(report).Label] = proof == null ? "Chưa xác minh" : $"{proof.Unit} | {proof.Scope} | {proof.PeriodBasis}";
+            ["STT"] = "", ["Chỉ tiêu"] = "Đơn vị / phạm vi / cơ sở kỳ theo từng cột; số gốc chưa xác minh không dùng tính chỉ số",
+            ["Mã số"] = "", ["Thuyết minh"] = "", ["Biểu mẫu"] = "", ["Kiểm định dòng"] = ""
+        };
+        foreach (var period in periods)
+        {
+            var matching = reports.Where(r => periodOf(r) == period).ToArray();
+            units[period.Label] = matching.Length != 1 ? "Chưa có bảng duy nhất"
+                : $"{proofOf(matching[0]).Unit} | {proofOf(matching[0]).Scope} | {proofOf(matching[0]).PeriodBasis}";
         }
         rows.Add(units);
-
-        foreach (var template in templates)
+        int index = 0;
+        foreach (var line in StatementSeriesMapping.Build(periods, reports, periodOf, proofOf, mapRows))
         {
             var row = new Dictionary<string, object>
             {
-                ["Chỉ tiêu"] = template.ItemName,
-                ["Mã số"] = template.ItemCode,
-                ["Thuyết minh"] = template.Note
+                ["STT"] = ++index, ["Chỉ tiêu"] = line.Source.ItemName, ["Mã số"] = line.Source.ItemCode,
+                ["Thuyết minh"] = line.Source.Note, ["Biểu mẫu"] = FinancialReportingClassifier.Label(line.Identity.Family),
+                ["Kiểm định dòng"] = string.Join("; ", line.Cells.Where(c => c.Value.Status.StartsWith("Trùng", StringComparison.Ordinal))
+                    .Select(c => c.Key.Label + ": " + c.Value.Status))
             };
-
-            foreach (var period in periods)
-            {
-                var entry = byPeriod.FirstOrDefault(x => x.Period.Equals(period));
-                var candidates = entry.Rows?.Where(x => x.ReportType == template.ReportType && x.ItemCode == template.ItemCode).ToArray() ?? [];
-                var matchingLabel = candidates.Where(x => PdfLabel(x.ItemName) == PdfLabel(template.ItemName)).ToArray();
-                var item = matchingLabel.Length == 1 ? matchingLabel[0] : null;
-                
-                decimal? rawVal = item?.ConfirmedValue ?? item?.CurrentPeriod;
-                if (rawVal.HasValue && (item?.ConfirmedValue.HasValue == true || item?.RequiresReview != true))
-                {
-                    decimal num = rawVal.Value;
-                    row[period.Label] = num;
-                }
-                else
-                {
-                    row[period.Label] = "-";
-                }
-            }
-
+            foreach (var period in periods) row[period.Label] = (object?)line.Cells[period].Value ?? "-";
             rows.Add(row);
         }
-
         return rows;
     }
-
-    private static string PdfLabel(string value)
-        => new(VnFinanceExtractor.Infrastructure.Parsers.PdfFinancialParser.RemoveDiacritics(value).ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
 
     private static List<Dictionary<string, object>> BuildRatioSeriesRows(ReportBatch batch)
     {

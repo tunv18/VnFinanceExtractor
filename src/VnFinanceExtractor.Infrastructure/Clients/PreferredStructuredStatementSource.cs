@@ -26,16 +26,22 @@ public sealed class PreferredStructuredStatementSource(CafeFFinancialClient cafe
         catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException or TaskCanceledException)
         { messages.Add("VNDIRECT: " + ex.Message); }
         var output = new List<StructuredStatementReport>();
-        foreach (var period in periods)
+        // The full CafeF archive can start before the acquisition planner's historical floor.
+        // Retain those discovered periods instead of downloading them and then silently dropping them.
+        var targets = full ? periods.Concat(first.Periods.Where(p => p.EndOfPeriodDate <= periods.Max(x => x.EndOfPeriodDate)))
+            .Distinct().OrderBy(p => p).ToArray() : periods.ToArray();
+        if (targets.Length > periods.Count) messages.Add($"CafeF full: giữ thêm {targets.Length - periods.Count} kỳ nguồn có dữ liệu ngoài khung năm ban đầu.");
+        foreach (var period in targets)
         {
             var alt = second?.Reports.FirstOrDefault(x => x.Period == period)?.Data;
             var bs = first.BalanceSheets.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
             var income = first.IncomeStatements.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
             var cash = first.CashFlows.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
             var data = new PdfExtractionResult { DetectedTicker = ticker, DetectedYear = period.Year, DetectedQuarter = period.Quarter,
-                BalanceSheet = bs?.Evidence.Fields.Contains("TotalAssets") == true ? bs : alt?.BalanceSheet ?? bs,
-                IncomeStatement = income?.Evidence.Fields.Contains("ProfitAfterTax") == true ? income : alt?.IncomeStatement ?? income,
-                CashFlowStatement = cash?.Evidence.Fields.Contains("EndingCash") == true ? cash : alt?.CashFlowStatement ?? cash };
+                // A missing semantic field must not discard the rest of a detailed CafeF table.
+                BalanceSheet = bs?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true ? bs : alt?.BalanceSheet ?? bs,
+                IncomeStatement = income?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true ? income : alt?.IncomeStatement ?? income,
+                CashFlowStatement = cash?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true ? cash : alt?.CashFlowStatement ?? cash };
             if (data.BalanceSheet == null && data.IncomeStatement == null && data.CashFlowStatement == null) continue;
             var comparisons = new List<object>();
             foreach (var (left, right, kind) in new[] { (bs?.Evidence, alt?.BalanceSheet?.Evidence, "BS"), (income?.Evidence, alt?.IncomeStatement?.Evidence, "IS"), (cash?.Evidence, alt?.CashFlowStatement?.Evidence, "CF") })

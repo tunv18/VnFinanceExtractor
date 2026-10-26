@@ -20,16 +20,15 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
         {
             ct.ThrowIfCancellationRequested();
             using var lease = await digitalizer.LockPeriodAsync(ticker, report.Period, ct);
-            var existing = await db.GetReportBatchAsync(ticker);
+            var existing = await db.GetReportBatchAsync(ticker, pdfOnly: false, exactPeriod: report.Period);
             var bs = existing.BalanceSheets.FirstOrDefault(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter);
             var income = existing.IncomeStatements.FirstOrDefault(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter);
             var cash = existing.CashFlows.FirstOrDefault(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter);
-            bool Replace(StatementEvidence? proof) => proof == null || proof.Rows.Count == 0 || proof.ExtractionVersion == "cafef-v1" || (proof.ExtractionVersion is "structured-v1" or "cafef-v2")
-                && proof.Fields.All(proof.UnverifiedFields.Contains) && proof.SupplementarySources.Count == 0;
             digitalizer.MarkMasterDirty();
-            if (received.CompleteDiscovery && report.Data.BalanceSheet != null && Replace(bs?.Evidence)) { bs = report.Data.BalanceSheet; await db.SaveBalanceSheetAsync(bs, bs.Evidence.SourcePath.Length > 0 ? bs.Evidence.SourcePath : report.SourceFile); }
-            if (received.CompleteDiscovery && report.Data.IncomeStatement != null && Replace(income?.Evidence)) { income = report.Data.IncomeStatement; await db.SaveIncomeStatementAsync(income, income.Evidence.SourcePath.Length > 0 ? income.Evidence.SourcePath : report.SourceFile); }
-            if (received.CompleteDiscovery && report.Data.CashFlowStatement != null && Replace(cash?.Evidence)) { cash = report.Data.CashFlowStatement; await db.SaveCashFlowAsync(cash, cash.Evidence.SourcePath.Length > 0 ? cash.Evidence.SourcePath : report.SourceFile); }
+            // A failure on an older page must not throw away valid, already received periods.
+            if (report.Data.BalanceSheet != null && CanReplace(bs?.Evidence, report.Data.BalanceSheet.Evidence)) { bs = report.Data.BalanceSheet; await db.SaveBalanceSheetAsync(bs, bs.Evidence.SourcePath.Length > 0 ? bs.Evidence.SourcePath : report.SourceFile); }
+            if (report.Data.IncomeStatement != null && CanReplace(income?.Evidence, report.Data.IncomeStatement.Evidence)) { income = report.Data.IncomeStatement; await db.SaveIncomeStatementAsync(income, income.Evidence.SourcePath.Length > 0 ? income.Evidence.SourcePath : report.SourceFile); }
+            if (report.Data.CashFlowStatement != null && CanReplace(cash?.Evidence, report.Data.CashFlowStatement.Evidence)) { cash = report.Data.CashFlowStatement; await db.SaveCashFlowAsync(cash, cash.Evidence.SourcePath.Length > 0 ? cash.Evidence.SourcePath : report.SourceFile); }
             var merged = new ReportBatch { Ticker = ticker };
             if (bs != null) merged.BalanceSheets.Add(bs); if (income != null) merged.IncomeStatements.Add(income); if (cash != null) merged.CashFlows.Add(cash);
             FinancialSupplementMerger.ApplyToBatch(merged, (await db.GetSupplementsAsync(ticker)).Where(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter));
@@ -44,13 +43,13 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
                 && Has(report.Data.CashFlowStatement?.Evidence, "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "EndingCash")
                 && report.Data.BalanceSheet?.TotalAssets > 0 && report.Data.BalanceSheet.TotalResources > 0
                 && (report.Data.BalanceSheet.Evidence.ReportingFamily != FinancialReportingFamily.Corporate || Has(report.Data.IncomeStatement?.Evidence, "NetRevenue"));
-            if (received.CompleteDiscovery && corePresent) covered.Add(report.Period);
+            if (corePresent && periods.Contains(report.Period)) covered.Add(report.Period);
         }
-        if (received.Reports.Count > 0 && received.CompleteDiscovery)
+        if (received.Reports.Count > 0)
         {
             try
             {
-                var batch = await db.GetReportBatchAsync(ticker);
+                var batch = await db.GetReportBatchAsync(ticker, pdfOnly: false);
                 await DataExporter.ExportQuarterlySeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedQuarterlyDirectory, $"{ticker}_BCTC_TheoQuy.xlsx"));
                 await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedAnnualDirectory, $"{ticker}_BCTC_TheoNam.xlsx"));
                 await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedDirectory, "ToanBoKy", $"{ticker}_BCTC_ToanBoKy.xlsx"));
@@ -59,5 +58,31 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
             { messages.Add("Bảng nguồn đã lưu; file chuỗi kỳ chưa ghi được (có thể đang mở trong Excel): " + ex.Message); }
         }
         return new(covered, messages, received.CompleteDiscovery);
+    }
+
+    public static bool CanReplace(StatementEvidence? existing, StatementEvidence incoming)
+    {
+        if (incoming.Rows.Count == 0 || !incoming.Rows.Any(r => r.CurrentPeriod.HasValue)) return false;
+        if (existing == null) return true;
+        // Confirmed/manual data remains authoritative, even if its raw source table is empty.
+        if (existing.SupplementarySources.Count > 0 || existing.Fields.Any(f => !existing.UnverifiedFields.Contains(f))) return false;
+        if (existing.Rows.Count == 0 || existing.ExtractionVersion == "cafef-v1") return true;
+        if (existing.ExtractionVersion is not ("structured-v1" or "cafef-v2" or "cafef-v3")) return false;
+        if (existing.Scope is "Hợp nhất" or "Riêng lẻ" && incoming.Scope != existing.Scope) return false;
+        if (existing.ReportingFamily != FinancialReportingFamily.Unknown && incoming.ReportingFamily != existing.ReportingFamily) return false;
+        if (existing.UnitMultiplier > 0 && incoming.UnitMultiplier != existing.UnitMultiplier) return false;
+        if (existing.PeriodBasis != "Chưa xác minh" && incoming.PeriodBasis != existing.PeriodBasis
+            // Correct the old CafeF annual BS label without altering its year or scope.
+            && !(existing.ExtractionVersion == "cafef-v2" && existing.PeriodBasis == "Năm" && incoming.PeriodBasis == "Cuối kỳ" && incoming.Rows.All(r => r.ReportType == "BS"))) return false;
+        var receivedRows = incoming.Rows.Where(r => r.CurrentPeriod.HasValue).ToArray();
+        var available = receivedRows.GroupBy(r => (r.ReportType, r.ItemCode, Label: FinancialStatementMapping.NormalizeLabel(r.ItemName)))
+            .ToDictionary(g => g.Key, g => g.Count());
+        var availableCodes = receivedRows.GroupBy(r => (r.ReportType, r.ItemCode)).ToDictionary(g => g.Key, g => g.Count());
+        var storedRows = existing.Rows.Where(r => r.CurrentPeriod.HasValue).ToArray();
+        if (storedRows.GroupBy(r => (r.ReportType, r.ItemCode)).Any(g => !availableCodes.TryGetValue(g.Key, out int count) || count < g.Count())) return false;
+        // Unlabelled rows may gain a source label in the new template; their raw code still has to survive.
+        return storedRows.Where(r => !r.ItemName.StartsWith("Chỉ tiêu nguồn chưa có nhãn", StringComparison.Ordinal))
+            .GroupBy(r => (r.ReportType, r.ItemCode, Label: FinancialStatementMapping.NormalizeLabel(r.ItemName)))
+            .All(g => available.TryGetValue(g.Key, out int count) && count >= g.Count());
     }
 }

@@ -1133,8 +1133,8 @@ public partial class MainWindow : Window
         grid.Columns.Clear(); grid.FrozenColumnCount = 2;
         grid.Columns.Add(new DataGridTextColumn { Header = "Chỉ tiêu nguồn", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.ItemName)), Width = 340 });
         grid.Columns.Add(new DataGridTextColumn { Header = "Mã nguồn", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.ItemCode)), Width = 95 });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Biểu mẫu", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.Form)), Width = 150 });
         var selected = reports.Where(r => periods.Contains(periodOf(r))).ToArray();
-        string Key(BctcStandardRow row) => row.ReportType + "|" + row.ItemCode + "|" + FinancialStatementMapping.NormalizeLabel(row.ItemName);
         foreach (var period in periods)
         {
             var report = selected.FirstOrDefault(r => periodOf(r) == period);
@@ -1144,21 +1144,18 @@ public partial class MainWindow : Window
                 var proof = proofOf(report);
                 header += "\n" + proof.Unit + " · " + proof.Scope + "\n" + proof.PeriodBasis;
             }
-            grid.Columns.Add(new DataGridTextColumn { Header = header, Binding = new System.Windows.Data.Binding($"PeriodValues[{period.Label}]"), Width = 175 });
+            var style = new Style(typeof(TextBlock));
+            style.Setters.Add(new Setter(ToolTipProperty, new System.Windows.Data.Binding($"PeriodStatus[{period.Label}]")));
+            grid.Columns.Add(new DataGridTextColumn { Header = header, Binding = new System.Windows.Data.Binding($"PeriodValues[{period.Label}]"), ElementStyle = style, Width = 175 });
         }
-        var templates = selected.Reverse().SelectMany(rowsOf).GroupBy(Key).Select(g => g.First());
         var output = new List<FinancialSeriesRowModel>();
-        foreach (var template in templates)
+        foreach (var line in StatementSeriesMapping.Build(periods, selected, periodOf, proofOf, rowsOf))
         {
-            var row = new FinancialSeriesRowModel { ItemName = template.ItemName, ItemCode = template.ItemCode };
+            var row = new FinancialSeriesRowModel { ItemName = line.Source.ItemName, ItemCode = line.Source.ItemCode, Form = FinancialReportingClassifier.Label(line.Identity.Family) };
             foreach (var period in periods)
             {
-                var report = selected.FirstOrDefault(r => periodOf(r) == period);
-                var candidates = report == null ? [] : rowsOf(report).Where(r => Key(r) == Key(template)).ToArray();
-                var item = candidates.Length == 1 ? candidates[0] : null;
-                int col = report == null ? 0 : proofOf(report).CanonicalColumnIndex ?? 0;
-                decimal? amount = item?.ConfirmedValue ?? (item?.SourceColumns.Count > col ? item.SourceColumns[col] : item?.CurrentPeriod);
-                row.PeriodValues[period.Label] = DataExporter.FormatMoney(amount);
+                row.PeriodValues[period.Label] = DataExporter.FormatMoney(line.Cells[period].Value);
+                row.PeriodStatus[period.Label] = line.Cells[period].Status;
             }
             output.Add(row);
         }
@@ -1642,7 +1639,7 @@ public partial class MainWindow : Window
         try
         {
             string path = Path.Combine(quarterly ? _storage.ExtractedQuarterlyDirectory : _storage.ExtractedAnnualDirectory, $"{ticker}_BCTC_Theo{(quarterly ? "Quy" : "Nam")}.xlsx");
-            var batch = await _database.GetReportBatchAsync(ticker);
+            var batch = await _database.GetReportBatchAsync(ticker, pdfOnly: false);
             if (quarterly) await DataExporter.ExportQuarterlySeriesWorkbookAsync(ticker, batch, path);
             else await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, path);
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
@@ -1650,34 +1647,20 @@ public partial class MainWindow : Window
         catch (Exception ex) { SetStatus("Không xuất/mở được Excel: " + ex.Message); Log(TxtStatus.Text); }
     }
 
-    private void BtnOpenTickerExcel_Click(object sender, RoutedEventArgs e)
+    private async void BtnOpenTickerExcel_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: DigitalizedTickerSummary row }) return;
-        string excelPath = File.Exists(row.ExcelPath) ? row.ExcelPath : Path.Combine(_storage.ExtractedDirectory, $"{row.Ticker}_BCTC_ToanBoKy.xlsx");
-        if (!File.Exists(excelPath))
-            excelPath = Path.Combine(_storage.GetTickerExportsDirectory(row.Ticker, quarterly: true), $"{row.Ticker}_BCTC_DayDu_Quy.xlsx");
-        if (!File.Exists(excelPath))
-            excelPath = Path.Combine(_storage.GetTickerExportsDirectory(row.Ticker, quarterly: false), $"{row.Ticker}_BCTC_DayDu_Nam.xlsx");
-
-        if (File.Exists(excelPath))
-        {
-            try { Process.Start(new ProcessStartInfo(excelPath) { UseShellExecute = true }); }
-            catch (Exception ex) { SetStatus("Không mở được Excel: " + ex.Message); Log(TxtStatus.Text); }
-        }
-        else
-        {
-            ExportAndOpenTickerExcel(row.Ticker);
-        }
+        if (sender is Button { DataContext: DigitalizedTickerSummary row })
+            await ExportAndOpenTickerExcelAsync(row.Ticker);
     }
 
-    private async void ExportAndOpenTickerExcel(string ticker)
+    private async Task ExportAndOpenTickerExcelAsync(string ticker)
     {
         try
         {
-            var batch = await _database.GetReportBatchAsync(ticker);
+            var batch = await _database.GetReportBatchAsync(ticker, pdfOnly: false);
             if (batch.PeriodCount == 0)
             {
-                MessageBox.Show($"Mã {ticker} chưa có số liệu BCTC đã số hóa để xuất Excel.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show($"Mã {ticker} chưa có dữ liệu bảng BCTC đã lưu để xuất Excel.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             bool quarterly = batch.BalanceSheets.Any(b => b.Quarter > 0);
@@ -2481,7 +2464,9 @@ public class StatementRatioModel
 
 public sealed class FinancialSeriesRowModel
 {
+    public string Form { get; set; } = "";
     public string ItemName { get; set; } = "";
     public string ItemCode { get; set; } = "";
     public Dictionary<string, string> PeriodValues { get; } = new();
+    public Dictionary<string, string> PeriodStatus { get; } = new();
 }
