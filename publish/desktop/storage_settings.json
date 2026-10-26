@@ -1,0 +1,9 @@
+{
+  "Storage": {
+    "BaseDirectory": "data",
+    "DownloadsDirectory": "data/download",
+    "ExtractedDirectory": "data/extracted",
+    "DatabasePath": "data/extracted/vnfinance_data.db",
+    "ExportsDirectory": "data/extracted/exports"
+  }
+}
