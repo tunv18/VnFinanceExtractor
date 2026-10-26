@@ -1552,7 +1552,7 @@ public partial class MainWindow : Window
 
                 string industry = comp?.Industry.ToString() ?? latest.Industry;
 
-                string excelPath = Path.Combine(_storage.ExtractedDirectory, "BCTC_ToanBoKy", $"{ticker}_BCTC_ToanBoKy.xlsx");
+                string excelPath = _storage.GetTickerAllPeriodsWorkbookPath(ticker);
                 if (!File.Exists(excelPath)) excelPath = Path.Combine(_storage.GetTickerExportsDirectory(ticker, latest.Quarter > 0), $"{ticker}_BCTC_{new ReportPeriod(latest.Year, latest.Quarter).FileSuffix}.xlsx");
                 if (!File.Exists(excelPath)) excelPath = Path.Combine(_storage.GetTickerExportsDirectory(ticker, latest.Quarter > 0), $"{ticker}_BCTC_{new ReportPeriod(latest.Year, latest.Quarter).FileSuffix}_NguonBang.xlsx");
                 bool hasExcel = File.Exists(excelPath);
@@ -1663,10 +1663,8 @@ public partial class MainWindow : Window
                 MessageBox.Show($"Mã {ticker} chưa có dữ liệu bảng BCTC đã lưu để xuất Excel.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            bool quarterly = batch.BalanceSheets.Any(b => b.Quarter > 0);
-            string dir = _storage.GetTickerExportsDirectory(ticker, quarterly);
-            Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, $"{ticker}_BCTC_DayDu_{(quarterly ? "Quy" : "Nam")}.xlsx");
+            string path = _storage.GetTickerAllPeriodsWorkbookPath(ticker);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             SetStatus($"Đang tạo và mở file Excel cho {ticker}...");
             await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, path);
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
@@ -2086,10 +2084,8 @@ public partial class MainWindow : Window
                 return;
             }
 
-            bool quarterly = batch.BalanceSheets.Any(b => b.Quarter > 0);
-            string dir = _storage.GetTickerExportsDirectory(ticker, quarterly);
-            Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, $"{ticker}_BCTC_DayDu_{(quarterly ? "Quy" : "Nam")}.xlsx");
+            string path = _storage.GetTickerAllPeriodsWorkbookPath(ticker);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, path);
             Log($"[Xuất Excel] {path}");
             SetStatus($"Đã xuất Excel: {path}");

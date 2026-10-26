@@ -162,6 +162,10 @@ public class StorageConfig
     public string GetTickerExportsDirectory(string ticker, bool quarterly)
         => Path.Combine(GetExtractedDirectory(quarterly), NormalizeTicker(ticker));
 
+    // Canonical all-period workbook used by both source-table export and Desktop open/export actions.
+    public string GetTickerAllPeriodsWorkbookPath(string ticker)
+        => Path.Combine(ExtractedDirectory, "BCTC_ToanBoKy", $"{NormalizeTicker(ticker)}_BCTC_ToanBoKy.xlsx");
+
     public IEnumerable<string> EnumeratePdfFiles()
     {
         var roots = new List<string> { DownloadsDirectory, Path.Combine(BaseDirectory, "downloads") };
@@ -193,15 +197,7 @@ public class StorageConfig
         Directory.CreateDirectory(ExtractedAnnualDirectory);
         Directory.CreateDirectory(ExtractedQuarterlyDirectory);
 
-        try
-        {
-            string oldNam = Path.Combine(ExtractedDirectory, "bctc_nam");
-            string oldQuy = Path.Combine(ExtractedDirectory, "bctc_quy");
-            if (Directory.Exists(oldNam) && Directory.GetFileSystemEntries(oldNam).Length == 0) Directory.Delete(oldNam, true);
-            if (Directory.Exists(oldQuy) && Directory.GetFileSystemEntries(oldQuy).Length == 0) Directory.Delete(oldQuy, true);
-        }
-        catch { }
-
+        // These folders may be active in current settings. Never delete them as legacy cleanup.
         MigrateLegacyFilesIfNecessary();
     }
 

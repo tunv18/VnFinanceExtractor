@@ -62,7 +62,7 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
                 var batch = await db.GetReportBatchAsync(ticker, pdfOnly: false);
                 await DataExporter.ExportQuarterlySeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedQuarterlyDirectory, $"{ticker}_BCTC_TheoQuy.xlsx"));
                 await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedAnnualDirectory, $"{ticker}_BCTC_TheoNam.xlsx"));
-                await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, Path.Combine(storage.ExtractedDirectory, "ToanBoKy", $"{ticker}_BCTC_ToanBoKy.xlsx"));
+                await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, storage.GetTickerAllPeriodsWorkbookPath(ticker));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { messages.Add("Bảng nguồn đã lưu; file chuỗi kỳ chưa ghi được (có thể đang mở trong Excel): " + ex.Message); }

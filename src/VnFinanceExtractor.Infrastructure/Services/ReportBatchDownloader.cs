@@ -411,10 +411,8 @@ public class ReportBatchDownloader
             var batch = await _database.GetReportBatchAsync(ticker);
             if (batch.PeriodCount == 0) continue;
 
-            bool hasQuarterly = batch.BalanceSheets.Any(b => b.Quarter > 0);
-            string exportDir = _storageConfig.GetTickerExportsDirectory(ticker, hasQuarterly);
-            Directory.CreateDirectory(exportDir);
-            string path = Path.Combine(exportDir, $"{ticker}_BCTC_DayDu_{(hasQuarterly ? "Quy" : "Nam")}.xlsx");
+            string path = _storageConfig.GetTickerAllPeriodsWorkbookPath(ticker);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, path);
             exported++;
         }

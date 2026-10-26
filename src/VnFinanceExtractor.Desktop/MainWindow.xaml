@@ -14,7 +14,7 @@
 
     <Window.Resources>
         <SolidColorBrush x:Key="BgBase" Color="#F5F5F8"/>
-        <SolidColorBrush x:Key="BgSidebar" Color="#1C293D"/>
+        <SolidColorBrush x:Key="BgSidebar" Color="#37393F"/>
         <SolidColorBrush x:Key="BgCard" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="BgCardAlt" Color="#F7F9FC"/>
         <SolidColorBrush x:Key="BgInput" Color="#FFFFFF"/>
@@ -280,7 +280,6 @@
                             <TextBlock Text="Số hóa PDF"/>
                         </StackPanel>
                     </RadioButton>
-                    <Button Content="✦  Trợ lý AI" Click="OpenAssistantChat_Click" Background="Transparent" Foreground="#DCE6F7" BorderThickness="0" HorizontalContentAlignment="Left" Padding="18,13"/>
                     <RadioButton x:Name="NavLogs" Style="{StaticResource NavBtn}" GroupName="Nav" Checked="Nav_Checked">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE9D5;" FontFamily="Segoe MDL2 Assets" FontSize="13" Width="25"/>
@@ -389,7 +388,7 @@
                         <!-- Nhóm nút Cập nhật tất cả danh mục (Kèm menu xổ xuống ẩn tùy chọn Tải full dữ liệu) -->
                         <Grid Grid.Column="3" VerticalAlignment="Center" Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal">
-                                <Button x:Name="BtnDownloadRecent" Content="Cập nhật dữ liệu danh mục" Style="{StaticResource SplitMainBtn}" Click="BtnDownloadRecent_Click" ToolTip="Lấy dữ liệu bảng CafeF: 8 quý và 5 năm gần nhất"/>
+                                <Button x:Name="BtnDownloadRecent" Content="⬇ Cập nhật tất cả danh mục" Style="{StaticResource SplitMainBtn}" Click="BtnDownloadRecent_Click" ToolTip="Lấy dữ liệu bảng CafeF: 8 quý và 5 năm gần nhất"/>
                                 <ToggleButton x:Name="ToggleDownloadOptions" Style="{StaticResource SplitToggleBtn}" ToolTip="Chọn phạm vi cập nhật dữ liệu bảng BCTC"/>
                             </StackPanel>
                             <Popup x:Name="PopupDownloadOptions" IsOpen="{Binding IsChecked, ElementName=ToggleDownloadOptions, Mode=TwoWay}" PlacementTarget="{Binding ElementName=BtnDownloadRecent}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
@@ -474,7 +473,7 @@
                                 <Button Grid.Column="4" Content="Xuất Excel" Style="{StaticResource GhostBtn}" Padding="13,6" MinHeight="30" Click="BtnExportAll_Click" ToolTip="Xuất tổng hợp đầy đủ danh mục"/>
                             </Grid>
                             <TabControl x:Name="DashboardRecords" Grid.Row="1" SelectionChanged="DashboardRecords_Changed" Margin="8,0,8,0">
-                                <TabItem Header="Tổng hợp dữ liệu doanh nghiệp">
+                                <TabItem Header="Tổng hợp BCTC toàn danh mục">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
@@ -507,13 +506,12 @@
                                                     </DataGridTextColumn.ElementStyle>
                                                 </DataGridTextColumn>
                                                 <DataGridTextColumn Header="Sàn" Binding="{Binding Exchange}" Width="65"/>
-                                                <DataGridTextColumn Header="Số kỳ đã lưu" Binding="{Binding PeriodCountDisplay}" Width="120">
+                                                <DataGridTextColumn Header="Số kỳ BCTC" Binding="{Binding PeriodCountDisplay}" Width="120">
                                                     <DataGridTextColumn.ElementStyle>
-                                                        <Style TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#17654C"/><Setter Property="TextAlignment" Value="Center"/></Style>
+                                                        <Style TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#17654C"/><Setter Property="TextAlignment" Value="Center"/><Setter Property="ToolTip"><Setter.Value><MultiBinding StringFormat="{}{0}&#x0a;{1}"><Binding Path="QualityDisplay"/><Binding Path="DownloadCoverage"/></MultiBinding></Setter.Value></Setter></Style>
                                                     </DataGridTextColumn.ElementStyle>
                                                 </DataGridTextColumn>
-                                                <DataGridTextColumn Header="Độ đầy đủ dữ liệu bảng" Binding="{Binding QualityDisplay}" Width="310"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="ToolTip" Value="{Binding QualityDisplay}"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
-                                                <DataGridTextColumn Header="Tiến độ tải 8 quý / 5 năm" Binding="{Binding DownloadCoverage}" Width="350"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="ToolTip" Value="{Binding DownloadCoverage}"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn><DataGridTextColumn Header="Kỳ mới nhất" Binding="{Binding LatestPeriod}" Width="120">
+                                                <DataGridTextColumn Header="Kỳ mới nhất" Binding="{Binding LatestPeriod}" Width="120">
                                                     <DataGridTextColumn.ElementStyle>
                                                         <Style TargetType="TextBlock"><Setter Property="FontWeight" Value="Bold"/><Setter Property="TextAlignment" Value="Center"/></Style>
                                                     </DataGridTextColumn.ElementStyle>
@@ -551,11 +549,6 @@
                                                 <DataGridTextColumn Header="Nợ/VCSH" Binding="{Binding DebtToEquityDisplay}" Width="75">
                                                     <DataGridTextColumn.ElementStyle>
                                                         <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/><Setter Property="FontFamily" Value="{StaticResource NumericFont}"/></Style>
-                                                    </DataGridTextColumn.ElementStyle>
-                                                </DataGridTextColumn>
-                                                <DataGridTextColumn Header="Excel riêng" Binding="{Binding ExcelDisplay}" Width="80">
-                                                    <DataGridTextColumn.ElementStyle>
-                                                        <Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Center"/><Setter Property="Foreground" Value="{StaticResource Indigo}"/></Style>
                                                     </DataGridTextColumn.ElementStyle>
                                                 </DataGridTextColumn>
                                                 <DataGridTemplateColumn Header="Excel Quý" Width="85">
@@ -602,7 +595,7 @@
                                         </Border>
                                     </Grid>
                                 </TabItem>
-                                <TabItem Header="Báo cáo của mã đang chọn"><Grid><DataGrid x:Name="GridPeriods">
+                                <TabItem Header="Chi tiết BCTC doanh nghiệp"><Grid><DataGrid x:Name="GridPeriods">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn Header="Kỳ báo cáo" Binding="{Binding Period}" SortMemberPath="SortKey" Width="110">
                                                 <DataGridTextColumn.ElementStyle>
@@ -638,7 +631,7 @@
                                             <DataGridTemplateColumn Header="Chức năng" Width="100"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="Xem báo cáo" Style="{StaticResource GhostBtn}" Background="Transparent" BorderThickness="0" Foreground="#4287A1" MinHeight="22" Padding="0" FontSize="10.5" Click="RecordView_Click"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid><Border IsHitTestVisible="False" VerticalAlignment="Center" Padding="20,55"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=GridPeriods}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style><StackPanel HorizontalAlignment="Center"><TextBlock Text="Chưa có báo cáo phù hợp" FontSize="13" Foreground="#73767C" HorizontalAlignment="Center"/><TextBlock Text="Dữ liệu hiển thị sau khi nhận bảng BCTC CafeF." Style="{StaticResource Caption}" Margin="0,8,0,0" HorizontalAlignment="Center"/></StackPanel></Border></Grid></TabItem>
-                                <TabItem Header="Báo cáo còn thiếu"><Grid><DataGrid x:Name="GridLate">
+                                <TabItem Header="Tiến độ nạp dữ liệu"><Grid><DataGrid x:Name="GridLate">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn Header="Mã" Binding="{Binding Ticker}" Width="70">
                                                 <DataGridTextColumn.ElementStyle>
