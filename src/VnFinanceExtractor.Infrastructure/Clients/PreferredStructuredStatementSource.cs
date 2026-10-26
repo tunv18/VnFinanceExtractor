@@ -64,7 +64,7 @@ public sealed class PreferredStructuredStatementSource(CafeFFinancialClient cafe
                     }
                 }
             }
-            bool complete = first.DiscoveryComplete || second?.CompleteDiscovery == true;
+            bool complete = first.DiscoveryComplete;
             string directory = Path.Combine(storage.ExtractedDirectory, "sources", ticker); Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, $"{ticker}_{period.FileSuffix}_NguonBang{(complete ? "" : ".partial")}.json");
             string temporary = path + ".tmp";
@@ -72,6 +72,6 @@ public sealed class PreferredStructuredStatementSource(CafeFFinancialClient cafe
             data.ExtractionLogs.Add($"Đối chiếu CafeF/VNDIRECT: {comparisons.Count} chỉ tiêu chung; xem Comparisons trong {path}.");
             output.Add(new(period, data, path));
         }
-        return new(output, messages, first.DiscoveryComplete || second?.CompleteDiscovery == true);
+        return new(output, messages, first.DiscoveryComplete);
     }
 }

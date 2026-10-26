@@ -1,6 +1,6 @@
 # VnFinance Terminal (Local Desktop Application)
 
-> **Phần mềm chạy 100% trên máy tính (Windows Desktop/WPF) — Tải, số hóa và phân tích BCTC có nguồn và trạng thái kiểm định.**
+> **Phần mềm Windows Desktop/WPF — tải dữ liệu bảng BCTC CafeF, lưu và phân tích theo nguồn/kiểm định.**
 > Chỉ tải các mã có trong `symbols_whatlists.txt`, dữ liệu lưu theo từng mã trong thư mục `data/`.
 
 ---
@@ -18,7 +18,7 @@ Cập nhật danh mục và tải theo mã chỉ tải trong phạm vi 8 quý / 
 Các thao tác tải:
 * Chỉ xử lý các mã trong **`symbols_whatlists.txt`** (mỗi dòng một mã). File trống ⇒ **không tải gì cả** (hiện hướng dẫn thay vì tự dùng danh sách khác).
 * Chạy **đa luồng**, kỳ nào đã có trong SQLite thì **bỏ qua** (incremental).
-* **Tự động số hóa mọi tệp PDF** đang nằm trong `data/downloads/` trước khi tải dữ liệu mới.
+* Nút cập nhật chỉ lấy bảng CafeF và đối chiếu VNDIRECT, lưu SQLite/Excel. PDF do người dùng tự tải nếu cần và chọn xử lý thủ công; không phải đầu vào của lượt cập nhật bảng.
 * Xuất Excel chuỗi kỳ cho từng mã: `data/extracted/bctc_quy/<MÃ>/` và `data/extracted/bctc_nam/<MÃ>/`. SQLite vẫn dùng chung; không tự di chuyển/xóa dữ liệu cũ.
 
 ## 2. Tự động tải theo mùa báo cáo tài chính
@@ -34,17 +34,12 @@ Phần mềm ưu tiên quét trong các cửa sổ công bố dưới đây. Đ�
 
 * **Trong mùa**: quét các kỳ đang công bố và những mã/kỳ còn thiếu, mỗi 6 giờ. Xét đồng thời báo cáo năm và Q1 khi cửa sổ chồng nhau; không đợi tới hạn mới bắt đầu tìm.
 * **Ngoài mùa**: bỏ quét danh mục đã đủ dữ liệu; chỉ tìm những mã/kỳ quá hạn còn thiếu, mỗi 24 giờ. Phạm vi tự động luôn giới hạn trong 8 quý và 5 năm; không chuyển sang full. Mốc quét được lưu để khởi động lại không quét dồn.
-* **Nộp chậm / nộp bù**: tiếp tục kiểm tra trong phạm vi mặc định cho đến khi có PDF đã số hóa. Lỗi nguồn được báo riêng và thử lại sau 1 giờ; lỗi kết nối không đồng nghĩa doanh nghiệp chưa công bố.
+* **Nộp chậm / nộp bù**: tiếp tục kiểm tra trong phạm vi mặc định cho đến khi nhận được các bảng BCTC của kỳ đó. Lỗi nguồn được báo riêng và thử lại sau 1 giờ; lỗi kết nối không đồng nghĩa doanh nghiệp chưa công bố.
 * Bảng **“MÃ NỘP CHẬM / NỘP BÙ BCTC”** trên Tổng quan liệt kê từng mã chưa có BCTC kỳ đã tới hạn, số ngày trễ và hạn nộp.
 
-## 3. Số hóa PDF tự động
+## 3. PDF tùy chọn, do người dùng tải thủ công
 
-* Khi ứng dụng đang mở, thư mục tải về được kiểm tra mỗi 30 giây, độc lập với mùa công bố. CLI `watch` cũng chạy liên tục cho tới Ctrl+C.
-* PDF mới tải về `data/download/bctc_nam/<MÃ>` và `data/download/bctc_quy/<MÃ>` được bóc tách, chuẩn hóa vị trí chỉ tiêu, kiểm định cân đối, tính chỉ số và ghi vào SQLite (`data/extracted/vnfinance_data.db`).
-* Mã và kỳ được xác định từ tên tệp (`<MÃ>_Q<n>_<Năm>.pdf`), ưu tiên hơn metadata trong file — tránh nhận nhầm kỳ.
-* PDF **bản scan**: Desktop dùng OCR tích hợp Windows, giới hạn hai tác vụ OCR đồng thời. Số nhận dạng được gắn cờ chưa xác minh; không tự dùng vào chỉ số/tổng hợp hoặc cho phép xóa PDF trước khi đối chiếu. Nếu máy thiếu ngôn ngữ OCR thì báo lỗi cụ thể; CLI mặc định vẫn báo cần OCR.
-* Tải vào tệp `.part`, kiểm tra dấu PDF và phần kết thúc rồi mới đổi tên. Chỉ ghi checkpoint sau số hóa/xuất Excel thành công; PDF mới/thay đổi được kiểm tra SHA-256, phân biệt cả đường dẫn khi trùng tên.
-* Tab **Số hóa PDF** cho phép chạy lại thủ công cho một tệp hoặc toàn bộ thư mục.
+PDF không được ứng dụng tự tìm hoặc tải trong lượt cập nhật. Khi cần đối chiếu thuyết minh/kiểm toán, người dùng tải file từ nguồn công bố rồi chọn **Số hóa PDF đã chọn** hoặc **Quét thư mục PDF đã tải**. Không có watcher/OCR tự chạy khi khởi động hoặc tải bảng CafeF. Dữ liệu PDF cũ được giữ để đối chiếu; khi đổi sang bảng CafeF, bản dữ liệu cũ được sao lưu và các ô nhập tay có xác nhận được bảo vệ.
 
 ## 4. Giao diện
 
@@ -62,7 +57,7 @@ data/
 │   ├── bctc_nam/FPT/   Excel/CSV/JSON đã bóc tách theo mã
 │   └── vnfinance_data.db  SQLite dùng chung và checkpoint hiện hữu
 ├── downloads/         Dữ liệu cũ vẫn được đọc, không tự di chuyển/xóa
-└── pdf_scan_state.json Mốc quét theo mã/kỳ còn thiếu
+└── table_scan_state.json Lịch kiểm tra nguồn bảng theo mã/kỳ còn thiếu
 ```
 
 `storage_settings.json` cho phép đổi `BaseDirectory` sang ổ/thư mục khác; biến môi trường `VNFINANCE_DATA_DIR`, `VNFINANCE_DOWNLOADS_DIR`, `VNFINANCE_EXTRACTED_DIR` được ưu tiên hơn.
@@ -82,18 +77,18 @@ dotnet run --project src/VnFinanceExtractor.Cli -- 8q        # 8 quý gần nh�
 dotnet run --project src/VnFinanceExtractor.Cli -- 5y        # 5 năm gần nhất
 dotnet run --project src/VnFinanceExtractor.Cli -- full      # toàn bộ lịch sử
 dotnet run --project src/VnFinanceExtractor.Cli -- season    # một lượt quét mùa / mã nộp chậm
-dotnet run --project src/VnFinanceExtractor.Cli -- watch     # theo dõi PDF và tự quét liên tục
+dotnet run --project src/VnFinanceExtractor.Cli -- watch     # theo dõi kỳ bảng còn thiếu theo lịch thông minh
 dotnet run --project src/VnFinanceExtractor.Cli -- late      # mã nộp chậm / nộp bù
 dotnet run --project src/VnFinanceExtractor.Cli -- digitalize # số hóa PDF đã tải
 ```
 
-## Nguồn PDF và giới hạn xác minh
+## Nguồn bảng và PDF thủ công
 
-Hai nút cập nhật, `8q`, `5y`, `full`, `season` và `watch` dùng luồng PDF công khai. Đã xóa bộ sinh số liệu và PDF mẫu; không tự điền số liệu, tên hãng kiểm toán hoặc ý kiến chấp nhận toàn phần khi thiếu bằng chứng. CafeF được tìm qua danh sách tin doanh nghiệp có phân trang và PDF đính kèm trong bài công bố; trang tài liệu công khai Vietstock là nguồn bổ sung cho các liên kết PDF hiển thị trực tiếp. Trang yêu cầu đăng nhập/JavaScript hoặc API riêng chưa được hỗ trợ tự động. Chỉ nhận kỳ được ghi rõ trong tiêu đề tài liệu; bỏ tin ký hợp đồng kiểm toán, không suy kỳ từ ngày đăng tin. Tìm BCTC qua API CBTT CafeF, mỗi trang tối đa 100 bản ghi, tối đa 50 trang; dừng khi đủ kỳ hoặc hết phạm vi năm. Chưa tìm thấy đủ kỳ không được hiểu là đã đủ lịch sử.
+Hai nút cập nhật, `8q`, `5y`, `full`, `season` và `watch` chỉ lấy dữ liệu bảng CafeF và đối chiếu VNDIRECT. Không tìm/tải PDF hoặc chạy OCR khi nguồn bảng thiếu hay gặp lỗi. Kỳ thiếu được ghi lại để bổ sung nguồn bảng ở lượt tiếp theo. Không sinh số liệu, tên hãng kiểm toán hoặc ý kiến kiểm toán để lấp dữ liệu trống.
 
-Các phương thức trong `VnStockApiClient` chỉ đọc dữ liệu có dấu nguồn PDF trong SQLite; thiếu dữ liệu thì trả null/danh sách rỗng. Kiểm thử nghiệp vụ PDF dùng tài liệu công bố thật qua biến `VNFINANCE_TEST_PDF`; nếu chưa có file thì báo skipped, không sinh PDF hoặc số liệu thay thế. Kiểm thử lịch và cấu trúc thư mục chạy độc lập. Truy cập nguồn thật còn phụ thuộc khả dụng và cấu trúc trang; khi lỗi, ứng dụng ghi rõ mã bị ảnh hưởng. Không coi một lượt không tìm được liên kết là bằng chứng không tồn tại báo cáo.
+PDF do người dùng tự tải từ nguồn công bố nếu cần đối chiếu, rồi chọn xử lý tại tab Số hóa PDF. Kiểm thử nghiệp vụ PDF dùng tài liệu thật qua `VNFINANCE_TEST_PDF`; khi chưa có tài liệu thì bỏ qua, không tạo PDF mẫu. Dữ liệu bảng và PDF thủ công cùng lưu trong SQLite nhưng giữ nguồn, đơn vị, phạm vi và trạng thái xác minh riêng.
 
-Cần giữ ứng dụng hoặc tiến trình CLI `watch` đang chạy để tự động hoạt động; hiện chưa cài Windows Service/Task Scheduler. Khi tắt ứng dụng, các tệp đã tải vẫn được xử lý vào lần mở kế tiếp.
+Cần giữ ứng dụng hoặc tiến trình CLI `watch` đang chạy để lịch cập nhật bảng hoạt động; chưa cài Windows Service/Task Scheduler. Khởi động ứng dụng không tự xử lý PDF.
 
 ### Kiểm thử trên PDF thật
 
@@ -101,11 +96,11 @@ Cần giữ ứng dụng hoặc tiến trình CLI `watch` đang chạy để t�
 VNFINANCE_TEST_PDF=/duong-dan/FPT_BCTC_Q3_2025.pdf dotnet test tests/VnFinanceExtractor.Tests -c Release
 ```
 
-Giữ nguyên nội dung PDF gốc. Các tệp tải dở hoặc bản scan không được tạo số liệu giả để lấp chỗ trống. Chưa xác minh được đường tải tự động HOSE/HNX trong môi trường hiện tại (HTTP 503); không khai báo đã tích hợp nguồn sở trước khi kiểm tra được danh sách công bố và tệp thật. CafeF/Vietstock cũng có thể lỗi theo thời điểm. Nên ưu tiên nguồn sở khi kết nối được, rồi mới dùng nguồn tổng hợp dự phòng.
+Giữ nguyên nội dung PDF gốc. Không tạo số liệu giả cho tệp lỗi hoặc bản scan không đọc đủ. Người dùng tự chọn nguồn tải tài liệu; ứng dụng không tự tải PDF từ HOSE/HNX, CafeF hay Vietstock trong luồng cập nhật bảng.
 
 ## File tổng hợp toàn danh mục
 
-Nút **Xuất tổng hợp** ghi `data/extracted/BCTC_TongHop_ToanDanhMuc.xlsx`. Luồng tải/số hóa tự động làm mới file một lần sau mỗi lượt có PDF mới; nếu Excel đang khóa file, lượt quét sau thử lại. CLI `market <năm>` xuất bản theo năm và dùng năm trước làm ngữ cảnh tính chỉ số bình quân/tăng trưởng.
+Nút **Xuất tổng hợp** ghi `data/extracted/BCTC_TongHop_ToanDanhMuc.xlsx`. Luồng cập nhật bảng làm mới file sau khi nhận dữ liệu; số hóa thủ công cũng đồng bộ kết quả. Nếu Excel đang khóa file, lượt cập nhật sau thử lại. CLI `market <năm>` xuất bản theo năm và dùng năm trước làm ngữ cảnh tính chỉ số bình quân/tăng trưởng.
 
 Workbook gồm 5 sheet:
 
@@ -193,7 +188,7 @@ Sau lưu, phần mềm xuất lại bản theo kỳ, tính lại chỉ số từ
 
 ### Xóa PDF sau số hóa
 
-Không tự xóa PDF. Chỉ kỳ được xác nhận đủ chỉ tiêu của mô hình, toàn văn PDF đủ trang không còn cảnh báo chất lượng, đơn vị/phạm vi phù hợp, không còn ô OCR chờ xác minh và không chênh lệch tổng tài sản/nguồn vốn mới được ghi nhận đủ điều kiện lưu trữ. Hồ sơ này cùng Excel/JSON tồn tại độc lập với PDF. Sau khi người dùng xóa PDF, cập nhật không tải lại kỳ đủ điều kiện đó. Bản nhập tay đầy đủ cũng có hồ sơ tương ứng. Kỳ còn thiếu/OCR chưa xác minh không được coi là hoàn tất. Cần giữ SQLite, các bản Excel/JSON và bản sao lưu; chỉ có file Excel rời từ phiên bản cũ không tự chứng minh toàn bộ số liệu đã kiểm định.
+Không tự xóa PDF. Chỉ kỳ được xác nhận đủ chỉ tiêu của mô hình, toàn văn PDF đủ trang không còn cảnh báo chất lượng, đơn vị/phạm vi phù hợp, không còn ô OCR chờ xác minh và không chênh lệch tổng tài sản/nguồn vốn mới được ghi nhận đủ điều kiện lưu trữ. Hồ sơ này cùng Excel/JSON tồn tại độc lập với PDF. Ứng dụng không tự tải lại PDF, kể cả sau khi người dùng xóa tài liệu. Bản nhập tay đầy đủ cũng có hồ sơ tương ứng. Kỳ còn thiếu/OCR chưa xác minh không được coi là hoàn tất. Cần giữ SQLite, các bản Excel/JSON và bản sao lưu; chỉ có file Excel rời từ phiên bản cũ không tự chứng minh toàn bộ số liệu đã kiểm định.
 
 ### SSI / VNDIRECT / VCI / KBSV
 
@@ -208,7 +203,7 @@ Các kiểm thử thiếu dữ liệu/ánh xạ/chống số giả chạy độc
 Độ đầy đủ 50 trường kỳ hiện tại không xác nhận toàn bộ thuyết minh hoặc các cột so sánh OCR. Nếu cần giữ khả năng đối chiếu nguyên bản các phần đó, cần lưu PDF/bản sao gốc; các cột OCR còn lại vẫn ghi rõ chưa xác minh.
 
 
-Khởi động không tự quét lại toàn bộ kho PDF cũ 20 GB. Với PDF đã tải trước đó, vào **Số hóa PDF → Quét thư mục PDF đã tải** một lần. Không có bộ giám sát tự chạy OCR. Tải xong PDF sẽ chờ người dùng số hóa thủ công. Cập nhật tự động chỉ kiểm tra mã còn thiếu; mã đã có kỳ hiện hành chờ cửa sổ công bố quý/năm tiếp theo.
+Khởi động không tự quét lại toàn bộ kho PDF cũ 20 GB. Với PDF đã tải trước đó, vào **Số hóa PDF → Quét thư mục PDF đã tải** một lần. Không có bộ giám sát tự chạy OCR. PDF người dùng tự tải sẽ chờ thao tác số hóa thủ công. Cập nhật tự động chỉ kiểm tra mã còn thiếu; mã đã có kỳ hiện hành chờ cửa sổ công bố quý/năm tiếp theo.
 
 Workflow **Windows build and startup check** chạy thủ công (`workflow_dispatch`), biên dịch bản kèm runtime, kiểm thử dữ liệu và khởi tạo EXE/WPF trên Windows Server 2022 bằng `--smoke-test`. Chế độ này dùng thư mục kiểm thử riêng, bỏ tự quét/tải mạng và không sinh số liệu tài chính; marker chỉ ghi ứng dụng đã khởi tạo. Kiểm tra này không thay thế kiểm thử OCR/ngôn ngữ và tương tác trực tiếp trên Windows 11.
 
@@ -221,7 +216,7 @@ Khi nâng cấp từ bộ đọc cũ, các trường chưa có `ExtractionVersio
 
 ### Trợ lý tài chính và nguồn bảng
 
-Xem [hướng dẫn nguồn dữ liệu, ánh xạ BCTC, định giá và trợ lý tài chính](docs/FINANCIAL_ASSISTANT_WORKSPACE.md). Ưu tiên lấy bảng dữ liệu; PDF bù bảng thiếu. Trợ lý dùng Kilo/API cloud, nhập khóa trên giao diện và lưu bảo vệ bằng Windows DPAPI; không chạy mô hình AI local. Trợ lý chỉ mở biểu mẫu chỉnh dữ liệu tài chính có kiểm tra, không sửa code/PDF gốc; số liệu chưa xác minh không tự dùng tính chỉ số.
+Xem [hướng dẫn nguồn dữ liệu, ánh xạ BCTC, định giá và trợ lý tài chính](docs/FINANCIAL_ASSISTANT_WORKSPACE.md). Cập nhật chỉ lấy dữ liệu bảng; PDF do người dùng tự tải và xử lý riêng khi cần. Trợ lý dùng Kilo/API cloud, nhập khóa trên giao diện và lưu bảo vệ bằng Windows DPAPI; không chạy mô hình AI local. Trợ lý chỉ mở biểu mẫu chỉnh dữ liệu tài chính có kiểm tra, không sửa code/PDF gốc; số liệu chưa xác minh không tự dùng tính chỉ số.
 
 Trong **Trợ lý AI → Model & API**, model nhập tay vẫn có thể dùng qua **Kilo Gateway** với khóa Kilo: bấm **Nhập model khác trong Kilo**, gõ Model ID và **Kiểm tra API / model**. Có thêm cấu hình API tương thích OpenAI của nhà cung cấp khác; không bắt buộc lấy danh sách model.
 
@@ -231,3 +226,6 @@ Ghép toàn bộ lịch sử dữ liệu bảng CafeF: [quy tắc dòng/cột, d
 
 
 Liên kết hai dự án bằng [Excel tổng hợp có schema phiên bản](docs/VNSTOCK_EXCEL_LINK.md). [Icon và tạo shortcut Desktop Windows](docs/WINDOWS_SHORTCUT.md).
+
+
+**Trợ lý robot nổi:** xuất hiện ngoài các tab, kéo để đặt vị trí, bấm để mở chat riêng. Có bong bóng hội thoại, gợi ý hỏi, thu gọn vào robot, phiên mới theo mã/kỳ hiện tại và ngăn Model/API. [Chi tiết và phạm vi kiểm tra](docs/CAFEF_PIPELINE_AUDIT.md).

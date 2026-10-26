@@ -1,15 +1,17 @@
+> Cập nhật hiện hành: lượt tải tự động/thủ công qua nút cập nhật chỉ lấy dữ liệu bảng. PDF người dùng tự tải và xử lý trên tab riêng. Trợ lý trò chuyện mở từ robot nổi toàn ứng dụng.
+
 # VnFinance: dữ liệu bảng, đối chiếu và trợ lý tài chính
 
 ## Phạm vi thay đổi
 
 - Cập nhật mặc định vẫn là **8 quý mục tiêu + 5 năm**. Nguồn chưa có kỳ nào thì kỳ đó vẫn còn thiếu; không thay bằng 0 hoặc âm thầm đổi thành kỳ khác.
-- Desktop, CLI và tác vụ mùa báo cáo ưu tiên bảng chi tiết CafeF và đối chiếu VNDIRECT song song. CafeF PDF dùng cho kỳ thiếu bảng/chỉ tiêu cốt lõi. Nguồn bảng bị lỗi/chưa phân trang hết không được coi là thiếu báo cáo và không tự chuyển cả lịch sử sang tải PDF.
+- Desktop, CLI và tác vụ mùa báo cáo chỉ lấy bảng chi tiết CafeF và đối chiếu VNDIRECT song song. Nguồn bảng thiếu/lỗi không kích hoạt tải PDF. PDF do người dùng tự tải nếu cần, rồi xử lý thủ công tại tab Số hóa PDF.
 - Toàn bộ lịch sử dữ liệu bảng nằm trong **Tải theo mã → Phạm vi nâng cao**. Nút tải hàng loạt PDF cũ vẫn ẩn. Chỉ lấy lịch sử cho các mã người dùng nhập.
-- Tab **Tiến độ từng kỳ** hiển thị trạng thái tìm nguồn, lỗi nguồn, tải PDF, số hóa, dữ liệu bảng còn xác minh. Số liệu tổng tiến độ tính trên kỳ mục tiêu, không báo 100% vì chỉ tìm thấy một phần mục tiêu. Lượt cuối lưu `last_report_acquisition.json` trong thư mục dữ liệu.
+- Tab **Tiến độ từng kỳ** hiển thị trạng thái nhận bảng CafeF, lỗi nguồn, kỳ thiếu và dữ liệu còn chờ xác minh. Số liệu tổng tiến độ tính trên kỳ mục tiêu, không báo 100% vì chỉ tìm thấy một phần mục tiêu. Lượt cuối lưu `last_report_acquisition.json` trong thư mục dữ liệu.
 
 ## Bảo toàn và ánh xạ BCTC
 
-**Số hóa PDF chỉ chạy thủ công trên tab Số hóa PDF**, gồm ba bảng chính, toàn văn thuyết minh và ý kiến kiểm toán/soát xét. Chọn file chưa khởi chạy; bấm nút số hóa mới bắt đầu. Cập nhật API, tải PDF và khởi động ứng dụng không chạy OCR nền. Các dòng không tách được số, dòng xuống hàng, tiêu đề, mã chưa ánh xạ và cột ngoài biểu mẫu thông thường vẫn được giữ trong dữ liệu nguồn. Điều này bảo toàn **văn bản đã nhận dạng**, không bảo đảm OCR đúng 100% hoặc tái tạo hình ảnh/ô gộp của PDF.
+**Số hóa PDF chỉ chạy thủ công trên tab Số hóa PDF**, gồm ba bảng chính, toàn văn thuyết minh và ý kiến kiểm toán/soát xét. Chọn file chưa khởi chạy; bấm nút số hóa mới bắt đầu. Cập nhật API và khởi động ứng dụng không chạy OCR nền. Các dòng không tách được số, dòng xuống hàng, tiêu đề, mã chưa ánh xạ và cột ngoài biểu mẫu thông thường vẫn được giữ trong dữ liệu nguồn. Điều này bảo toàn **văn bản đã nhận dạng**, không bảo đảm OCR đúng 100% hoặc tái tạo hình ảnh/ô gộp của PDF.
 
 - `FinancialStatementMapping` dùng tên có ý nghĩa chính xác theo loại hình, thay cho so trùng một nửa từ hoặc coi mã dòng là cố định. Nguồn ghi mã 280 cho tổng tài sản thì giữ 280; không mặc định 270 luôn là tổng tài sản.
 - LNST toàn doanh nghiệp, LNST thuộc công ty mẹ, lợi ích không kiểm soát và lợi nhuận chưa phân phối là các khái niệm riêng. Không dùng một chỉ tiêu thay chỉ tiêu khác.
@@ -17,7 +19,7 @@
 - Các ô nhập tay có **giá trị xác nhận và nguồn riêng**; không sửa mất `SourceText`, các cột gốc hay mã nguồn. Ghép chuỗi kỳ không còn dùng mã trùng làm căn cứ đủ khi tên chỉ tiêu khác nghĩa.
 - EPS được xác nhận theo VNĐ/CP, độc lập thang tiền triệu/tỷ của bảng KQKD.
 - Workbook từng tệp giữ dòng nguồn/ô nguyên văn; workbook chuỗi kỳ có thêm `Dong nguon cac ky`. Workbook tổng hợp tiếp tục để trống đầu vào chưa xác minh, có thêm tình trạng sức khỏe và định giá theo giả định đã lưu. Ô thiếu hiển thị `-`, số 0 được nguồn khai báo rõ vẫn là 0.
-- Phiên bản ánh xạ `pdf-v9`/manifest `evidence-v9:`. OCR checkpoint theo trang vẫn dùng lại được; đổi ánh xạ không buộc nhận dạng lại toàn bộ trang. Bản lưu đủ điều kiện v5–v8 vẫn tránh tải lại PDF; dọn PDF phải đáp ứng kiểm định v9 hiện hành.
+- Phiên bản ánh xạ `pdf-v9`/manifest `evidence-v9:`. OCR checkpoint theo trang vẫn dùng lại được; đổi ánh xạ không buộc nhận dạng lại toàn bộ trang. PDF không được tự tải lại; dọn PDF phải đáp ứng kiểm định v9 hiện hành.
 
 ## Chế độ kế toán và mã dòng nguồn
 
@@ -35,7 +37,7 @@ Mã `VND:12700` là mã của nhà cung cấp, không phải mã dòng 12700 the
 
 Phản hồi thực tế dùng kiểm tra chưa nêu đủ phạm vi, đơn vị và cơ sở quý/lũy kế. Vì vậy số nguồn được lưu và xuất trong `*_NguonBang.xlsx`/JSON ở trạng thái chờ xác minh, **không tự dùng để tính chỉ số**. Đủ ba bảng và chỉ tiêu cốt lõi nguồn không có nghĩa đã kiểm toán/xác minh toàn bộ số liệu. Dùng **Bổ sung BCTC bằng tay → Nạp các ô nguồn đang chờ xác minh**, chọn đơn vị, phạm vi và cơ sở KQKD/LCTT riêng, đối chiếu rồi xác nhận. Không nhập lại từng số đã có.
 
-Phân trang lỗi giữ tệp `.partial` và checkpoint, không ghi đè bản nguồn hoàn chỉnh. Lượt bị ngắt có thể tiếp tục từ các trang đã nhận trong 6 giờ. Lượt đã hoàn tất được kiểm tra nguồn trực tiếp khi cập nhật lại. PDF tiếp tục dùng Range/If-Range với kiểm tra phản hồi trước khi nối dữ liệu.
+Phân trang lỗi giữ tệp `.partial` và checkpoint, không ghi đè bản nguồn hoàn chỉnh. Lượt bị ngắt có thể tiếp tục từ các trang đã nhận trong 6 giờ. Lượt đã hoàn tất được kiểm tra nguồn trực tiếp khi cập nhật lại. Luồng cập nhật không dùng bộ tải PDF; các tiện ích tải tài liệu cũ còn trong mã để tương thích và không được gọi từ Desktop/CLI cập nhật.
 
 CafeF: xử lý trường Year/Quarter/Count dạng số hoặc chuỗi, lỗi cấu trúc phản hồi, lỗi HTTP tạm thời, trang lặp; giữ các kỳ tìm được trước lỗi trang sau. Không dùng `Lnstctm` trong danh sách công bố làm LNST BCTC. Không dừng sớm chỉ vì một trang chứa kỳ cũ, và dùng ngày công bố để phân giải các bản cùng ưu tiên.
 
@@ -43,7 +45,7 @@ SSI/VCI/KBSV chưa có bằng chứng thực tế đầy đủ để chứng nh�
 
 ## Lịch cập nhật thông minh và PDF
 
-Tự động chỉ theo dõi kỳ quý/năm hiện hành đã mở cửa sổ công bố. Mã đã đủ ba bảng nguồn chờ cửa sổ công bố tiếp theo; không hỏi lại nguồn hằng ngày. Mã thiếu/nộp chậm hoặc nguồn lỗi dùng backoff 1–48 giờ tùy mùa/lỗi/số lần chưa có dữ liệu. Bấm cập nhật thủ công để kiểm tra nguồn ngay, mặc định 8 quý + 5 năm. Tiến độ tách dữ liệu nguồn, PDF chờ số hóa, ô chưa xác minh và kỳ chưa tìm được; PDF tải về không được báo là đã số hóa.
+Tự động chỉ theo dõi kỳ quý/năm hiện hành đã mở cửa sổ công bố. Mã đã đủ ba bảng nguồn chờ cửa sổ công bố tiếp theo; không hỏi lại nguồn hằng ngày. Mã thiếu/nộp chậm hoặc nguồn lỗi dùng backoff 1–48 giờ tùy mùa/lỗi/số lần chưa có dữ liệu. Bấm cập nhật thủ công để kiểm tra nguồn ngay, mặc định 8 quý + 5 năm. Tiến độ hiển thị kỳ bảng đã nhận, kỳ đủ ba bảng, tổng kỳ mục tiêu và lỗi nguồn; không tính PDF có sẵn thành kỳ bảng đã hoàn tất.
 
 Bộ đọc giữ tất cả dòng/cột nguồn thay vì ép doanh nghiệp vào một số dòng cố định. Báo cáo có font Unicode lỗi/TCVN3/VNI, trang ảnh hoặc nhiều dòng số không tách được sẽ được đánh dấu đọc lại chọn lọc. Các trang đã lưu tốt được dùng lại; nút sửa trang cho phép OCR lại đúng trang. Bộ OCR hiện có xoay thử để xử lý trang ngang. Toàn văn theo trang/dòng và chủ đề thuyết minh được giữ trong SQLite, workbook và tab nguồn của trợ lý. Kiểm tra chủ đề thuyết minh không đủ để kết luận gian lận.
 

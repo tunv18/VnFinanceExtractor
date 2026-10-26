@@ -43,3 +43,21 @@ auto = (root / 'src/VnFinanceExtractor.Infrastructure/Services/AutomaticReportSe
 assert 'DigitalizeFileAsync(' not in auto and 'ProcessAllDownloadsAsync(' not in auto
 assert 'FileSystemWatcher' not in code
 print('PASS: cloud-only assistant; Kilo free default; protected credentials; no automatic PDF OCR.')
+
+# Table updates cannot acquire documents. Keep this guard independent of misleading legacy DTO names.
+assert '.FindAsync(' not in auto and '.DownloadAsync(' not in auto
+assert 'EnumeratePdfFiles' not in auto and 'GetArchivedPeriodsAsync' not in auto
+assert 'new AutomaticReportService(_storage, _database, _digitalizer);' in code
+assert 'RobotOverlayCanvas' in code and 'new AssistantRobot(' in code
+robot = (root / 'src/VnFinanceExtractor.Desktop/AssistantRobot.cs').read_text()
+assert 'CaptureMouse()' in robot and 'DoubleAnimationUsingKeyFrames' in robot
+assert 'SystemParameters.ClientAreaAnimation' in robot
+assert 'CopySessionFrom' in window and 'NewConversationRequested' in window
+assert '_messages' in window and 'AddMessage(' in window
+print('PASS: table-only updater cannot discover/download PDFs; global movable animated robot; separate chat with message bubbles and frozen context.')
+
+# WPF Thickness accepts a uniform value or four sides, never the two-value CSS shorthand.
+for source in (root / 'src/VnFinanceExtractor.Desktop').glob('*.cs'):
+    for match in re.finditer(r'(?:Padding|Margin|BorderThickness)\s*=\s*new\(([^()]*)\)', source.read_text(encoding='utf-8-sig')):
+        assert len(match.group(1).split(',')) in (1, 4), (source.name, match.group(0))
+print('PASS: Desktop Thickness initializers use valid constructor arities.')

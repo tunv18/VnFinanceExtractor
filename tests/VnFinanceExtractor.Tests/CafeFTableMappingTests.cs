@@ -233,3 +233,25 @@ public class CafeFTableMappingTests
             => Task.FromResult(new StructuredStatementResult([], []));
     }
 }
+
+public class CafeFPreferredSourceMigrationTests
+{
+    [RealCafeFTablesFact]
+    public void Tables_Can_Replace_Parser_Caches_But_Cannot_Overwrite_User_Confirmed_Cells()
+    {
+        string directory = Environment.GetEnvironmentVariable("VNFINANCE_TEST_CAFEF_TABLES_DIR")!;
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "manifest.json")));
+        var entry = manifest.RootElement.GetProperty("Pages").EnumerateArray().First(p => p.GetProperty("Statement").GetString() == "IS");
+        using var actual = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, entry.GetProperty("File").GetString()!)));
+        var income = CafeFFinancialClient.ParseTable(manifest.RootElement.GetProperty("Ticker").GetString()!, "IS", entry.GetProperty("TimeType").GetString()!,
+            actual.RootElement.GetProperty("value"), entry.GetProperty("Url").GetString()!).Cast<IncomeStatement>().First();
+        // Change provenance only to exercise an old parser cache; amounts remain from the actual provider capture.
+        var old = JsonSerializer.Deserialize<StatementEvidence>(JsonSerializer.Serialize(income.Evidence))!;
+        old.ExtractionVersion = "pdf-v9"; old.UnverifiedFields.Clear();
+        Assert.True(StructuredStatementService.CanReplace(old, income.Evidence));
+        var value = old.Rows.First(r => r.CurrentPeriod.HasValue); value.ConfirmedValue = value.CurrentPeriod;
+        Assert.False(StructuredStatementService.CanReplace(old, income.Evidence));
+        value.ConfirmedValue = null; old.SupplementarySources[old.Fields.First()] = "Manual verification reference";
+        Assert.False(StructuredStatementService.CanReplace(old, income.Evidence));
+    }
+}

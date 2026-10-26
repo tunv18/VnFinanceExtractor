@@ -26,7 +26,7 @@ var downloader = new ReportBatchDownloader(client, db, storage);
 using var reportHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
 reportHttp.DefaultRequestHeaders.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
 var automaticDigitalizer = new PdfDigitalizer(pdfParser, db, storage);
-var automatic = new AutomaticReportService(storage, db, automaticDigitalizer, new PublicReportPdfSource(reportHttp))
+var automatic = new AutomaticReportService(storage, db, automaticDigitalizer)
 { StructuredStatements = new StructuredStatementService(new PreferredStructuredStatementSource(new CafeFFinancialClient(reportHttp), new VndirectStatementSource(reportHttp, storage), storage), db, storage, automaticDigitalizer) };
 
 AnsiConsole.Write(
@@ -149,7 +149,7 @@ async Task RunDownloadPresetCliAsync(DownloadPreset preset)
 
 void PrintAutomaticResult(AutomaticReportResult result)
 {
-    AnsiConsole.MarkupLine($"[cyan]Đã kiểm tra {result.CheckedTickers} mã · tải {result.DownloadedFiles} PDF · số hóa {result.ConvertedFiles + result.LocalFiles.DigitalizedCount} tệp · lỗi nguồn {result.FailedTickers} mã[/]");
+    AnsiConsole.MarkupLine($"[cyan]Đã kiểm tra {result.CheckedTickers} mã · nhận bảng {result.ReceivedPeriods} kỳ · đủ ba bảng {result.AvailablePeriods}/{result.TargetPeriods} kỳ · lỗi nguồn {result.FailedTickers} mã[/]");
     foreach (var message in result.Messages) AnsiConsole.MarkupLine(message.EscapeMarkup());
     if (result.FailedTickers > 0) Environment.ExitCode = 1;
 }
@@ -576,7 +576,7 @@ async Task DownloadAndStoreAsync(string ticker, int year)
         && Path.GetFileName(path).Contains(year.ToString(), StringComparison.Ordinal)).ToList();
     if (files.Count == 0)
     {
-        AnsiConsole.MarkupLine($"[yellow]Chưa có PDF thật của {ticker} ({year}). Hãy dùng cập nhật 8 quý/5 năm hoặc nhập PDF thật.[/]");
+        AnsiConsole.MarkupLine($"[yellow]Chưa có PDF thật của {ticker} ({year}). PDF do bạn tự tải nếu cần rồi dùng lệnh xử lý thủ công; cập nhật 8 quý/5 năm chỉ lấy dữ liệu bảng.[/]");
         return;
     }
     var converter = new PdfDigitalizer(pdfParser, db, storage);

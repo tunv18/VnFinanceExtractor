@@ -6,7 +6,7 @@ public static class AdaptiveReportPlanner
 {
     public static bool HasSourceData(MarketSummaryItem item)
     {
-        bool Has(StatementEvidence proof, params string[] fields) => proof.ExtractionVersion != "cafef-v1"
+        bool Has(StatementEvidence proof, params string[] fields) => proof.ExtractionVersion is "cafef-v2" or "cafef-v3" or "structured-v1" or "manual-v1"
             && fields.All(f => proof.Fields.Contains(f) && proof.Values.ContainsKey(f));
         return Has(item.BalanceEvidence, "TotalAssets", "TotalResources", "Liabilities", "Equity")
             && item.BalanceEvidence.Values["TotalAssets"] > 0

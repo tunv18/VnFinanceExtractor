@@ -14,7 +14,7 @@ namespace VnFinanceExtractor.Infrastructure.Services;
 /// Động cơ tải BCTC theo preset:
 /// - Chỉ tải các mã nằm trong symbols_whatlists.txt (danh sách rỗng => hủy, không tải gì).
 /// - BCTC Quý: 8 quý gần nhất; BCTC Năm: 5 năm gần nhất; hoặc quét toàn bộ lịch sử.
-/// - Mọi tệp PDF có sẵn trong thư mục tải về được TỰ ĐỘNG SỐ HÓA vào SQLite trước khi tải mới.
+/// - Thư viện PDF chỉ được xử lý khi bên gọi yêu cầu tường minh; cập nhật Desktop/CLI dùng AutomaticReportService chỉ lấy bảng.
 /// - Chạy đa luồng, ghi nhận trạng thái từng kỳ để phát hiện nộp chậm / nộp bù.
 /// </summary>
 public class ReportBatchDownloader
@@ -358,7 +358,7 @@ public class ReportBatchDownloader
     }
 
     /// <summary>
-    /// Tự động tìm PDF thật trong mùa công bố; ngoài mùa chỉ kiểm tra các mã/kỳ quá hạn còn thiếu.
+    /// Cập nhật bảng BCTC CafeF trong mùa công bố; ngoài mùa chỉ kiểm tra các mã/kỳ quá hạn còn thiếu.
     /// </summary>
     public async Task<(BatchDownloadSummary? Summary, string Message)> RunSeasonalAutoSyncAsync(
         DateTime asOf,
@@ -368,12 +368,12 @@ public class ReportBatchDownloader
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("VnFinanceExtractor/1.0");
-        var service = new AutomaticReportService(_storageConfig, _database, _digitalizer, new PublicReportPdfSource(http))
+        var service = new AutomaticReportService(_storageConfig, _database, _digitalizer)
         { StructuredStatements = new StructuredStatementService(new PreferredStructuredStatementSource(new CafeFFinancialClient(http), new VndirectStatementSource(http, _storageConfig), _storageConfig), _database, _storageConfig, _digitalizer) };
         var result = await service.RunAsync(asOf, ct: cancellationToken);
         var summary = new BatchDownloadSummary { TotalTickers = result.CheckedTickers, FailedTickers = result.FailedTickers };
         summary.Errors.AddRange(result.Messages);
-        return (summary, $"Đã kiểm tra {result.CheckedTickers} mã còn thiếu, tải {result.DownloadedFiles} PDF, số hóa {result.ConvertedFiles} tệp.");
+        return (summary, $"Đã kiểm tra {result.CheckedTickers} mã còn thiếu, nhận bảng {result.ReceivedPeriods} kỳ, đủ ba bảng {result.StructuredPeriods} kỳ.");
     }
 
     /// <summary>

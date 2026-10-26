@@ -480,9 +480,10 @@ public class DigitalizedTickerSummary
     public int QuarterCount { get; set; }
     public int AnnualCount { get; set; }
     public int VerifiedPeriodCount { get; set; }
+    public int CompleteTablePeriodCount { get; set; }
     public string DownloadCoverage { get; set; } = "Chưa rà soát";
     public string StatementCoverage { get; set; } = "";
-    public string QualityDisplay => $"{VerifiedPeriodCount} kỳ đủ điều kiện; {Math.Max(0, PeriodCount - VerifiedPeriodCount)} kỳ cần đối chiếu · {StatementCoverage}";
+    public string QualityDisplay => $"{CompleteTablePeriodCount}/{PeriodCount} kỳ có ba bảng nguồn · {StatementCoverage}";
     public string PeriodCountDisplay => $"{PeriodCount} kỳ ({QuarterCount}Q, {AnnualCount}Y)";
     public string LatestPeriod { get; set; } = string.Empty;
     public decimal? LatestRevenue { get; set; }
