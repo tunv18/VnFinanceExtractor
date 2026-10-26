@@ -42,7 +42,7 @@ assert 'ProtectedData.Protect' in (root / 'src/VnFinanceExtractor.Desktop/Assist
 auto = (root / 'src/VnFinanceExtractor.Infrastructure/Services/AutomaticReportService.cs').read_text()
 assert 'DigitalizeFileAsync(' not in auto and 'ProcessAllDownloadsAsync(' not in auto
 assert 'FileSystemWatcher' not in code
-print('PASS: cloud-only assistant; Kilo free default; protected credentials; no automatic PDF OCR.')
+print('PASS: cloud-only assistant; paid/custom model support; protected credentials; no automatic PDF OCR.')
 
 # Table updates cannot acquire documents. Keep this guard independent of misleading legacy DTO names.
 assert '.FindAsync(' not in auto and '.DownloadAsync(' not in auto
@@ -54,10 +54,21 @@ assert 'CaptureMouse()' in robot and 'DoubleAnimationUsingKeyFrames' in robot
 assert 'SystemParameters.ClientAreaAnimation' in robot
 assert 'CopySessionFrom' in window and 'NewConversationRequested' in window
 assert '_messages' in window and 'AddMessage(' in window
-print('PASS: table-only updater cannot discover/download PDFs; global movable animated robot; separate chat with message bubbles and frozen context.')
+print('PASS: table-only updater cannot discover/download PDFs; global movable animated robot; separate chat with message bubbles and explicit starting context.')
 
 # WPF Thickness accepts a uniform value or four sides, never the two-value CSS shorthand.
 for source in (root / 'src/VnFinanceExtractor.Desktop').glob('*.cs'):
     for match in re.finditer(r'(?:Padding|Margin|BorderThickness)\s*=\s*new\(([^()]*)\)', source.read_text(encoding='utf-8-sig')):
         assert len(match.group(1).split(',')) in (1, 4), (source.name, match.group(0))
 print('PASS: Desktop Thickness initializers use valid constructor arities.')
+
+assert '_sideColumn' not in window, 'API settings must not occupy a permanent chat sidebar'
+assert 'new AssistantSettingsWindow' in window and 'OpenSettings()' in window
+assert 'SnapshotConversation()' in window and '_checkpoint' in window and 'RestoreConversation(' in window
+assert 'researchTools: enabled' in window
+research = (root / 'src/VnFinanceExtractor.Infrastructure/Services/AssistantResearchService.cs').read_text()
+assert 'lookup_financial_data' in research and 'search_web' in research
+assert 'DtdProcessing.Prohibit' in research and 'SaveBalanceSheetAsync' not in research
+assert 'role = "tool"' in client and 'tool_result' in client and 'for (int round = 0; round < 4;' in client
+assert 'public bool FreeOnly { get; set; } = false;' in client
+print('PASS: separate gear settings; automatic conversation snapshots/recovery; cross-ticker/web tool rounds; paid API allowed by default.')

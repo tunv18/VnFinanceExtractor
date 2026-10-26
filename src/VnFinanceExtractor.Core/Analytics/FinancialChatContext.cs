@@ -36,7 +36,7 @@ public sealed class FinancialChatContext(MarketSummaryItem? report, FinancialDoc
             output.AppendLine("Phép kiểm tra tại máy: " + review.Summary);
             foreach (var finding in review.Findings.Take(8)) output.AppendLine($"[CHECK:{finding.Code}] {finding.Message}");
         }
-        if (document == null) output.AppendLine("Chưa có toàn văn PDF/thuyết minh của kỳ/phạm vi đang chọn. Không kết luận nội dung không được cung cấp.");
+        if (document == null) output.AppendLine("Ngữ cảnh ban đầu chưa có toàn văn PDF/thuyết minh; điều này không ngăn phân tích dữ liệu bảng hoặc tra cứu mã khác bằng công cụ. Chỉ nhận xét thuyết minh/kiểm toán khi có nội dung nguồn.");
         else
         {
             output.AppendLine($"Tài liệu PDF: {Title}. SHA256={document.SourceSha256}; đã giữ {document.Pages.Count}/{document.TotalPages} trang; tình trạng đầy đủ={document.CaptureComplete}.");

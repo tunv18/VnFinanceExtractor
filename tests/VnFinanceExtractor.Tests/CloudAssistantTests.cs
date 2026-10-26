@@ -6,8 +6,9 @@ namespace VnFinanceExtractor.Tests;
 
 public class CloudAssistantTests
 {
-    private sealed class Handler(string body, HttpStatusCode status = HttpStatusCode.OK, string? modelCatalog = null) : HttpMessageHandler
+    private sealed class Handler(string body, HttpStatusCode status = HttpStatusCode.OK, string? modelCatalog = null, string? continuation = null) : HttpMessageHandler
     {
+        private int _chatRequests;
         public List<Uri> Addresses { get; } = [];
         public Uri? Address { get; private set; }
         public string? Authorization { get; private set; }
@@ -16,7 +17,9 @@ public class CloudAssistantTests
         {
             Address = request.RequestUri; Addresses.Add(request.RequestUri!); Authorization = request.Headers.Authorization?.Scheme;
             RequestBody = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-            return new(status) { Content = new StringContent(request.RequestUri!.AbsolutePath.EndsWith("/models") && modelCatalog != null ? modelCatalog : body, Encoding.UTF8) };
+            string responseBody = request.RequestUri!.AbsolutePath.EndsWith("/models") && modelCatalog != null ? modelCatalog
+                : _chatRequests++ > 0 && continuation != null ? continuation : body;
+            return new(status) { Content = new StringContent(responseBody, Encoding.UTF8) };
         }
     }
     private sealed class Progress(Action<string> collect) : IProgress<string>
@@ -55,7 +58,7 @@ public class CloudAssistantTests
     public async Task Free_Mode_Rejects_A_Paid_Model_Without_Making_A_Request()
     {
         using var handler = new Handler(""); using var http = new HttpClient(handler);
-        await Assert.ThrowsAsync<ArgumentException>(() => new AssistantChatClient(http).StreamAsync(new() { Provider = AssistantProvider.OpenAICompatible, BaseUrl = "https://custom.example/v1", Model = "paid-model" }, "test-only-placeholder", "", [], new Progress(_ => { }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => new AssistantChatClient(http).StreamAsync(new() { Provider = AssistantProvider.OpenAICompatible, BaseUrl = "https://custom.example/v1", Model = "paid-model", FreeOnly = true }, "test-only-placeholder", "", [], new Progress(_ => { }), default));
         Assert.Null(handler.Address);
     }
 
@@ -64,7 +67,7 @@ public class CloudAssistantTests
     {
         using var handler = new Handler("{\"data\":[{\"id\":\"free:free\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}},{\"id\":\"paid-output\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0.1\"}},{\"id\":\"unknown\"}]}");
         using var http = new HttpClient(handler);
-        var models = await new AssistantChatClient(http).ModelsAsync(new(), "test-only-placeholder", default);
+        var models = await new AssistantChatClient(http).ModelsAsync(new() { FreeOnly = true }, "test-only-placeholder", default);
         Assert.Equal("free:free", Assert.Single(models).Id);
     }
 
@@ -90,7 +93,7 @@ public class CloudAssistantTests
         using var handler = new Handler("data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n", modelCatalog:
             "{\"data\":[{\"id\":\"manual-kilo-model\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}}]}");
         using var http = new HttpClient(handler);
-        await new AssistantChatClient(http).StreamAsync(new() { Model = "manual-kilo-model" }, "test-only-placeholder", "", [new("user", "Hi")], new Progress(_ => { }), default);
+        await new AssistantChatClient(http).StreamAsync(new() { Model = "manual-kilo-model", FreeOnly = true }, "test-only-placeholder", "", [new("user", "Hi")], new Progress(_ => { }), default);
         Assert.Equal(2, handler.Addresses.Count);
         Assert.All(handler.Addresses, uri => Assert.Equal("ai-gateway.kilo.ai", uri.Host));
         using var request = System.Text.Json.JsonDocument.Parse(handler.RequestBody);
@@ -103,7 +106,7 @@ public class CloudAssistantTests
     {
         using var handler = new Handler("{\"data\":[{\"id\":\"manual-kilo-model\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0.1\"}}]}");
         using var http = new HttpClient(handler);
-        await Assert.ThrowsAsync<ArgumentException>(() => new AssistantChatClient(http).StreamAsync(new() { Model = "manual-kilo-model" }, "test-only-placeholder", "", [], new Progress(_ => { }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => new AssistantChatClient(http).StreamAsync(new() { Model = "manual-kilo-model", FreeOnly = true }, "test-only-placeholder", "", [], new Progress(_ => { }), default));
         Assert.EndsWith("/models", Assert.Single(handler.Addresses).AbsolutePath);
     }
 
@@ -125,7 +128,7 @@ public class CloudAssistantTests
     [Fact]
     public async Task Data_Tool_Only_Opens_Application_Editor_And_Reports_Actual_Result()
     {
-        using var handler = new Handler("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"open_financial_data_editor\",\"arguments\":\"{}\"}}]}}]}\n\ndata: [DONE]\n");
+        using var handler = new Handler("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"open_financial_data_editor\",\"arguments\":\"{}\"}}]}}]}\n\ndata: [DONE]\n", continuation: "data: {\"choices\":[{\"delta\":{\"content\":\"Chưa lưu thay đổi\"}}]}\n\ndata: [DONE]\n");
         using var http = new HttpClient(handler); int opened = 0; string answer = "";
         await new AssistantChatClient(http).StreamAsync(new(), "test-only-placeholder", "", [new("user", "Bổ sung dữ liệu")], new Progress(s => answer += s), default,
             _ => { opened++; return Task.FromResult("Chưa lưu thay đổi"); });

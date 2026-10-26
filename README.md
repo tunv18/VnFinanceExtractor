@@ -229,3 +229,6 @@ Liên kết hai dự án bằng [Excel tổng hợp có schema phiên bản](doc
 
 
 **Trợ lý robot nổi:** xuất hiện ngoài các tab, kéo để đặt vị trí, bấm để mở chat riêng. Có bong bóng hội thoại, gợi ý hỏi, thu gọn vào robot, phiên mới theo mã/kỳ hiện tại và ngăn Model/API. [Chi tiết và phạm vi kiểm tra](docs/CAFEF_PIPELINE_AUDIT.md).
+
+
+Cửa sổ chat dùng toàn bộ chiều rộng; bánh răng mở [cài đặt kiểu VS Code/Kilo, tra cứu và lịch sử](docs/ASSISTANT_SETTINGS_AND_HISTORY.md). Hỗ trợ API/model trả phí, đọc dữ liệu các mã khác, tìm nguồn web qua công cụ và tự lưu/khôi phục hội thoại trong thư mục dữ liệu. Không cần chạy AI local.

@@ -1,3 +1,5 @@
+> Cài đặt/chat hiện hành: [bánh răng, API trả phí, tra cứu nhiều mã/web và tự lưu hội thoại](ASSISTANT_SETTINGS_AND_HISTORY.md).
+
 > Cập nhật hiện hành: lượt tải tự động/thủ công qua nút cập nhật chỉ lấy dữ liệu bảng. PDF người dùng tự tải và xử lý trên tab riêng. Trợ lý trò chuyện mở từ robot nổi toàn ứng dụng.
 
 # VnFinance: dữ liệu bảng, đối chiếu và trợ lý tài chính
