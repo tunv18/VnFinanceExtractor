@@ -93,7 +93,7 @@ public class FinancialAccountingTests
             Assert.Equal(result.BalanceSheet.TotalAssets, masterRow.TotalAssets);
             string masterPath = Path.Combine(config.ExtractedDirectory, "BCTC_TongHop_ToanDanhMuc.xlsx");
             Assert.True(await converter.RefreshMasterWorkbookAsync());
-            Assert.Equal(5, MiniExcelLibs.MiniExcel.GetSheetNames(masterPath).Count);
+            Assert.Equal(8, MiniExcelLibs.MiniExcel.GetSheetNames(masterPath).Count);
             Assert.True((await converter.DigitalizeFileAsync(path)).IsCached);
         }
         finally

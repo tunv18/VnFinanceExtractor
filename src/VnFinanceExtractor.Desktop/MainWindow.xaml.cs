@@ -1386,7 +1386,7 @@ public partial class MainWindow : Window
 
     private async Task RefreshAnalyticsExportsOnUpgradeAsync()
     {
-        const string version = "operating-risk-valuation-v1";
+        const string version = "operating-risk-valuation-excel-link-v1";
         string marker = Path.Combine(_storage.ExtractedDirectory, "analytics_version.txt");
         try
         {
@@ -2061,6 +2061,13 @@ public partial class MainWindow : Window
         catch (Exception ex) { Log($"[Đồng bộ nhập tay] Dữ liệu nhập đã lưu; xuất file chưa hoàn tất: {ex.Message}"); }
         finally { _isBusy = false; SetBusy(false); }
         return accepted;
+    }
+
+    private void CreateDesktopShortcut_Click(object sender, RoutedEventArgs e)
+    {
+        UtilitiesToggle.IsChecked = false;
+        try { string shortcut = DesktopShortcutService.Create(); SetStatus("Đã tạo shortcut: " + shortcut); Log(TxtStatus.Text); }
+        catch (Exception ex) { SetStatus("Không tạo được shortcut Desktop: " + ex.Message); Log(TxtStatus.Text); }
     }
 
     // ================= XUẤT DỮ LIỆU =================

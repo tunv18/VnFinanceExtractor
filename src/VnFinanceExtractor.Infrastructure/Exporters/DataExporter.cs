@@ -457,6 +457,7 @@ public static class DataExporter
             batch.Periods,
             batch.BalanceSheets,
             b => new ReportPeriod(b.Year, b.Quarter),
+            b => b.Evidence,
             b => StandardBctcMapper.MapBalanceSheetRows(b));
 
         var headers = new List<string> { "Chỉ tiêu", "Mã số", "Thuyết minh" };

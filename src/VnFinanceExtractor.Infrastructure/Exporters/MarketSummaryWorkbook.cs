@@ -202,6 +202,8 @@ internal static class MarketSummaryWorkbook
                     metric.Status, metric.Missing, metric.Formula, metric.RuleBasis, item.BalanceSheetSource, item.IncomeStatementSource, item.CashFlowSource);
         }
         sheets["Phan tich chuyen nganh"] = sectors;
+        var link = VnStockWorkbookLink.Build(items);
+        sheets[VnStockWorkbookLink.SheetName] = link;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
         try
@@ -211,7 +213,8 @@ internal static class MarketSummaryWorkbook
                 [new("STT", "CÔNG THỨC VÀ HƯỚNG DẪN", "integer"), new("Chỉ số / Quy tắc", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Đơn vị", "CÔNG THỨC VÀ HƯỚNG DẪN", "text"), new("Công thức / Diễn giải", "CÔNG THỨC VÀ HƯỚNG DẪN", "text")],
                 [new("STT", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Mã", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Năm", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Quý", "NGUỒN TỪNG Ô BỔ SUNG", "integer"), new("Bảng", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Chỉ tiêu", "NGUỒN TỪNG Ô BỔ SUNG", "text"), new("Nguồn / thời gian / cơ sở số liệu", "NGUỒN TỪNG Ô BỔ SUNG", "text")],
                 findings.Columns.Cast<DataColumn>().Select(c => new Column(c.ColumnName, "ĐỐI CHIẾU VÀ DỮ LIỆU CÒN THIẾU", c.ColumnName == "STT" ? "integer" : "text")).ToArray(),
-                sectors.Columns.Cast<DataColumn>().Select(c => new Column(c.ColumnName, "ĐÁNH GIÁ THEO LOẠI HÌNH", c.ColumnName == "STT" ? "integer" : c.ColumnName == "Giá trị" ? "number" : "text")).ToArray()]);
+                sectors.Columns.Cast<DataColumn>().Select(c => new Column(c.ColumnName, "ĐÁNH GIÁ THEO LOẠI HÌNH", c.ColumnName == "STT" ? "integer" : c.ColumnName == "Giá trị" ? "number" : "text")).ToArray(),
+                link.Columns.Cast<DataColumn>().Select(c => new Column(c.ColumnName, "VN STOCK · DỮ LIỆU LIÊN KẾT V1", c.ColumnName is "Year" or "Quarter" ? "integer" : "text")).ToArray()]);
             DataExporter.PreserveExcelPrecision(temp);
             File.Move(temp, path, true);
         }

@@ -18,6 +18,7 @@
     <RollForward>LatestMajor</RollForward>
     <AssemblyName>VnFinance</AssemblyName>
     <Product>VnFinance — Phân tích BCTC</Product>
+    <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -32,8 +33,20 @@
 
   <ItemGroup>
     <Resource Include="Assets\app_icon.png" />
+    <Content Include="Assets\app_icon.ico">
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\scripts\Tao_shortcut_Desktop.ps1;..\..\scripts\Tao_shortcut_Desktop.bat">
+      <Link>%(Filename)%(Extension)</Link>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
     <Content Include="..\..\storage_settings.json;..\..\symbols_whatlists.txt;..\..\symbols_stocks.txt;..\..\symbols_meta.txt">
       <Link>%(Filename)%(Extension)</Link>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>

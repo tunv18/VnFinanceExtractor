@@ -30,7 +30,7 @@ public class MarketSummaryWorkbookTests
             XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
             XDocument Read(string entry) { using var stream = zip.GetEntry(entry)!.Open(); return XDocument.Load(stream); }
             var workbook = Read("xl/workbook.xml");
-            Assert.Equal(new[] { "Tong hop Quy", "Tong hop Nam", "Lich su BCTC", "Cong thuc va huong dan", "Nguon tung o", "Doi chieu bat thuong", "Phan tich chuyen nganh" },
+            Assert.Equal(new[] { "Tong hop Quy", "Tong hop Nam", "Lich su BCTC", "Cong thuc va huong dan", "Nguon tung o", "Doi chieu bat thuong", "Phan tich chuyen nganh", "VnStock Link" },
                 workbook.Descendants(ns + "sheet").Select(s => (string)s.Attribute("name")!).ToArray());
             string[] shared = zip.GetEntry("xl/sharedStrings.xml") == null ? [] : Read("xl/sharedStrings.xml")
                 .Descendants(ns + "si").Select(si => string.Concat(si.Descendants(ns + "t").Select(t => t.Value))).ToArray();

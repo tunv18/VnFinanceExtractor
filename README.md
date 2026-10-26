@@ -228,3 +228,6 @@ Trong **Trợ lý AI → Model & API**, model nhập tay vẫn có thể dùng q
 Đánh giá/định giá bổ sung: **CASA, CoR, NIM năm/TTM, ROIC, DSO/DIO/DPO/CCC**, beta OLS từ CSV giá thật, CAPM/Ke/WACC, cầu nối FCFF, dự báo từng năm và thu nhập thặng dư. Xem [nguồn đầu vào, công thức và giới hạn](docs/VALUATION_AND_RISK.md). Không tự điền beta/lãi suất hay coi đầu vào chưa xác minh là dữ liệu thật.
 
 Ghép toàn bộ lịch sử dữ liệu bảng CafeF: [quy tắc dòng/cột, dữ liệu đã tải và kiểm thử nguồn thật](docs/CAFEF_TABLE_MAPPING.md).
+
+
+Liên kết hai dự án bằng [Excel tổng hợp có schema phiên bản](docs/VNSTOCK_EXCEL_LINK.md). [Icon và tạo shortcut Desktop Windows](docs/WINDOWS_SHORTCUT.md).

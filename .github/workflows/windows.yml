@@ -24,7 +24,7 @@ jobs:
         env:
           VNFINANCE_SMOKE_DIR: ${{ runner.temp }}\VnFinanceSmoke
         run: |
-          $executable = Join-Path $PWD 'artifacts/windows/VnFinanceExtractor.Desktop.exe'
+          $executable = Join-Path $PWD 'artifacts/windows/VnFinance.exe'
           $process = Start-Process -FilePath $executable -ArgumentList '--smoke-test' -PassThru
           if (-not $process.WaitForExit(120000)) {
             $process.Kill()
@@ -34,7 +34,7 @@ jobs:
           if (-not (Test-Path (Join-Path $env:VNFINANCE_SMOKE_DIR 'startup-smoke-ok.json'))) {
             throw 'Missing Windows startup success marker.'
           }
-          @('@echo off', 'cd /d "%~dp0"', 'start "" "%~dp0VnFinanceExtractor.Desktop.exe"') | Set-Content artifacts/windows/Chay_VnFinance.bat -Encoding ascii
+          @('@echo off', 'cd /d "%~dp0"', 'start "" "%~dp0VnFinance.exe"') | Set-Content artifacts/windows/Chay_VnFinance.bat -Encoding ascii
           @(
             'VnFinance Windows x64 — self-contained .NET Desktop Runtime.',
             'Extract the complete ZIP, then open Chay_VnFinance.bat or the EXE.',

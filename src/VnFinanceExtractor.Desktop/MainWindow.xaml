@@ -250,7 +250,7 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="16,16,12,22">
-                    <Border Width="27" Height="27" Background="#4BAF35" CornerRadius="13"><TextBlock Text="VF" FontSize="11" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    <Image Source="Assets/app_icon.png" Width="34" Height="34" Stretch="Uniform" ToolTip="VNFinance"/>
                     <TextBlock Text="VNFINANCE" FontSize="12" FontWeight="SemiBold" Foreground="White" Margin="8,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
                 <!-- Điều hướng -->
@@ -351,7 +351,7 @@
                         <Grid Grid.Column="1" VerticalAlignment="Center" Margin="8,0,10,0">
                             <ToggleButton x:Name="UtilitiesToggle" Content="Tiện ích  ▾" Style="{StaticResource UtilityToggle}"/>
                             <Popup IsOpen="{Binding IsChecked, ElementName=UtilitiesToggle, Mode=TwoWay}" PlacementTarget="{Binding ElementName=UtilitiesToggle}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
-                                <Border Background="White" BorderBrush="#D3D5DA" BorderThickness="1" Padding="16" Margin="0,5,0,0" CornerRadius="3" Width="260"><StackPanel><CheckBox x:Name="ChkAutoSeason" Content="Tự động cập nhật BCTC" IsChecked="True" Checked="ChkAutoSeason_Changed" Unchecked="ChkAutoSeason_Changed"/><Button Content="Đối chiếu SSI / VCI / VNDIRECT…" Click="ReferenceSources_Click" Style="{StaticResource GhostBtn}" Margin="0,10,0,0"/><Button Content="Sửa trang OCR…" Click="RepairPages_Click" Style="{StaticResource GhostBtn}" Margin="0,10,0,0"/><Button Content="Bổ sung BCTC bằng tay…" Click="ManualEntry_Click" Style="{StaticResource GhostBtn}" Margin="0,10,0,0"/><TextBlock x:Name="TxtAutoStatus" Text="Đang xác định lịch cập nhật" Style="{StaticResource Caption}" Margin="0,9,0,14"/></StackPanel></Border>
+                                <Border Background="White" BorderBrush="#D3D5DA" BorderThickness="1" Padding="16" Margin="0,5,0,0" CornerRadius="3" Width="260"><StackPanel><CheckBox x:Name="ChkAutoSeason" Content="Tự động cập nhật BCTC" IsChecked="True" Checked="ChkAutoSeason_Changed" Unchecked="ChkAutoSeason_Changed"/><Button Content="Đối chiếu SSI / VCI / VNDIRECT…" Click="ReferenceSources_Click" Style="{StaticResource GhostBtn}" Margin="0,10,0,0"/><Button Content="Sửa trang OCR…" Click="RepairPages_Click" Style="{StaticResource GhostBtn}" Margin="0,10,0,0"/><Button Content="Bổ sung BCTC bằng tay…" Click="ManualEntry_Click" Style="{StaticResource GhostBtn}" Margin="0,10,0,0"/><Button Content="Tạo shortcut Desktop" Click="CreateDesktopShortcut_Click" Style="{StaticResource GhostBtn}" Margin="0,10,0,0"/><TextBlock x:Name="TxtAutoStatus" Text="Đang xác định lịch cập nhật" Style="{StaticResource Caption}" Margin="0,9,0,14"/></StackPanel></Border>
                             </Popup>
                         </Grid>
                         <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,8,0">
