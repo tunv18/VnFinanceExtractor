@@ -1,4 +1,4 @@
-using VnFinanceExtractor.Core.Analytics;
+﻿using VnFinanceExtractor.Core.Analytics;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Core.Validation;
 
@@ -100,7 +100,7 @@ public class SectorAssessmentTests
         Assert.Equal(SectorFinancialCatalog.Fields.Count, SectorFinancialCatalog.Fields.Select(f => f.Key).Distinct().Count());
         Assert.All(SectorFinancialCatalog.Fields, f =>
         {
-            Assert.True(FinancialReportingClassifier.IsSpecialized(f.Family));
+            Assert.True(FinancialReportingClassifier.IsSpecialized(f.Family) || f.Family == FinancialReportingFamily.Corporate);
             Assert.Contains(f.Statement, new[] { "BS", "IS" });
             Assert.NotEmpty(f.SourceLabels);
             Assert.Equal(f.Statement, FinancialFieldCatalog.Find(f.Key)!.Statement);

@@ -106,8 +106,8 @@ public class StorageConfig
             ? envExtracted
             : Path.Combine(BaseDirectory, "extracted"));
 
-        ExtractedAnnualDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "BCTC_Theo_Nam"));
-        ExtractedQuarterlyDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "BCTC_Theo_Quy"));
+        ExtractedAnnualDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "bctc_nam"));
+        ExtractedQuarterlyDirectory = Path.GetFullPath(Path.Combine(ExtractedDirectory, "bctc_quy"));
 
         DatabasePath = Path.GetFullPath(Path.Combine(ExtractedDirectory, "vnfinance_data.db"));
         ExportsDirectory = ExtractedAnnualDirectory;
@@ -177,8 +177,8 @@ public class StorageConfig
     {
         DownloadsAnnualDirectory = Path.Combine(DownloadsDirectory, "bctc_nam");
         DownloadsQuarterlyDirectory = Path.Combine(DownloadsDirectory, "bctc_quy");
-        ExtractedAnnualDirectory = Path.Combine(ExtractedDirectory, "BCTC_Theo_Nam");
-        ExtractedQuarterlyDirectory = Path.Combine(ExtractedDirectory, "BCTC_Theo_Quy");
+        ExtractedAnnualDirectory = Path.Combine(ExtractedDirectory, "bctc_nam");
+        ExtractedQuarterlyDirectory = Path.Combine(ExtractedDirectory, "bctc_quy");
     }
 
     public void EnsureDirectoriesCreated()
