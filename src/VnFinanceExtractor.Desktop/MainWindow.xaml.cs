@@ -1343,7 +1343,10 @@ public partial class MainWindow : Window
                     bool saved = await EditFinancialDataAsync(ticker, year.Value, quarter.Value, window!);
                     return saved ? "Đã lưu dữ liệu qua biểu mẫu, ghi lịch sử và yêu cầu đồng bộ file. Mở cuộc trò chuyện mới để đọc số liệu vừa cập nhật."
                         : "Chưa lưu thay đổi dữ liệu. Biểu mẫu bị hủy hoặc có tác vụ khác đang chạy.";
-                } : null) { Owner = this };
+                } : null,
+                researchTools: new AssistantResearchService(_database,
+                    new PreferredStructuredStatementSource(new CafeFFinancialClient(_reportHttp), new VndirectStatementSource(_reportHttp, _storage), _storage), _reportHttp).Tools,
+                resumeRecent: !freshContext && !pdf) { Owner = this };
             if (!pdf)
             {
                 if (previous != null) window.CopySessionFrom(previous);

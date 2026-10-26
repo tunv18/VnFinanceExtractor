@@ -33,9 +33,9 @@ Số gốc CafeF vẫn hiện ở bảng nguồn. Nếu nguồn chưa công bố
 
 - Robot vector nổi trên vùng làm việc, tồn tại khi chuyển tab. Kéo để thay vị trí; lưu vị trí theo tỷ lệ khung. Bấm/Enter/Space mở cửa sổ trò chuyện dùng chung. Không nằm cố định ở tab chỉ số.
 - Chuyển động nhẹ và nháy mắt; màu trạng thái đổi khi trả lời. Tôn trọng thiết lập tắt hiệu ứng Windows; không chạy mô hình AI nền.
-- Chat gồm bong bóng theo vai, sao chép từng câu, câu hỏi gợi ý, ô soạn và Ctrl+Enter, dừng trả lời, lưu hội thoại, ngăn nguồn và Model/API.
+- Chat gồm bong bóng theo vai, sao chép từng câu, câu hỏi gợi ý, ô soạn và Ctrl+Enter, dừng trả lời. Bản hiện hành chuyển nguồn/Model/API sang cửa sổ cài đặt mở bằng bánh răng và tự lưu hội thoại; xem [hướng dẫn](ASSISTANT_SETTINGS_AND_HISTORY.md).
 - Thu gọn giữ cuộc trò chuyện để mở lại từ robot. Phiên mới lấy mã/kỳ đang chọn và giữ cấu hình/API key trong bộ nhớ phiên; không tự lưu khóa nếu người dùng không bật lưu.
-- Mã/kỳ được giữ cố định trong từng phiên và hiển thị trên tiêu đề, tránh ghép dữ liệu hai doanh nghiệp khi đổi mã ở cửa sổ chính. Chỉnh dữ liệu vẫn qua biểu mẫu kiểm tra của ứng dụng; AI không sửa mã nguồn hay file PDF gốc.
+- Mã/kỳ ban đầu hiển thị trên tiêu đề. Có thể hỏi mã khác qua công cụ tra cứu riêng, không dùng số mã này cho mã khác; hội thoại cũ giữ snapshot ngữ cảnh có thời điểm. Chỉnh dữ liệu vẫn qua biểu mẫu kiểm tra của ứng dụng; AI không sửa mã nguồn hay file PDF gốc.
 
 ## Kiểm tra và giới hạn
 

@@ -7,12 +7,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+using System.Windows.Automation;
 using VnFinanceExtractor.Core.Analytics;
 using VnFinanceExtractor.Infrastructure.Services;
 
 namespace VnFinanceExtractor.Desktop;
 
-/// <summary>One conversation has one frozen data/document scope; switching documents opens a new conversation.</summary>
+/// <summary>Cloud assistant with research tools, separate settings and locally archived conversations.</summary>
 public sealed class FinancialChatWindow : Window
 {
     public event EventHandler? NewConversationRequested;
@@ -36,7 +38,7 @@ public sealed class FinancialChatWindow : Window
     private readonly ComboBox _model = new() { IsEditable = true, Text = "kilo-auto/free", Margin = new(0, 5, 0, 10), DisplayMemberPath = "Id" };
     private readonly PasswordBox _key = new() { Margin = new(0, 5, 0, 10) };
     private readonly CheckBox _remember = new() { Content = "Lưu khóa bảo vệ theo tài khoản Windows", Margin = new(0, 0, 0, 10) };
-    private readonly CheckBox _free = new() { Content = "Chỉ model miễn phí · không chuyển trả phí", IsChecked = true, Margin = new(0, 0, 0, 10) };
+    private readonly CheckBox _free = new() { Content = "Chỉ hiển thị / dùng model được xác nhận miễn phí", IsChecked = false, Margin = new(0, 0, 0, 10) };
     private readonly TextBlock _status = new() { Text = "Nhập API key Kilo và lấy danh sách model cloud.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray };
     private readonly TextBox _transcript = new() { IsReadOnly = true, IsUndoEnabled = false, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontSize = 14, BorderThickness = new(0), Padding = new(18), Background = Brushes.White };
     private readonly TextBox _question = new() { AcceptsReturn = true, MaxLength = 3000, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MinHeight = 75, Padding = new(10), FontSize = 14 };
@@ -45,14 +47,32 @@ public sealed class FinancialChatWindow : Window
     private readonly StackPanel _messages = new() { Margin = new(22, 18, 22, 18) };
     private readonly ScrollViewer _conversation = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly Button _newChat = new() { Content = "Phiên mới", Padding = new(12, 7, 12, 7) };
-    private readonly ColumnDefinition _sideColumn = new() { Width = new(0) };
+    private readonly TextBlock _scopeTitle = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new(0, 5, 16, 0) };
+    private readonly TextBox _sourceBody = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new(0) };
+    private readonly CheckBox _useTools = new() { Content = "Cho trợ lý tra cứu BCTC các mã khác", IsChecked = true, Margin = new(0, 10, 0, 10) };
+    private readonly CheckBox _useWeb = new() { Content = "Cho phép tìm nguồn trên web", IsChecked = true, Margin = new(0, 10, 0, 10) };
+    private readonly Button _historyButton = new() { Content = "Lịch sử", Padding = new(12, 7, 12, 7), Margin = new(0, 0, 7, 0) };
+    private readonly Dictionary<string, FrameworkElement> _settingsSections = new();
+    private readonly List<UIElement> _pdfContextViews = [];
+    private readonly IReadOnlyList<AssistantTool> _researchTools;
+    private readonly AssistantConversationStore _conversations;
+    private readonly DispatcherTimer _checkpoint = new() { Interval = TimeSpan.FromSeconds(1) };
+    private AssistantSettingsWindow? _settingsWindow;
+    private string _conversationId = Guid.NewGuid().ToString("N"), _scope = "";
+    private string? _restoredContext;
+    private StringBuilder? _activeAnswer;
+    private bool _dirty, _closed, _interrupted;
+    private readonly string _initialContext;
+    private Task _saveQueue = Task.CompletedTask;
     private static SolidColorBrush Ink(string value) => new((Color)ColorConverter.ConvertFromString(value));
     private bool _loading;
     private readonly Func<CancellationToken, Task<string>>? _dataEditor;
 
-    public FinancialChatWindow(FinancialChatContext context, string directory, Func<CancellationToken, Task<string>>? dataEditor = null)
+    public FinancialChatWindow(FinancialChatContext context, string directory, Func<CancellationToken, Task<string>>? dataEditor = null,
+        IReadOnlyList<AssistantTool>? researchTools = null, bool resumeRecent = true)
     {
         _dataEditor = dataEditor; _context = context; _directory = directory; _keys = new(directory);
+        _researchTools = researchTools ?? []; _conversations = new(directory); _scope = context.Title; _initialContext = context.Build("");
         Title = "VNFinance — Trợ lý AI"; Width = 1140; Height = 800; MinWidth = 840; MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = Ink("#F2F6FA"); FontFamily = new("Segoe UI");
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/app_icon.png"));
@@ -61,16 +81,18 @@ public sealed class FinancialChatWindow : Window
         var header = new Border { Background = Ink("#122D48"), Padding = new(22, 16, 22, 16) };
         var headerContent = new DockPanel();
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        _newChat.Margin = new(0, 0, 7, 0); _newChat.Click += (_, _) => { if (!IsRequestRunning) NewConversationRequested?.Invoke(this, EventArgs.Empty); }; actions.Children.Add(_newChat);
-        var settingsToggle = new Button { Content = "Ngữ cảnh & API", Padding = new(12, 7, 12, 7), Margin = new(0, 0, 7, 0) };
-        settingsToggle.Click += (_, _) => _sideColumn.Width = _sideColumn.Width.Value == 0 ? new(340) : new(0); actions.Children.Add(settingsToggle);
-        var hide = new Button { Content = "Thu gọn", Padding = new(12, 7, 12, 7), ToolTip = "Ẩn vào robot; cuộc trò chuyện vẫn được giữ" }; hide.Click += (_, _) => Hide(); actions.Children.Add(hide);
+        _newChat.Margin = new(0, 0, 7, 0); _newChat.Click += async (_, _) => { if (!IsRequestRunning) { await SaveConversationAsync(); if (_dirty) return; if (NewConversationRequested != null) NewConversationRequested.Invoke(this, EventArgs.Empty); else StartLocalConversation(); } }; actions.Children.Add(_newChat);
+        _historyButton.Click += (_, _) => ShowHistory(); actions.Children.Add(_historyButton);
+        var settingsToggle = new Button { Content = "\uE713", FontFamily = new("Segoe MDL2 Assets"), FontSize = 17, Padding = new(10), Margin = new(0, 0, 7, 0), ToolTip = "Cài đặt trợ lý" };
+        AutomationProperties.SetName(settingsToggle, "Cài đặt trợ lý");
+        settingsToggle.Click += (_, _) => OpenSettings(); actions.Children.Add(settingsToggle);
+        var hide = new Button { Content = "Thu gọn", Padding = new(12, 7, 12, 7), ToolTip = "Ẩn vào robot; cuộc trò chuyện vẫn được giữ" }; hide.Click += (_, _) => { _settingsWindow?.Hide(); Hide(); }; actions.Children.Add(hide);
         DockPanel.SetDock(actions, Dock.Right); headerContent.Children.Add(actions);
-        var brand = new StackPanel(); brand.Children.Add(new TextBlock { Text = "VNFINANCE  /  TRỢ LÝ AI", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ink("#72E6CA") });
-        brand.Children.Add(new TextBlock { Text = context.Title, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new(0, 5, 16, 0) });
+        var brand = new StackPanel(); brand.Children.Add(new TextBlock { Text = "VNFINANCE  /  TRỢ LÝ TÀI CHÍNH", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Ink("#72E6CA") });
+        _scopeTitle.Text = "Ngữ cảnh ban đầu · " + context.Title; brand.Children.Add(_scopeTitle);
         headerContent.Children.Add(brand); header.Child = headerContent; root.Children.Add(header);
         var columns = new Grid { Margin = new(0, 1, 0, 0) }; Grid.SetRow(columns, 1);
-        columns.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) }); columns.ColumnDefinitions.Add(_sideColumn);
+        columns.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         var chat = new DockPanel();
         var compose = new Border { Margin = new(22, 8, 22, 14), Background = Brushes.White, BorderBrush = Ink("#CBDDE7"), BorderThickness = new(1), CornerRadius = new(14), Padding = new(14) };
         DockPanel.SetDock(compose, Dock.Bottom);
@@ -80,7 +102,7 @@ public sealed class FinancialChatWindow : Window
         _send.Content = "Gửi ↗"; _send.Background = Ink("#127F75"); _send.Foreground = Brushes.White;
         _stop.Content = "Dừng"; _stop.Foreground = Ink("#B13D4B"); sendButtons.Children.Add(_stop); sendButtons.Children.Add(_send);
         DockPanel.SetDock(sendButtons, Dock.Right); toolbar.Children.Add(sendButtons);
-        toolbar.Children.Add(new TextBlock { Text = "Ctrl + Enter để gửi · Ngữ cảnh được giữ theo phiên", Foreground = Ink("#778CA0"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        toolbar.Children.Add(new TextBlock { Text = "Ctrl + Enter để gửi · Tự lưu hội thoại", Foreground = Ink("#778CA0"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
         composer.Children.Add(toolbar); _question.BorderThickness = new(0); _question.Background = Brushes.Transparent; _question.Padding = new(0); _question.ToolTip = "Nhập câu hỏi về dữ liệu BCTC hoặc cách sử dụng phần mềm"; composer.Children.Add(_question); compose.Child = composer; chat.Children.Add(compose);
         var prompts = new WrapPanel { Margin = new(22, 4, 16, 0) }; DockPanel.SetDock(prompts, Dock.Bottom);
         foreach (var prompt in new[] { "Đánh giá sức khỏe doanh nghiệp", "So sánh cùng kỳ", "Tìm số liệu bất thường", "Giải thích chỉ số" })
@@ -89,8 +111,14 @@ public sealed class FinancialChatWindow : Window
             chip.Click += (_, _) => { _question.Text = prompt; _question.Focus(); _question.CaretIndex = _question.Text.Length; }; prompts.Children.Add(chip);
         }
         chat.Children.Add(prompts); _conversation.Content = _messages; chat.Children.Add(_conversation); columns.Children.Add(chat);
-        var tabs = new TabControl { Margin = new(0), Background = Brushes.White, BorderThickness = new(1, 0, 0, 0), BorderBrush = Ink("#DFE8EF") }; Grid.SetColumn(tabs, 1);
-        var settings = new StackPanel { Margin = new(14) };
+        StackPanel Section(string name, string help)
+        {
+            var panel = new StackPanel { Margin = new(0, 6, 0, 12) };
+            panel.Children.Add(new TextBlock { Text = name, FontSize = 23, FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 12) });
+            panel.Children.Add(new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new(0, 0, 0, 16) });
+            _settingsSections[name] = panel; return panel;
+        }
+        var settings = Section("Nhà cung cấp · Providers", "Dùng API cloud trả phí hoặc miễn phí theo tài khoản của bạn. API key được lưu bảo vệ riêng theo Windows.");
         void Label(string text) => settings.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray });
         if (_dataEditor != null)
         {
@@ -98,43 +126,41 @@ public sealed class FinancialChatWindow : Window
             edit.Click += async (_, _) =>
             {
                 try { _status.Text = await OpenDataEditorAsync(_lifetime.Token); }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException) { _status.Text = ex.Message; }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or KeyNotFoundException or OperationCanceledException) { _status.Text = ex.Message; }
             };
             settings.Children.Add(edit);
         }
         Label("Nhà cung cấp"); settings.Children.Add(_provider);
-        var kiloModel = new Button { Content = "Nhập model khác trong Kilo…", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 10) };
-        kiloModel.Click += (_, _) => { _provider.SelectedValue = AssistantProvider.Kilo; _model.Focus(); };
-        settings.Children.Add(kiloModel);
-        var custom = new Button { Content = "API nhà cung cấp khác…", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 10) };
-        custom.Click += (_, _) => { _provider.SelectedValue = AssistantProvider.OpenAICompatible; _endpoint.Focus(); };
-        settings.Children.Add(custom); settings.Children.Add(_providerHint);
+        settings.Children.Add(_providerHint);
         Label("Base URL hoặc URL chat/completions (HTTPS)"); settings.Children.Add(_endpoint);
         Label("API key của tài khoản bạn"); settings.Children.Add(_key); settings.Children.Add(_remember);
-        Label("Model ID (chọn hoặc nhập tay)"); settings.Children.Add(_model); settings.Children.Add(_free);
-        var refresh = new Button { Content = "Lấy danh sách model", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 8) }; refresh.Click += async (_, _) => await ModelsAsync(); settings.Children.Add(refresh);
-        _test.Click += async (_, _) => await TestConnectionAsync(); settings.Children.Add(_test);
-        var save = new Button { Content = "Lưu cấu hình", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 8) }; save.Click += (_, _) => SaveSettings(); settings.Children.Add(save);
-        var export = new Button { Content = "Lưu cuộc trò chuyện…", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 12) }; export.Click += Export_Click; settings.Children.Add(export);
-        Label("Kilo/OpenRouter có route miễn phí nhưng vẫn có giới hạn tài khoản. Danh sách lấy trực tiếp từ API, không đảm bảo mọi model luôn sẵn sàng. Với API cloud, câu hỏi và các đoạn BCTC liên quan được gửi đến nhà cung cấp đã chọn. Kilo miễn phí có hạn mức; một số endpoint miễn phí có thể lưu nội dung để cải thiện dịch vụ. Chỉ gửi dữ liệu bạn đồng ý chia sẻ."); settings.Children.Add(_status);
-        tabs.Items.Add(new TabItem { Header = "Model & API", Content = new ScrollViewer { Content = settings, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+        var modelSettings = Section("Model · Models", "Chọn hoặc nhập Model ID do nhà cung cấp cấp. Có thể dùng model trả phí; ứng dụng giữ nguyên model bạn chọn.");
+        modelSettings.Children.Add(new TextBlock { Text = "Model chính cho cuộc trò chuyện", FontWeight = FontWeights.SemiBold }); modelSettings.Children.Add(_model); modelSettings.Children.Add(_free);
+        var refresh = new Button { Content = "Lấy danh sách model", Padding = new(10, 7, 10, 7), Margin = new(0, 0, 0, 8) }; refresh.Click += async (_, _) => await ModelsAsync(); modelSettings.Children.Add(refresh);
+        _test.Click += async (_, _) => await TestConnectionAsync(); modelSettings.Children.Add(_test);
+        var behaviour = Section("Hành vi trợ lý · Agent Behaviour", "Trợ lý có thể trao đổi kiến thức chung và đọc dữ liệu nhiều mã. Số liệu mới phải có nguồn; công cụ chỉnh dữ liệu vẫn qua biểu mẫu xác nhận. Không có quyền sửa code, chạy lệnh hoặc giao dịch."); behaviour.Children.Add(_useTools);
+        var webSettings = Section("Web Tools", "Tìm nguồn công khai bằng Bing RSS, đưa URL/đoạn trích về model API bạn đã cấu hình. Kết quả tìm kiếm không phải toàn văn BCTC hoặc số liệu đã xác minh. Nhà cung cấp/model cần hỗ trợ function tools. Tắt tại đây nếu không muốn gửi truy vấn web."); webSettings.Children.Add(_useWeb);
+        var archiveSettings = Section("Hội thoại · History", "Tự lưu sau câu hỏi, trong lúc nhận câu trả lời và khi đóng cửa sổ. Khi mở lại sẽ khôi phục phiên gần nhất; không tự gửi lại câu hỏi bị ngắt.");
+        archiveSettings.Children.Add(new TextBox { Text = Path.Combine(directory, "conversations"), IsReadOnly = true, BorderThickness = new(0), TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) });
+        var export = new Button { Content = "Xuất hội thoại ra Markdown / văn bản…", Padding = new(10, 7, 10, 7) }; export.Click += Export_Click; archiveSettings.Children.Add(export);
+        var contextSettings = Section("Ngữ cảnh · Context", "Mã/kỳ trên tiêu đề là ngữ cảnh ban đầu. Khi hỏi mã khác, trợ lý dùng công cụ tra cứu đúng mã đó. Hội thoại đã lưu giữ ngữ cảnh và thời điểm cũ; không mặc định là số mới nhất.");
         var source = new DockPanel { Margin = new(10) };
-        var sourceBody = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new(0), Background = Brushes.White };
+        var sourceBody = _sourceBody; sourceBody.MinHeight = 200; sourceBody.MaxHeight = 600;
         if (context.Document is { } doc)
         {
-            var pagePicker = new ComboBox { ItemsSource = doc.Pages.Select(p => p.PageNumber).ToArray(), Margin = new(0, 0, 0, 10) }; DockPanel.SetDock(pagePicker, Dock.Top); source.Children.Add(pagePicker);
+            var pagePicker = new ComboBox { ItemsSource = doc.Pages.Select(p => p.PageNumber).ToArray(), Margin = new(0, 0, 0, 10) }; DockPanel.SetDock(pagePicker, Dock.Top); source.Children.Add(pagePicker); _pdfContextViews.Add(pagePicker);
             pagePicker.SelectionChanged += (_, _) => { if (pagePicker.SelectedItem is int number) { var page = doc.Pages.First(p => p.PageNumber == number); sourceBody.Text = $"Trang {number} · {page.CaptureKind}\n" + string.Join("\n", page.Lines.Select((line, i) => $"L{i + 1}: {line}")); } };
             pagePicker.SelectedIndex = 0;
         }
         else sourceBody.Text = context.Build("Liệt kê nguồn và dữ liệu BCTC đang có");
-        source.Children.Add(sourceBody); tabs.Items.Add(new TabItem { Header = "Ngữ cảnh / nguồn", Content = source }); if (context.Document is { } captured)
+        source.Children.Add(sourceBody); contextSettings.Children.Add(source); if (context.Document is { } captured)
         {
             var review = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new(12), BorderThickness = new(0),
                 Text = $"Đã giữ {captured.Pages.Count}/{captured.TotalPages} trang. Các mục dưới đây cần đối chiếu, không đủ để kết luận gian lận.\n\n"
                     + string.Join("\n", captured.QualityWarnings) + "\n\n" + string.Join("\n\n", captured.Signals.Select(s => $"[PDF:P{s.Page}:L{s.Line}] {s.Topic}\n{s.Assessment}\n{s.Excerpt}")) };
-            tabs.Items.Add(new TabItem { Header = "Đối chiếu", Content = review });
+            contextSettings.Children.Add(review); _pdfContextViews.Add(review);
         }
-        columns.Children.Add(tabs); root.Children.Add(columns);
+        root.Children.Add(columns);
         var footer = new Border { Padding = new(22, 10, 22, 10), Background = Brushes.White, BorderBrush = Ink("#DFE8EF"), BorderThickness = new(0, 1, 0, 0) }; Grid.SetRow(footer, 2);
         var status = new TextBlock { Foreground = Ink("#5E7388"), FontSize = 11, TextWrapping = TextWrapping.Wrap };
         status.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(TextBlock.Text)) { Source = _status }); footer.Child = status; root.Children.Add(footer); Content = root;
@@ -145,11 +171,97 @@ public sealed class FinancialChatWindow : Window
         _transcript.Text = "Trợ lý sẵn sàng. Hỏi về phần mềm, chỉ tiêu theo ngành, dữ liệu đang chọn hoặc các đoạn thuyết minh đã số hóa. Nhấn Ctrl+Enter để gửi. AI chỉ cập nhật dữ liệu qua biểu mẫu kiểm tra; không có quyền sửa mã nguồn/PDF gốc.\n\n";
         AddMessage("Trợ lý VNFinance", @"Tôi có thể cùng bạn đọc BCTC đang chọn, đối chiếu số liệu, phân tích theo ngành và giải thích chỉ số.
 
-Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ nguyên mã và kỳ ghi ở tiêu đề; bấm Phiên mới để lấy ngữ cảnh đang chọn trong phần mềm.", false);
+Bạn có thể hỏi mã khác hoặc tìm nguồn trực tuyến. Nút bánh răng mở cài đặt model/API; hội thoại được tự lưu và mở lại từ Lịch sử.", false);
         LoadSettings(); UpdateProviderHint();
-        if (_key.Password.Length == 0) _sideColumn.Width = new(340);
-        else _status.Text = "Đã nạp cấu hình · " + _model.Text + " · Chọn gợi ý hoặc nhập câu hỏi.";
-        Closed += (_, _) => { _request?.Cancel(); _lifetime.Cancel(); _http.Dispose(); };
+        _status.Text = _key.Password.Length == 0 ? "Bấm bánh răng để cấu hình API và model của bạn." : "Đã nạp cấu hình · " + _model.Text + " · Hội thoại tự lưu.";
+        if (resumeRecent)
+        {
+            try { if (_conversations.List().FirstOrDefault() is { } recent && _conversations.Load(recent.Id) is { } saved) RestoreConversation(saved); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { _status.Text = "Không mở được lịch sử: " + ex.Message; }
+        }
+        _checkpoint.Tick += async (_, _) => { if (_dirty) await SaveConversationAsync(); };
+        Loaded += (_, _) => _checkpoint.Start();
+        Closing += (_, _) =>
+        {
+            _closed = true; _checkpoint.Stop(); _request?.Cancel();
+            try { try { _saveQueue.GetAwaiter().GetResult(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { } if (_history.Count > 0) _conversations.Save(SnapshotConversation()); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { MessageBox.Show(this, "Không lưu được hội thoại: " + ex.Message); }
+            _settingsWindow?.Close();
+        };
+        Closed += (_, _) => { _lifetime.Cancel(); _http.Dispose(); };
+    }
+
+    private void StartLocalConversation()
+    {
+        _conversationId = Guid.NewGuid().ToString("N"); _scope = _context.Title; _restoredContext = null;
+        _interrupted = _dirty = false; _history.Clear(); _messages.Children.Clear(); _transcript.Clear();
+        _scopeTitle.Text = "Ngữ cảnh ban đầu · " + _scope; _sourceBody.Text = _initialContext;
+        foreach (var view in _pdfContextViews) view.Visibility = Visibility.Visible;
+        AddMessage("Trợ lý VNFinance", "Phiên mới đã sẵn sàng. Bạn có thể hỏi mã khác hoặc tra nguồn web.", false);
+        _status.Text = "Phiên mới · Hội thoại tự lưu.";
+    }
+    private void OpenSettings()
+    {
+        if (_settingsWindow != null) { _settingsWindow.Show(); _settingsWindow.Activate(); return; }
+        _settingsWindow = new AssistantSettingsWindow(_settingsSections, SaveSettings, LoadSettings, _status) { Owner = this };
+        _settingsWindow.Resources[typeof(Button)] = FindResource(typeof(Button));
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null; _settingsWindow.Show();
+    }
+    private AssistantConversation SnapshotConversation()
+    {
+        var turns = _history.ToList();
+        if (_activeAnswer is { Length: > 0 }) turns.Add(new("assistant", _activeAnswer.ToString()));
+        string title = turns.FirstOrDefault(t => t.Role == "user")?.Content ?? _scope;
+        if (title.Length > 80) title = title[..80] + "…";
+        return new(_conversationId, title, _scope, _restoredContext ?? _initialContext, turns, DateTimeOffset.UtcNow, _activeAnswer != null || _interrupted);
+    }
+    private async Task SaveConversationAsync()
+    {
+        if (_closed || _history.Count == 0) return;
+        var snapshot = SnapshotConversation(); _dirty = false;
+        _saveQueue = _saveQueue.ContinueWith(_ => _conversations.Save(snapshot), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        try { await _saveQueue; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        { _dirty = true; if (!_closed) _status.Text = "Chưa tự lưu được hội thoại: " + ex.Message; }
+    }
+    private void RestoreConversation(AssistantConversation saved)
+    {
+        _conversationId = saved.Id; _scope = saved.ScopeTitle; _interrupted = saved.Interrupted;
+        _restoredContext = saved.Context.StartsWith("[ARCHIVE:", StringComparison.Ordinal) ? saved.Context : $"[ARCHIVE:{saved.UpdatedAtUtc:O}] Ngữ cảnh lịch sử; không mặc định số mới nhất.\n" + saved.Context;
+        _scopeTitle.Text = "Hội thoại đã lưu · " + saved.ScopeTitle;
+        _history.Clear(); _history.AddRange(saved.Turns); _messages.Children.Clear(); _transcript.Clear();
+        foreach (var turn in saved.Turns)
+        {
+            AddMessage(turn.Role == "user" ? "Bạn" : "Trợ lý VNFinance", turn.Content, turn.Role == "user");
+            _transcript.AppendText((turn.Role == "user" ? "Bạn: " : "AI: ") + turn.Content + "\n\n");
+        }
+        _sourceBody.Text = saved.Context; _dirty = false;
+        foreach (var view in _pdfContextViews) view.Visibility = Visibility.Collapsed;
+        _status.Text = saved.Interrupted ? "Đã khôi phục phiên bị ngắt và phần trả lời đã lưu; hỏi tiếp để tiếp tục."
+            : "Đã khôi phục hội thoại · " + saved.UpdatedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm") + " · Ngữ cảnh lịch sử, có thể tra lại nguồn mới.";
+    }
+    private void ShowHistory()
+    {
+        if (IsRequestRunning) return;
+        var menu = new ContextMenu { MaxHeight = 500 };
+        try
+        {
+            foreach (var saved in _conversations.List().Take(30))
+            {
+                var item = new MenuItem { Header = saved.UpdatedAtUtc.ToLocalTime().ToString("dd/MM HH:mm") + " · " + saved.Title, ToolTip = saved.ScopeTitle };
+                item.Click += async (_, _) =>
+                {
+                    if (IsRequestRunning) return; await SaveConversationAsync(); if (_dirty) return;
+                    try { if (_conversations.Load(saved.Id) is { } conversation) RestoreConversation(conversation); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { _status.Text = "Không mở được hội thoại: " + ex.Message; }
+                };
+                menu.Items.Add(item);
+            }
+            if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "Chưa có hội thoại đã lưu", IsEnabled = false });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        { _status.Text = "Không đọc được lịch sử: " + ex.Message; return; }
+        menu.PlacementTarget = _historyButton; menu.IsOpen = true;
     }
     public void CopySessionFrom(FinancialChatWindow previous)
     {
@@ -157,7 +269,7 @@ Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ n
         _provider.SelectedValue = previous._provider.SelectedValue; _endpoint.Text = previous._endpoint.Text;
         _model.ItemsSource = previous._model.ItemsSource; _model.Text = previous._model.Text; _free.IsChecked = previous._free.IsChecked;
         _key.Password = previous._key.Password; _remember.IsChecked = previous._remember.IsChecked;
-        _sideColumn.Width = previous._sideColumn.Width; _loading = false; UpdateProviderHint();
+        _useTools.IsChecked = previous._useTools.IsChecked; _useWeb.IsChecked = previous._useWeb.IsChecked; _loading = false; UpdateProviderHint();
     }
     private void ConfigureTheme()
     {
@@ -193,19 +305,19 @@ Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ n
     }
     private void SetRequestState(bool busy)
     {
-        _send.IsEnabled = _test.IsEnabled = _newChat.IsEnabled = !busy; _stop.IsEnabled = busy;
+        _send.IsEnabled = _test.IsEnabled = _newChat.IsEnabled = _historyButton.IsEnabled = !busy; _stop.IsEnabled = busy;
         _provider.IsEnabled = _endpoint.IsEnabled = _model.IsEnabled = _key.IsEnabled = _free.IsEnabled = !busy;
         RequestStateChanged?.Invoke(this, busy);
     }
 
-    private AssistantConfiguration Config() => new() { Provider = _provider.SelectedValue is AssistantProvider provider ? provider : AssistantProvider.Kilo, BaseUrl = _endpoint.Text.Trim(), Model = _model.Text.Trim(), FreeOnly = _free.IsChecked == true };
+    private AssistantConfiguration Config() => new() { Provider = _provider.SelectedValue is AssistantProvider provider ? provider : AssistantProvider.Kilo, BaseUrl = _endpoint.Text.Trim(), Model = _model.Text.Trim(), FreeOnly = _free.IsChecked == true, EnableDataTools = _useTools.IsChecked == true, EnableWebTools = _useWeb.IsChecked == true };
     private void Defaults()
     {
         _loading = true;
         var provider = _provider.SelectedValue is AssistantProvider p ? p : AssistantProvider.Kilo;
         _endpoint.Text = provider == AssistantProvider.Kilo ? "https://ai-gateway.kilo.ai/api/v1" : provider == AssistantProvider.Anthropic ? "https://api.anthropic.com/v1" : provider == AssistantProvider.OpenRouter ? "https://openrouter.ai/api/v1" : "";
         _model.ItemsSource = null; _model.Text = provider == AssistantProvider.Kilo ? "kilo-auto/free" : provider == AssistantProvider.OpenRouter ? "openrouter/free" : "";
-        _free.IsChecked = provider is AssistantProvider.Kilo or AssistantProvider.OpenRouter;
+        _free.IsChecked = false;
         _key.Password = ""; _remember.IsChecked = false; _loading = false; UpdateProviderHint(); LoadKey();
     }
     private void UpdateProviderHint()
@@ -228,7 +340,7 @@ Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ n
             if (!File.Exists(path)) { LoadKey(); return; }
             var config = JsonSerializer.Deserialize<AssistantConfiguration>(File.ReadAllText(path)); if (config == null || !Enum.IsDefined(config.Provider) || !Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var endpoint) || endpoint.IsLoopback) { Defaults(); return; }
             config.BaseUrl = AssistantChatClient.NormalizeBaseUrl(config);
-            _loading = true; _provider.SelectedValue = config.Provider; _endpoint.Text = config.BaseUrl; _model.Text = config.Model; _free.IsChecked = config.FreeOnly; _loading = false; LoadKey();
+            _loading = true; _provider.SelectedValue = config.Provider; _endpoint.Text = config.BaseUrl; _model.Text = config.Model; _free.IsChecked = config.FreeOnly; _useTools.IsChecked = config.EnableDataTools; _useWeb.IsChecked = config.EnableWebTools; _loading = false; LoadKey();
         }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException) { _loading = false; _status.Text = "Không đọc được cấu hình; chọn lại model/API."; }
     }
@@ -262,7 +374,7 @@ Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ n
         }
         catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed)
         { _status.Text = "API không cung cấp danh sách model. Nhập Model ID trực tiếp rồi bấm Kiểm tra API / model; không cần lấy danh sách."; }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or ArgumentException or OperationCanceledException) { _status.Text = "Chưa lấy được model: " + ex.Message + " Model ID nhập tay vẫn được giữ."; }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or OperationCanceledException) { _status.Text = "Chưa lấy được model: " + ex.Message + " Model ID nhập tay vẫn được giữ."; }
     }
     private async Task TestConnectionAsync()
     {
@@ -276,7 +388,7 @@ Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ n
             await new AssistantChatClient(_http).StreamAsync(config, key, "", [new("user", "Chỉ trả lời OK.")], new DiscardProgress(), _request.Token, maxOutputTokens: 32);
             _status.Text = "Kết nối thành công: " + config.Model + ". Bấm Lưu cấu hình để dùng lại.";
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or ArgumentException or InvalidOperationException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or ArgumentException or InvalidOperationException or KeyNotFoundException or OperationCanceledException)
         { _status.Text = ex is OperationCanceledException ? "Đã dừng/hết thời gian kiểm tra API." : "Kiểm tra chưa thành công: " + ex.Message; }
         finally { _request.Dispose(); _request = null; SetRequestState(false); }
     }
@@ -285,37 +397,52 @@ Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ n
     {
         if (_request != null || string.IsNullOrWhiteSpace(_question.Text)) return;
         string question = _question.Text.Trim(); var config = Config(); string key = _key.Password;
+        if (string.IsNullOrWhiteSpace(key)) { _status.Text = "Bấm bánh răng và nhập API key trước khi gửi."; return; }
         _history.Add(new("user", question)); _question.Clear(); _transcript.AppendText("Bạn: " + question + "\n\nAI: ");
         AddMessage("Bạn", question, true); var reply = AddMessage("Trợ lý VNFinance", "", false);
-        var answer = new StringBuilder();
+        var answer = new StringBuilder(); _activeAnswer = answer; _dirty = true; _interrupted = false;
         _request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _request.CancelAfter(TimeSpan.FromMinutes(3));
         SetRequestState(true); _status.Text = "Đang trả lời · " + config.Model;
         try
         {
-            int limit = 16000, count = 0;
+            await SaveConversationAsync();
+            int limit = 32000, count = 0;
             var history = _history.AsEnumerable().Reverse().TakeWhile(turn => (count += turn.Content.Length) <= limit).Reverse().ToArray();
             if (history.Length == 0) history = [_history[^1]];
             var progress = new Progress<string>(chunk =>
             {
+                if (_closed) return;
+                _dirty = true;
                 bool follow = _conversation.ScrollableHeight - _conversation.VerticalOffset < 70;
                 answer.Append(chunk); _transcript.AppendText(chunk); reply.AppendText(chunk);
                 if (follow) _conversation.ScrollToEnd();
             });
-            await new AssistantChatClient(_http).StreamAsync(config, key, _context.Build(question), history, progress, _request.Token, _dataEditor != null && System.Text.RegularExpressions.Regex.IsMatch(VnFinanceExtractor.Core.Domain.SectorFinancialCatalog.NormalizeLabel(question), @"\b(CAP NHAT|BO SUNG|SUA|DIEU CHINH|NHAP)\b") ? OpenDataEditorAsync : null);
+            var enabled = _researchTools.Where(t => t.Name == "search_web" ? config.EnableWebTools : config.EnableDataTools).ToArray();
+            var researchStatus = new Progress<string>(message => { if (!_closed) _status.Text = message; });
+            string contextText = _restoredContext ?? _context.Build(question);
+            await new AssistantChatClient(_http).StreamAsync(config, key, contextText, history, progress, _request.Token,
+                _dataEditor != null && _scope == _context.Title && System.Text.RegularExpressions.Regex.IsMatch(VnFinanceExtractor.Core.Domain.SectorFinancialCatalog.NormalizeLabel(question), @"\b(CAP NHAT|BO SUNG|SUA|DIEU CHINH|NHAP)\b") ? OpenDataEditorAsync : null,
+                researchTools: enabled, researchStatus: researchStatus);
             // Progress<T> callbacks may be queued behind completion; allow them to reach the UI before closing the turn.
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-            _history.Add(new("assistant", answer.ToString())); _transcript.AppendText("\n\n"); _status.Text = "Đã trả lời · đối chiếu trích dẫn tại mục Ngữ cảnh / nguồn.";
+            _history.Add(new("assistant", answer.ToString())); _transcript.AppendText("\n\n"); _status.Text = "Đã trả lời · xem trích dẫn trong câu trả lời và bánh răng → Ngữ cảnh.";
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or ArgumentException or InvalidOperationException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or ArgumentException or InvalidOperationException or KeyNotFoundException or OperationCanceledException)
         {
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            _interrupted = true;
             string message = ex is OperationCanceledException ? "Đã dừng/hết thời gian; giữ phần đã nhận." : ex.Message;
-            reply.AppendText("\n\n" + message); _transcript.AppendText("\n[" + message + "]\n\n"); _history.Add(new("assistant", answer.Length > 0 ? answer.ToString() : "Lượt trước chưa có trả lời do kết nối/cấu hình.")); _status.Text = message;
+            reply.AppendText("\n\n" + message); _transcript.AppendText("\n[" + message + "]\n\n"); _history.Add(new("assistant", answer.Length > 0 ? answer + "\n[Lượt bị ngắt: " + message + "]" : "Lượt trước chưa có trả lời do kết nối/cấu hình: " + message)); _status.Text = message;
         }
-        finally { _request.Dispose(); _request = null; SetRequestState(false); }
+        finally
+        {
+            _activeAnswer = null; _dirty = true; _request.Dispose(); _request = null;
+            if (!_closed) { SetRequestState(false); await SaveConversationAsync(); }
+        }
     }
     private async Task<string> OpenDataEditorAsync(CancellationToken ct)
     {
-        if (_dataEditor == null) return "Chưa có kỳ BCTC để chỉnh sửa.";
+        if (_dataEditor == null || _scope != _context.Title) return "Mở phiên mới theo mã/kỳ đang chọn để chỉnh sửa dữ liệu; phiên lưu cũ chỉ dùng trao đổi/tra cứu.";
         ct.ThrowIfCancellationRequested();
         return await _dataEditor(ct);
     }
@@ -323,7 +450,7 @@ Chọn một gợi ý bên dưới hoặc nhập câu hỏi. Phiên này giữ n
     {
         var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Markdown (*.md)|*.md|Văn bản (*.txt)|*.txt", FileName = "VnFinance_TroChuyen.md" };
         if (dialog.ShowDialog(this) != true) return;
-        try { await File.WriteAllTextAsync(dialog.FileName, _context.Title + "\n\n" + _transcript.Text); _status.Text = "Đã lưu cuộc trò chuyện."; }
+        try { await File.WriteAllTextAsync(dialog.FileName, _scope + "\n\n" + _transcript.Text); _status.Text = "Đã lưu cuộc trò chuyện."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _status.Text = "Không lưu được: " + ex.Message; }
     }
 }
