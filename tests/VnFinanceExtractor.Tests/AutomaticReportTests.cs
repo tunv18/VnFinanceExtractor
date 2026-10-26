@@ -70,7 +70,7 @@ public class AutomaticReportTests
         var config = new StorageConfig(Path.Combine(Path.GetTempPath(), "layout"));
         Assert.EndsWith(Path.Combine("download", "bctc_quy", "FPT"), config.GetTickerDownloadsDirectory("fpt", true));
         Assert.EndsWith(Path.Combine("download", "bctc_nam", "VNM"), config.GetTickerDownloadsDirectory("VNM", false));
-        Assert.EndsWith(Path.Combine("extracted", "bctc_quy", "FPT"), config.GetTickerExportsDirectory("FPT", true));
+        Assert.EndsWith(Path.Combine("extracted", "BCTC_Theo_Quy", "FPT"), config.GetTickerExportsDirectory("FPT", true));
         Assert.Throws<ArgumentException>(() => config.GetTickerDownloadsDirectory("../FPT", true));
     }
 
