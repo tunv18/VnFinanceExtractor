@@ -12,8 +12,9 @@ public static class SectorFinancialAnalyzer
     {
         var known = new[] { item.BalanceEvidence.ReportingFamily, item.IncomeEvidence.ReportingFamily, item.CashFlowEvidence.ReportingFamily }
             .Where(x => x != FinancialReportingFamily.Unknown).Distinct().ToArray();
-        return known.Length == 1 ? known[0] : known.Length > 1 ? FinancialReportingFamily.Unknown
-            : FinancialReportingClassifier.Detect(item.CompanyName + "\n" + item.Industry);
+        if (known.Length == 1) return known[0];
+        var detected = FinancialReportingClassifier.Detect(item.CompanyName + "\n" + item.Industry);
+        return detected != FinancialReportingFamily.Unknown ? detected : FinancialReportingFamily.Corporate;
     }
 
     private static bool IsNonBankCreditCompany(MarketSummaryItem item)

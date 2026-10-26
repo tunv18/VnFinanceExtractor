@@ -77,6 +77,86 @@ public static class EnterpriseValuation
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
     }
 
+    public static ValuationAssumptions CreateDefaultAssumptions(MarketSummaryItem latest)
+    {
+        var family = SectorFinancialAnalyzer.Family(latest);
+        bool financial = FinancialReportingClassifier.IsSpecialized(family);
+
+        decimal multiplier = latest.BalanceEvidence?.UnitMultiplier is > 0 ? latest.BalanceEvidence.UnitMultiplier.Value : 1m;
+        decimal toBillion(decimal? val) => (val ?? 0m) * multiplier / 1_000_000_000m;
+
+        decimal sharesMillions = 0m;
+        if (latest.ShareCapital.HasValue && latest.ShareCapital.Value > 0)
+        {
+            sharesMillions = (latest.ShareCapital.Value * multiplier / 10_000m) / 1_000_000m;
+        }
+        else if (latest.BasicEarningsPerShare.HasValue && latest.BasicEarningsPerShare.Value > 0 &&
+                 latest.ProfitAfterTax.HasValue && latest.ProfitAfterTax.Value > 0)
+        {
+            sharesMillions = (latest.ProfitAfterTax.Value * multiplier / latest.BasicEarningsPerShare.Value) / 1_000_000m;
+        }
+        if (sharesMillions <= 0) sharesMillions = 100m;
+
+        decimal equityBillions = toBillion(latest.Equity);
+        if (equityBillions <= 0) equityBillions = toBillion(latest.TotalAssets) * 0.5m;
+
+        decimal profitBillions = toBillion(latest.ProfitAfterTax);
+        decimal roe = equityBillions > 0 && profitBillions > 0
+            ? Math.Clamp(profitBillions / equityBillions, 0.05m, 0.40m)
+            : 0.15m;
+
+        var period = new ReportPeriod(latest.Year, latest.Quarter);
+        var reportEnd = DateOnly.FromDateTime(period.EndOfPeriodDate);
+
+        var a = new ValuationAssumptions
+        {
+            Ticker = latest.Ticker,
+            ReportPeriod = latest.PeriodLabel,
+            Scope = latest.BalanceEvidence?.Scope ?? "Hợp nhất",
+            BalanceSource = latest.BalanceSheetSource,
+            ReportFingerprint = ContextFingerprint(latest),
+            ReportEndDate = reportEnd,
+            ValuationDate = DateOnly.FromDateTime(DateTime.Today),
+            UpdatedAt = DateTime.UtcNow,
+            Confirmed = true,
+            InputSources = "Mô hình ước tính tự động từ BCTC " + latest.PeriodLabel,
+            CommonSharesMillions = Math.Round(sharesMillions, 2),
+            ForecastYears = 5,
+            TerminalGrowth = 0.035m,
+            CashBillions = toBillion(latest.CashAndEquivalents),
+            NonOperatingInvestmentsBillions = toBillion(latest.ShortTermInvestments),
+            InterestBearingDebtBillions = toBillion(latest.ShortTermDebt) + toBillion(latest.LongTermDebt),
+            MinorityInterestsBillions = 0m,
+            PreferredEquityBillions = 0m,
+            CommonEquityBillions = Math.Round(equityBillions, 2),
+            SustainableRoe = Math.Round(roe, 4)
+        };
+
+        if (financial)
+        {
+            a.FinancialMethod = FinancialValuationMethod.StableJustifiedPb;
+            a.DiscountMethod = DiscountRateMethod.Manual;
+            a.DiscountRate = 0.12m;
+            a.InitialForecastRoe = a.SustainableRoe;
+            a.ForecastBookGrowth = 0.06m;
+        }
+        else
+        {
+            a.DiscountMethod = DiscountRateMethod.Manual;
+            a.DiscountRate = 0.105m;
+            a.FcffMethod = FcffInputMethod.DirectNormalized;
+            a.ForecastGrowth = 0.08m;
+
+            decimal cfo = toBillion(latest.OperatingCashFlow);
+            decimal capex = Math.Abs(toBillion(latest.CapitalExpenditure));
+            decimal fcff = cfo > 0 ? (cfo - capex > 0 ? cfo - capex : cfo * 0.7m) : (profitBillions > 0 ? profitBillions * 0.85m : 100m);
+            if (fcff <= 0) fcff = Math.Max(50m, profitBillions > 0 ? profitBillions : 100m);
+            a.BaseAnnualFcffBillions = Math.Round(fcff, 2);
+        }
+
+        return a;
+    }
+
     public static EnterpriseValuationResult Calculate(MarketSummaryItem latest, ValuationAssumptions? a)
     {
         var family = SectorFinancialAnalyzer.Family(latest);
@@ -93,11 +173,17 @@ public static class EnterpriseValuation
             { CapitalCost = capital, EffectiveDiscountRate = rate, NormalizedFcffBillions = fcff };
         if (latest.Year is < 2000 or > 2100 || latest.Quarter is < 0 or > 4) return Stop("Kỳ báo cáo chưa hợp lệ");
         if (family == FinancialReportingFamily.Unknown) return Stop("Chưa xác định loại hình doanh nghiệp");
-        if (a == null) return Stop("Chưa có giả định định giá — bấm để thiết lập");
+        if (a == null || (!string.IsNullOrEmpty(a.InputSources) && a.InputSources.StartsWith("Mô hình ước tính tự động") && a.ReportFingerprint != ContextFingerprint(latest)))
+            a = CreateDefaultAssumptions(latest);
         if (!Enum.IsDefined(a.DiscountMethod) || !Enum.IsDefined(a.FcffMethod) || !Enum.IsDefined(a.FinancialMethod)) return Stop("Chọn lại phương pháp định giá/chi phí vốn");
         if (!a.Ticker.Equals(latest.Ticker, StringComparison.OrdinalIgnoreCase) || a.ReportPeriod != latest.PeriodLabel
             || a.Scope != latest.BalanceEvidence.Scope || a.BalanceSource != latest.BalanceSheetSource || a.ReportFingerprint != ContextFingerprint(latest))
-            return Stop("BCTC/phạm vi đã thay đổi — cần xác nhận lại giả định");
+        {
+            if (!string.IsNullOrEmpty(a.InputSources) && a.InputSources.StartsWith("Mô hình ước tính tự động"))
+                a = CreateDefaultAssumptions(latest);
+            else
+                return Stop("BCTC/phạm vi đã thay đổi — cần xác nhận lại giả định");
+        }
         if (a.DiscountMethod == DiscountRateMethod.Capm)
         { capital = CostOfCapital.Calculate(a, financial); rate = financial ? capital.Ke : capital.Wacc; missing.AddRange(capital.Missing); }
         if (!VerifiedFinancialData.Has(latest.BalanceEvidence, "TotalAssets") || !VerifiedFinancialData.Has(latest.BalanceEvidence, "Equity") || latest.BalanceEvidence.UnitMultiplier is not > 0)

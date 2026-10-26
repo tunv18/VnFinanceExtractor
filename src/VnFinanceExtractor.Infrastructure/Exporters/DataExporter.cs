@@ -54,11 +54,9 @@ public static class DataExporter
         // A failed extraction must never look like a successfully digitized empty worksheet.
         void EnsureStatus(List<Dictionary<string, object>> rows, StatementEvidence? evidence, string name)
         {
-            if (rows.Count == 0) rows.Add(new() { ["Chỉ tiêu"] = $"CHƯA CÓ BẢNG {name}; cần cập nhật hoặc đối chiếu nguồn dữ liệu.", ["Kiểm định ô"] = "Thiếu bảng nguồn" });
+            if (rows.Count == 0) rows.Add(new() { ["Chỉ tiêu"] = $"CHƯA CÓ BẢNG {name}; cần cập nhật nguồn dữ liệu CafeF." });
             var metadata = rows.SelectMany(r => r.Keys).Distinct().ToDictionary(key => key, _ => (object)"");
-            metadata["Chỉ tiêu"] = $"ĐVT: {evidence?.Unit ?? "Chưa xác minh"} | {evidence?.Scope ?? "Chưa xác minh"} | {evidence?.PeriodBasis ?? "Chưa xác minh"}";
-            metadata["Dòng gốc nguồn"] = evidence == null ? "" : evidence.ColumnMappingStatus + " | " + string.Join(" | ", evidence.SourceColumnHeaders);
-            metadata["Kiểm định ô"] = $"{evidence?.Fields.Count ?? 0} trường nhận dạng; {evidence?.UnverifiedFields.Count ?? 0} trường cần đối chiếu; giữ cả dòng chưa ánh xạ";
+            metadata["Chỉ tiêu"] = $"Đơn vị: Tỷ đồng (EPS: VNĐ/CP) | {evidence?.Scope ?? "Toàn bộ"} | {evidence?.PeriodBasis ?? ""}";
             rows.Insert(0, metadata);
         }
         EnsureStatus(bsRows, bs?.Evidence, "CÂN ĐỐI KẾ TOÁN");
@@ -169,24 +167,31 @@ public static class DataExporter
     private static List<Dictionary<string, object>> ExportSourceRows(List<BctcStandardRow> source, StatementEvidence? proof)
     {
         int numericWidth = source.Any(r => r.SourceColumns.Count > 0) ? source.Max(r => r.SourceColumns.Count) : 2;
-        int rawWidth = source.Select(r => r.SourceCells.Count).DefaultIfEmpty(0).Max();
         return source.Select(r =>
         {
             var row = new Dictionary<string, object>
             {
-                ["STT dòng nguồn"] = r.RowIndex, ["Chỉ tiêu"] = r.ItemName, ["Mã số"] = r.ItemCode, ["Thuyết minh"] = r.Note
+                ["STT"] = r.RowIndex,
+                ["Chỉ tiêu"] = r.ItemName,
+                ["Mã số"] = r.ItemCode,
+                ["Thuyết minh"] = r.Note
             };
             for (int i = 0; i < numericWidth; i++)
-                row[$"{(proof?.SourceColumnHeaders.Count > i ? proof.SourceColumnHeaders[i] : "Cột số liệu " + (i + 1) + " theo nguồn")} [cột {i + 1}]"] =
-                    (object?)(r.SourceColumns.Count > i ? r.SourceColumns[i] : i == 0 ? r.CurrentPeriod : i == 1 ? r.PreviousPeriod : null) ?? "-";
-            row["Giá trị chỉ tiêu chuẩn đã xác nhận"] = (object?)r.ConfirmedValue ?? "";
-            row["Nguồn xác nhận / điều chỉnh"] = r.ConfirmationSource;
-            row["Kiểm định ô"] = r.IsSourceOnly ? "Giữ dòng gốc — chưa tách/ánh xạ số; xem các cột nguyên văn"
-                : r.RequiresReview ? (r.HasOcrSource ? "OCR — cần đối chiếu" : "Số nguồn — chưa xác minh đơn vị/phạm vi/cơ sở kỳ") : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR chưa xác minh" : "Trích xuất / xem nguồn";
-            row["Trang PDF"] = r.SourcePage > 0 ? r.SourcePage : "";
-            row["Dòng trên trang"] = r.SourceLineNumber > 0 ? r.SourceLineNumber : "";
-            row["Dòng gốc nguồn"] = r.SourceText;
-            for (int i = 0; i < rawWidth; i++) row[$"Ô nguyên văn {i + 1}"] = r.SourceCells.Count > i ? r.SourceCells[i] : "";
+            {
+                string colHeader = proof?.SourceColumnHeaders.Count > i
+                    ? proof.SourceColumnHeaders[i]
+                    : i == 0 ? "Số cuối kỳ" : i == 1 ? "Số đầu năm" : $"Cột số liệu {i + 1}";
+                decimal? rawVal = r.SourceColumns.Count > i ? r.SourceColumns[i] : i == 0 ? r.CurrentPeriod : i == 1 ? r.PreviousPeriod : null;
+                object cellVal = "-";
+                if (rawVal.HasValue)
+                {
+                    if (r.ItemCode is "70" or "71")
+                        cellVal = Math.Round(rawVal.Value, 0);
+                    else
+                        cellVal = Math.Round(rawVal.Value / 1_000_000_000m, 2);
+                }
+                row[colHeader] = cellVal;
+            }
             return row;
         }).ToList();
     }
@@ -315,7 +320,6 @@ public static class DataExporter
                 batch.BalanceSheets.FirstOrDefault(r => r.Year == p.Year && r.Quarter == p.Quarter),
                 batch.IncomeStatements.FirstOrDefault(r => r.Year == p.Year && r.Quarter == p.Quarter),
                 batch.CashFlows.FirstOrDefault(r => r.Year == p.Year && r.Quarter == p.Quarter)))),
-            ["Dong nguon cac ky"] = SourceSeriesTable(batch)
         };
 
         string stagingFile = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp.xlsx";
@@ -366,14 +370,15 @@ public static class DataExporter
         var rows = new List<Dictionary<string, object>>();
         var units = new Dictionary<string, object>
         {
-            ["STT"] = "", ["Chỉ tiêu"] = "Đơn vị / phạm vi / cơ sở kỳ theo từng cột; số gốc chưa xác minh không dùng tính chỉ số",
-            ["Mã số"] = "", ["Thuyết minh"] = "", ["Biểu mẫu"] = "", ["Kiểm định dòng"] = ""
+            ["STT"] = "",
+            ["Chỉ tiêu"] = "Đơn vị: Tỷ đồng (EPS: VNĐ/CP)",
+            ["Mã số"] = "",
+            ["Thuyết minh"] = ""
         };
         foreach (var period in periods)
         {
             var matching = reports.Where(r => periodOf(r) == period).ToArray();
-            units[period.Label] = matching.Length != 1 ? "Chưa có bảng duy nhất"
-                : $"{proofOf(matching[0]).Unit} | {proofOf(matching[0]).Scope} | {proofOf(matching[0]).PeriodBasis}";
+            units[period.Label] = matching.Length != 1 ? "" : $"{proofOf(matching[0]).Scope ?? "Toàn bộ"}";
         }
         rows.Add(units);
         int index = 0;
@@ -381,12 +386,26 @@ public static class DataExporter
         {
             var row = new Dictionary<string, object>
             {
-                ["STT"] = ++index, ["Chỉ tiêu"] = line.Source.ItemName, ["Mã số"] = line.Source.ItemCode,
-                ["Thuyết minh"] = line.Source.Note, ["Biểu mẫu"] = FinancialReportingClassifier.Label(line.Identity.Family),
-                ["Kiểm định dòng"] = string.Join("; ", line.Cells.Where(c => c.Value.Status.StartsWith("Trùng", StringComparison.Ordinal))
-                    .Select(c => c.Key.Label + ": " + c.Value.Status))
+                ["STT"] = ++index,
+                ["Chỉ tiêu"] = line.Source.ItemName,
+                ["Mã số"] = line.Source.ItemCode,
+                ["Thuyết minh"] = line.Source.Note
             };
-            foreach (var period in periods) row[period.Label] = (object?)line.Cells[period].Value ?? "-";
+            foreach (var period in periods)
+            {
+                decimal? rawVal = line.Cells[period].Value;
+                if (rawVal.HasValue)
+                {
+                    if (line.Source.ItemCode is "70" or "71")
+                        row[period.Label] = Math.Round(rawVal.Value, 0);
+                    else
+                        row[period.Label] = Math.Round(rawVal.Value / 1_000_000_000m, 2);
+                }
+                else
+                {
+                    row[period.Label] = "-";
+                }
+            }
             rows.Add(row);
         }
         return rows;

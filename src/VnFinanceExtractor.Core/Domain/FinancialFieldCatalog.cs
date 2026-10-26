@@ -12,7 +12,7 @@ public static class FinancialFieldCatalog
     {
         if (family == FinancialReportingFamily.Corporate) return Fields.Concat(SectorFinancialCatalog.Fields.Where(f => f.Family == family)
             .Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label)));
-        string[] common = ["TotalAssets", "TotalResources", "Liabilities", "Equity", "CashAndEquivalents", "ProfitBeforeTax", "ProfitAfterTax", "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "BeginningCash", "EndingCash"];
+        string[] common = ["TotalAssets", "TotalResources", "Liabilities", "Equity", "CashAndEquivalents", "NetRevenue", "OperatingProfit", "ProfitBeforeTax", "ProfitAfterTax", "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "BeginningCash", "EndingCash"];
         return Fields.Where(f => common.Contains(f.Field)).Concat(SectorFinancialCatalog.Fields.Where(f => f.Family == family)
             .Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label)));
     }

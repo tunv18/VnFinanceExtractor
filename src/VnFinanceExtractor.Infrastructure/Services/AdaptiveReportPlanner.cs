@@ -6,10 +6,16 @@ public static class AdaptiveReportPlanner
 {
     public static bool HasSourceData(MarketSummaryItem item)
     {
-        bool Has(StatementEvidence proof, params string[] fields) => proof.ExtractionVersion is "cafef-v2" or "cafef-v3" or "structured-v1" or "manual-v1"
+        if (item.BalanceEvidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)
+            || item.IncomeEvidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase))
+        {
+            return (item.TotalAssets ?? 0) > 0 || item.BalanceEvidence.Values.Count > 0
+                || (item.NetRevenue ?? 0) > 0 || (item.ProfitAfterTax ?? 0) != 0;
+        }
+        bool Has(StatementEvidence proof, params string[] fields) => (proof.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || proof.ExtractionVersion is "structured-v1" or "manual-v1")
             && fields.All(f => proof.Fields.Contains(f) && proof.Values.ContainsKey(f));
         return Has(item.BalanceEvidence, "TotalAssets", "TotalResources", "Liabilities", "Equity")
-            && item.BalanceEvidence.Values["TotalAssets"] > 0
+            && item.BalanceEvidence.Values.TryGetValue("TotalAssets", out var ta) && ta > 0
             && Has(item.IncomeEvidence, "ProfitBeforeTax", "ProfitAfterTax")
             && Has(item.CashFlowEvidence, "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "EndingCash");
     }

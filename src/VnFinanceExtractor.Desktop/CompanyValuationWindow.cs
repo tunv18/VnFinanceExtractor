@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -58,13 +58,76 @@ public sealed class CompanyValuationWindow : Window
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
         var tabs = new TabControl(); var form = new StackPanel { Margin = new(14) }; var risk = new StackPanel { Margin = new(14) };
         Note(form, "Tiền: tỷ VNĐ; số CP: triệu CP; tỷ lệ: %. Không có dấu phân tách hàng nghìn. Kết quả là kịch bản theo giả định, không phải giá thị trường hay khuyến nghị mua/bán.");
+
+        var autoBanner = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(28, 16, 185, 129)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(16, 185, 129)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 9, 12, 9),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var bannerStack = new StackPanel();
+        bannerStack.Children.Add(new TextBlock
+        {
+            Text = $"📊 Đã tự động nạp số liệu từ BCTC kỳ gần nhất: {latest.PeriodLabel} ({latest.BalanceEvidence?.Scope ?? "Hợp nhất"})",
+            FontWeight = FontWeights.Bold,
+            FontSize = 12.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(6, 95, 70))
+        });
+        bannerStack.Children.Add(new TextBlock
+        {
+            Text = "Số CP lưu hành, vốn CSH, tiền mặt, nợ vay, FCFF và ROE đã được trích xuất tự động từ BCTC gần nhất. Bạn có thể điều chỉnh bất kỳ số liệu nào bên dưới.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.FromRgb(4, 120, 87)),
+            Margin = new Thickness(0, 3, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        });
+        autoBanner.Child = bannerStack;
+        form.Children.Add(autoBanner);
+
+        var resetBtn = new Button
+        {
+            Content = "⚡ Nạp lại toàn bộ số liệu gốc từ BCTC gần nhất",
+            Padding = new Thickness(12, 6, 12, 6),
+            Margin = new Thickness(0, 0, 0, 12),
+            Background = new SolidColorBrush(Color.FromRgb(240, 253, 244)),
+            Foreground = new SolidColorBrush(Color.FromRgb(22, 101, 52)),
+            FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        resetBtn.Click += (_, _) =>
+        {
+            var def = EnterpriseValuation.CreateDefaultAssumptions(_latest);
+            ApplyAssumptionsToForm(def);
+            Render(EnterpriseValuation.Calculate(_latest, def));
+        };
+        form.Children.Add(resetBtn);
+
         _reportEnd.SelectedDate = new ReportPeriod(latest.Year, latest.Quarter).EndOfPeriodDate;
-        Label(form, "Ngày kết thúc kỳ BCTC thực tế — đối chiếu nguồn, nhất là năm lệch lịch"); form.Children.Add(_reportEnd);
-        Label(form, "Ngày định giá (BCTC và giá phải đã có tại ngày này)"); form.Children.Add(_date);
+        _date.SelectedDate = DateTime.Today;
+
+        var dateExpander = new Expander
+        {
+            Header = $"⚙ Tùy chọn ngày BCTC (Tự động theo BCTC: {latest.PeriodLabel} · Ngày định giá: {DateTime.Today:dd/MM/yyyy})",
+            FontSize = 11,
+            Foreground = Brushes.DimGray,
+            Margin = new Thickness(0, 0, 0, 10),
+            IsExpanded = false
+        };
+        var datePanel = new StackPanel { Margin = new Thickness(10, 6, 10, 6) };
+        Label(datePanel, "Ngày kết thúc kỳ BCTC thực tế (tự động theo kỳ BCTC)");
+        datePanel.Children.Add(_reportEnd);
+        Label(datePanel, "Ngày định giá (tự động là ngày hôm nay)");
+        datePanel.Children.Add(_date);
+        dateExpander.Content = datePanel;
+        form.Children.Add(dateExpander);
+
         Label(form, "Số năm dự báo (1–20)"); form.Children.Add(_years);
         Add(form, nameof(ValuationAssumptions.CommonSharesMillions), "CP thường lưu hành tại ngày định giá (triệu CP), xét pha loãng");
         Label(form, "Chi phí vốn: Manual = nhập có nguồn; Capm = tính beta → Ke/WACC ở tab kế tiếp"); form.Children.Add(_discount);
-        _discount.SelectedItem = DiscountRateMethod.Capm;
+        _discount.SelectedItem = DiscountRateMethod.Manual;
         Add(form, nameof(ValuationAssumptions.DiscountRate), _financial ? "Ke thủ công (%) — dùng khi chọn Manual" : "WACC thủ công (%) — dùng khi chọn Manual", true);
         Add(form, nameof(ValuationAssumptions.TerminalGrowth), "Tăng trưởng dài hạn g (%) < Ke/WACC", true);
         if (_financial)
@@ -135,24 +198,44 @@ public sealed class CompanyValuationWindow : Window
             var saved = File.Exists(path) ? JsonSerializer.Deserialize<ValuationAssumptions>(File.ReadAllText(path)) : null;
             if (saved != null)
             {
-                foreach (var (key, input) in _inputs)
-                {
-                    var value = (decimal?)typeof(ValuationAssumptions).GetProperty(key)!.GetValue(saved);
-                    input.Input.Text = value.HasValue ? (value.Value * (input.Rate ? 100 : 1)).ToString("0.############################", CultureInfo.InvariantCulture) : "";
-                }
-                _discount.SelectedItem = saved.DiscountMethod; _fcff.SelectedItem = saved.FcffMethod; _financialModel.SelectedItem = saved.FinancialMethod;
-                _date.SelectedDate = saved.ValuationDate.ToDateTime(TimeOnly.MinValue);
-                if (saved.ReportEndDate.HasValue) _reportEnd.SelectedDate = saved.ReportEndDate.Value.ToDateTime(TimeOnly.MinValue); _years.Text = saved.ForecastYears.ToString(CultureInfo.InvariantCulture);
-                _sources.Text = saved.InputSources; _forecast.Text = saved.ExplicitFcffForecastBillions == null ? "" : string.Join(";", saved.ExplicitFcffForecastBillions.Select(x => x.ToString(CultureInfo.InvariantCulture)));
+                ApplyAssumptionsToForm(saved);
                 _prices = saved.PriceHistory;
                 if (_prices != null) { _benchmark.Text = _prices.Benchmark; _sampling.SelectedItem = _prices.Sampling; _minimum.Text = _prices.MinimumObservations.ToString(); _basis.SelectedItem = _prices.ReturnBasis; _adjusted.IsChecked = _prices.AdjustmentConfirmed; }
                 Render(EnterpriseValuation.Calculate(latest, saved));
                 if (saved.PriceHistory != null) RenderRisk(CostOfCapital.Calculate(saved, _financial));
             }
-            else Render(EnterpriseValuation.Calculate(latest, null));
+            else
+            {
+                var defaults = EnterpriseValuation.CreateDefaultAssumptions(latest);
+                ApplyAssumptionsToForm(defaults);
+                Render(EnterpriseValuation.Calculate(latest, defaults));
+            }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or ArgumentException) { _output.Text = "Không đọc được giả định: " + ex.Message; }
         RenderHealth(null);
+    }
+
+    private void ApplyAssumptionsToForm(ValuationAssumptions a)
+    {
+        foreach (var (key, input) in _inputs)
+        {
+            var prop = typeof(ValuationAssumptions).GetProperty(key);
+            if (prop == null) continue;
+            var value = (decimal?)prop.GetValue(a);
+            input.Input.Text = value.HasValue
+                ? (value.Value * (input.Rate ? 100 : 1)).ToString("0.##", CultureInfo.InvariantCulture)
+                : "";
+        }
+        _discount.SelectedItem = a.DiscountMethod;
+        _fcff.SelectedItem = a.FcffMethod;
+        _financialModel.SelectedItem = a.FinancialMethod;
+        _years.Text = a.ForecastYears.ToString(CultureInfo.InvariantCulture);
+        if (a.ReportEndDate.HasValue) _reportEnd.SelectedDate = a.ReportEndDate.Value.ToDateTime(TimeOnly.MinValue);
+        _date.SelectedDate = a.ValuationDate.ToDateTime(TimeOnly.MinValue);
+        _sources.Text = a.InputSources;
+        _confirmed.IsChecked = a.Confirmed;
+        if (a.ExplicitFcffForecastBillions != null && a.ExplicitFcffForecastBillions.Count > 0)
+            _forecast.Text = string.Join(";", a.ExplicitFcffForecastBillions.Select(x => x.ToString(CultureInfo.InvariantCulture)));
     }
     private static Grid Split(Panel form, TextBox output)
     {

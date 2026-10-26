@@ -368,7 +368,7 @@
                                         <RadioButton x:Name="RadioCustomRecent" Content="8 quý và 5 năm gần nhất (khuyên dùng)" IsChecked="True" FontSize="11" Margin="0,0,0,4"/>
                                         <RadioButton x:Name="RadioCustom8Q" Content="8 quý gần nhất (BCTC quý)" FontSize="11" Margin="0,0,0,4"/>
                                         <RadioButton x:Name="RadioCustom5Y" Content="5 năm gần nhất (BCTC năm)" FontSize="11" Margin="0,0,0,4"/>
-                                        <RadioButton x:Name="RadioCustomFull" Visibility="Collapsed" IsEnabled="False" IsTabStop="False" Content="Toàn bộ lịch sử (Quý + Năm từ 2009)" FontSize="11" Margin="0,0,0,12"/>
+                                        <RadioButton x:Name="RadioCustomFull" Content="Toàn bộ lịch sử (Quý + Năm từ 2009)" FontSize="11" Margin="0,0,0,12"/>
                                         <Expander Header="Phạm vi nâng cao" Margin="0,10,0,14"><StackPanel Margin="0,8,0,0">
                                             <CheckBox x:Name="ChkStructuredHistory" Content="Toàn bộ lịch sử dữ liệu bảng từ 2009"/>
                                             <TextBlock Text="Cập nhật bảng BCTC CafeF theo phạm vi chọn. Kỳ chưa có bảng được ghi nhận để kiểm tra lại." Style="{StaticResource Caption}" Margin="0,6,0,0"/>
@@ -388,7 +388,7 @@
                         <!-- Nhóm nút Cập nhật tất cả danh mục (Kèm menu xổ xuống ẩn tùy chọn Tải full dữ liệu) -->
                         <Grid Grid.Column="3" VerticalAlignment="Center" Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal">
-                                <Button x:Name="BtnDownloadRecent" Content="⬇ Cập nhật tất cả danh mục" Style="{StaticResource SplitMainBtn}" Click="BtnDownloadRecent_Click" ToolTip="Lấy dữ liệu bảng CafeF: 8 quý và 5 năm gần nhất"/>
+                                <Button x:Name="BtnDownloadRecent" Content="⬇ Tải mặc định (8Q &amp; 5Y)" Style="{StaticResource SplitMainBtn}" Click="BtnDownloadRecent_Click" ToolTip="Lấy dữ liệu bảng CafeF: 8 quý và 5 năm gần nhất"/>
                                 <ToggleButton x:Name="ToggleDownloadOptions" Style="{StaticResource SplitToggleBtn}" ToolTip="Chọn phạm vi cập nhật dữ liệu bảng BCTC"/>
                             </StackPanel>
                             <Popup x:Name="PopupDownloadOptions" IsOpen="{Binding IsChecked, ElementName=ToggleDownloadOptions, Mode=TwoWay}" PlacementTarget="{Binding ElementName=BtnDownloadRecent}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
@@ -419,11 +419,10 @@
 
                                         <Separator Margin="6,6" Background="{StaticResource LineBrush}"/>
 
-                                        <!-- Nút tải full dữ liệu được ẩn an toàn bên dưới menu này để tránh ấn nhầm -->
-                                        <Button x:Name="BtnDownloadFull" Visibility="Collapsed" IsEnabled="False" IsTabStop="False" Style="{StaticResource GhostBtn}" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="0" Click="BtnDownloadFull_Click">
+                                        <Button Style="{StaticResource GhostBtn}" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="0" Click="BtnDownloadFull_Click">
                                             <StackPanel>
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="⚠️" Foreground="{StaticResource Rose}" FontWeight="Bold" Margin="0,0,8,0"/>
+                                                    <TextBlock Text="📦" Foreground="{StaticResource Rose}" FontWeight="Bold" Margin="0,0,8,0"/>
                                                     <TextBlock Text="Tải full dữ liệu (Toàn bộ từ 2009)" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Rose}"/>
                                                 </StackPanel>
                                                 <TextBlock Text="Tải toàn bộ lịch sử BCTC từ năm 2009 đến nay (mất nhiều thời gian)" FontSize="10.5" Foreground="{StaticResource TextSecondary}" Margin="20,2,0,0"/>

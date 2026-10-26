@@ -19,7 +19,7 @@ public static class StatementSeriesMapping
         if (row.IsSourceOnly) return new(null, "Dòng nguyên văn chưa tách số");
         // Source-table display is independent of eligibility for ratios/valuation. In particular, missing
         // unit declarations must not erase an amount already supplied by CafeF. Numerical zero stays zero.
-        bool tableSource = proof.ExtractionVersion is "cafef-v2" or "cafef-v3" or "structured-v1";
+        bool tableSource = proof.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || proof.ExtractionVersion is "structured-v1";
         if (!tableSource && row.RequiresReview) return new(null, "Số chưa xác nhận; xem dòng nguồn");
         int column = proof.CanonicalColumnIndex ?? 0;
         if (column < 0) return new(null, "Chưa xác định cột kỳ hiện tại");

@@ -347,11 +347,131 @@ public class SqliteDatabase
                     // Cột đã được thêm bởi tiến trình khác.
                 }
             }
+
+            await RemediateSpecializedStatementsAsync(connection);
         }
         finally
         {
             _writeLock.Release();
         }
+    }
+
+    private async Task RemediateSpecializedStatementsAsync(SqliteConnection connection)
+    {
+        try
+        {
+            using (var cmd = new SqliteCommand(@"
+                SELECT ticker, year, quarter, evidence_json FROM balance_sheets 
+                WHERE (total_assets = 0 OR total_resources = 0 OR equity = 0 OR liabilities = 0)
+                  AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+            using (var reader = await cmd.ExecuteReaderAsync())
+            {
+                var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Assets, decimal Liab, decimal Eq, decimal Res)>();
+                while (await reader.ReadAsync())
+                {
+                    string ticker = reader.GetString(0);
+                    int year = reader.GetInt32(1);
+                    int quarter = reader.GetInt32(2);
+                    string json = reader.GetString(3);
+                    try
+                    {
+                        var ev = JsonSerializer.Deserialize<StatementEvidence>(json, FinancialJsonOptions.Database);
+                        if (ev?.Rows == null || ev.Rows.Count == 0) continue;
+                        var fam = FinancialReportingClassifier.DetectByTicker(ticker);
+                        if (fam == FinancialReportingFamily.Unknown && ev.ReportingFamily != FinancialReportingFamily.Unknown)
+                            fam = ev.ReportingFamily;
+                        if (fam != FinancialReportingFamily.Unknown) ev.ReportingFamily = fam;
+
+                        var bsModel = new BalanceSheet { Ticker = ticker, Year = year, Quarter = quarter, Evidence = ev, StandardRows = ev.Rows };
+                        Clients.CafeFFinancialClient.MapFields(bsModel, "BS", ev, ev.Rows);
+                        if (bsModel.TotalAssets == 0 && bsModel.TotalResources > 0)
+                        {
+                            bsModel.TotalAssets = bsModel.TotalResources;
+                            ev.Values["TotalAssets"] = bsModel.TotalAssets;
+                            ev.Fields.Add("TotalAssets");
+                        }
+                        else if (bsModel.TotalResources == 0 && bsModel.TotalAssets > 0)
+                        {
+                            bsModel.TotalResources = bsModel.TotalAssets;
+                            ev.Values["TotalResources"] = bsModel.TotalResources;
+                            ev.Fields.Add("TotalResources");
+                        }
+                        if (bsModel.Equity == 0 && bsModel.TotalResources > 0 && bsModel.Liabilities > 0 && bsModel.TotalResources > bsModel.Liabilities)
+                        {
+                            bsModel.Equity = bsModel.TotalResources - bsModel.Liabilities;
+                            ev.Values["Equity"] = bsModel.Equity;
+                            ev.Fields.Add("Equity");
+                        }
+                        if (bsModel.TotalAssets > 0 || bsModel.TotalResources > 0)
+                            updates.Add((ticker, year, quarter, ev, bsModel.TotalAssets, bsModel.Liabilities, bsModel.Equity, bsModel.TotalResources));
+                    }
+                    catch { }
+                }
+                reader.Close();
+                foreach (var u in updates)
+                {
+                    using var upCmd = new SqliteCommand(@"
+                        UPDATE balance_sheets SET total_assets = $ta, liabilities = $liab, equity = $eq, total_resources = $tr, evidence_json = $ev
+                        WHERE ticker = $ticker AND year = $year AND quarter = $quarter;", connection);
+                    upCmd.Parameters.AddWithValue("$ta", (double)u.Assets);
+                    upCmd.Parameters.AddWithValue("$liab", (double)u.Liab);
+                    upCmd.Parameters.AddWithValue("$eq", (double)u.Eq);
+                    upCmd.Parameters.AddWithValue("$tr", (double)u.Res);
+                    upCmd.Parameters.AddWithValue("$ev", JsonSerializer.Serialize(u.Evidence, FinancialJsonOptions.Database));
+                    upCmd.Parameters.AddWithValue("$ticker", u.Ticker);
+                    upCmd.Parameters.AddWithValue("$year", u.Year);
+                    upCmd.Parameters.AddWithValue("$quarter", u.Quarter);
+                    await upCmd.ExecuteNonQueryAsync();
+                }
+            }
+
+            using (var cmd = new SqliteCommand(@"
+                SELECT ticker, year, quarter, evidence_json FROM income_statements 
+                WHERE (net_revenue = 0 OR pat = 0)
+                  AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+            using (var reader = await cmd.ExecuteReaderAsync())
+            {
+                var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Revenue, decimal Pbt, decimal Pat)>();
+                while (await reader.ReadAsync())
+                {
+                    string ticker = reader.GetString(0);
+                    int year = reader.GetInt32(1);
+                    int quarter = reader.GetInt32(2);
+                    string json = reader.GetString(3);
+                    try
+                    {
+                        var ev = JsonSerializer.Deserialize<StatementEvidence>(json, FinancialJsonOptions.Database);
+                        if (ev?.Rows == null || ev.Rows.Count == 0) continue;
+                        var fam = FinancialReportingClassifier.DetectByTicker(ticker);
+                        if (fam == FinancialReportingFamily.Unknown && ev.ReportingFamily != FinancialReportingFamily.Unknown)
+                            fam = ev.ReportingFamily;
+                        if (fam != FinancialReportingFamily.Unknown) ev.ReportingFamily = fam;
+
+                        var isModel = new IncomeStatement { Ticker = ticker, Year = year, Quarter = quarter, Evidence = ev, StandardRows = ev.Rows };
+                        Clients.CafeFFinancialClient.MapFields(isModel, "IS", ev, ev.Rows);
+                        if (isModel.NetRevenue > 0 || isModel.ProfitAfterTax != 0)
+                            updates.Add((ticker, year, quarter, ev, isModel.NetRevenue, isModel.ProfitBeforeTax, isModel.ProfitAfterTax));
+                    }
+                    catch { }
+                }
+                reader.Close();
+                foreach (var u in updates)
+                {
+                    using var upCmd = new SqliteCommand(@"
+                        UPDATE income_statements SET net_revenue = $nr, pbt = $pbt, pat = $pat, evidence_json = $ev
+                        WHERE ticker = $ticker AND year = $year AND quarter = $quarter;", connection);
+                    upCmd.Parameters.AddWithValue("$nr", (double)u.Revenue);
+                    upCmd.Parameters.AddWithValue("$pbt", (double)u.Pbt);
+                    upCmd.Parameters.AddWithValue("$pat", (double)u.Pat);
+                    upCmd.Parameters.AddWithValue("$ev", JsonSerializer.Serialize(u.Evidence, FinancialJsonOptions.Database));
+                    upCmd.Parameters.AddWithValue("$ticker", u.Ticker);
+                    upCmd.Parameters.AddWithValue("$year", u.Year);
+                    upCmd.Parameters.AddWithValue("$quarter", u.Quarter);
+                    await upCmd.ExecuteNonQueryAsync();
+                }
+            }
+        }
+        catch { }
     }
 
     /// <summary>
@@ -1244,7 +1364,7 @@ public class SqliteDatabase
         try
         {
             var proof = JsonSerializer.Deserialize<StatementEvidence>(reader.GetString(ordinal), includeRows ? FinancialJsonOptions.Database : FinancialJsonOptions.Snapshot) ?? new();
-            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "pdf-v8" or "pdf-v9" or "structured-v1" or "cafef-v2" or "cafef-v3" or "manual-v1")) proof.UnverifiedFields.UnionWith(proof.Fields);
+            if (proof.ExtractionVersion is not ("pdf-v5" or "pdf-v6" or "pdf-v7" or "pdf-v8" or "pdf-v9" or "structured-v1" or "cafef-v1" or "cafef-v2" or "cafef-v3" or "manual-v1") && !proof.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)) proof.UnverifiedFields.UnionWith(proof.Fields);
             return proof;
         }
         catch (JsonException) { return new(); }
@@ -1363,8 +1483,9 @@ public class SqliteDatabase
             var ie = ReadEvidence(reader, "is_evidence", includeRows: false);
             var fe = ReadEvidence(reader, "cf_evidence", includeRows: false);
             decimal? Value(string col, string field, StatementEvidence evidence)
-                => !evidence.Fields.Contains(field) || evidence.UnverifiedFields.Contains(field) ? null : evidence.Values.TryGetValue(field, out var exact) ? exact
-                    : !reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null;
+                => evidence.Values.TryGetValue(field, out var exact) ? exact
+                    : (evidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || (evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field)))
+                        && !reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null;
             var item = new MarketSummaryItem
             {
                 Ticker = Text("ticker"), Year = reader.GetInt32(reader.GetOrdinal("year")), Quarter = reader.GetInt32(reader.GetOrdinal("quarter")),
@@ -1415,7 +1536,7 @@ public class SqliteDatabase
                 OtherProfit = Value("i_other_profit", "OtherProfit", ie),
                 CurrentTaxExpense = Value("i_current_tax_expense", "CurrentTaxExpense", ie),
                 DeferredTaxExpense = Value("i_deferred_tax_expense", "DeferredTaxExpense", ie),
-                CapitalExpenditure = fe.Fields.Contains(nameof(CashFlowStatement.CapitalExpenditure)) && !fe.UnverifiedFields.Contains(nameof(CashFlowStatement.CapitalExpenditure)) && fe.Values.TryGetValue(nameof(CashFlowStatement.CapitalExpenditure), out var capex) ? capex : null,
+                CapitalExpenditure = (fe.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || (fe.Fields.Contains(nameof(CashFlowStatement.CapitalExpenditure)) && !fe.UnverifiedFields.Contains(nameof(CashFlowStatement.CapitalExpenditure)))) && fe.Values.TryGetValue(nameof(CashFlowStatement.CapitalExpenditure), out var capex) ? capex : null,
                 OperatingCashFlow = Value("f_operating_cf", "OperatingCashFlow", fe),
                 InvestingCashFlow = Value("f_investing_cf", "InvestingCashFlow", fe),
                 FinancingCashFlow = Value("f_financing_cf", "FinancingCashFlow", fe),

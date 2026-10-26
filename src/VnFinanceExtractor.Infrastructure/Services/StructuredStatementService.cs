@@ -42,17 +42,12 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
             var merged = new ReportBatch { Ticker = ticker };
             if (bs != null) merged.BalanceSheets.Add(bs); if (income != null) merged.IncomeStatements.Add(income); if (cash != null) merged.CashFlows.Add(cash);
             FinancialSupplementMerger.ApplyToBatch(merged, (await db.GetSupplementsAsync(ticker)).Where(x => x.Year == report.Period.Year && x.Quarter == report.Period.Quarter));
-            string directory = storage.GetTickerExportsDirectory(ticker, !report.Period.IsAnnual); Directory.CreateDirectory(directory);
-            string prefix = Path.Combine(directory, $"{ticker}_BCTC_{report.Period.FileSuffix}");
-            // Keep the complete provider table separately from the preferred verified/PDF/manual model.
-            await DataExporter.ExportTickerWorkbookAsync(ticker, report.Period.Year, report.Data.BalanceSheet, report.Data.IncomeStatement, report.Data.CashFlowStatement,
-                null, null, null, prefix + (received.CompleteDiscovery ? "_NguonBang.xlsx" : "_NguonBang_ChuaDayDu.xlsx"));
             bool Has(StatementEvidence? proof, params string[] fields) => proof != null && fields.All(f => proof.Fields.Contains(f) && proof.Values.ContainsKey(f));
             bool corePresent = Has(report.Data.BalanceSheet?.Evidence, "TotalAssets", "TotalResources", "Liabilities", "Equity")
                 && Has(report.Data.IncomeStatement?.Evidence, "ProfitBeforeTax", "ProfitAfterTax")
                 && Has(report.Data.CashFlowStatement?.Evidence, "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "EndingCash")
                 && report.Data.BalanceSheet?.TotalAssets > 0 && report.Data.BalanceSheet.TotalResources > 0
-                && (report.Data.BalanceSheet.Evidence.ReportingFamily != FinancialReportingFamily.Corporate || Has(report.Data.IncomeStatement?.Evidence, "NetRevenue"));
+                && Has(report.Data.IncomeStatement?.Evidence, "NetRevenue");
             if (corePresent && periods.Contains(report.Period)) covered.Add(report.Period);
         }
         if (received.Reports.Count > 0)
@@ -80,10 +75,14 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
         if (incoming.ExtractionVersion is "cafef-v2" or "cafef-v3" && (existing.ExtractionVersion.StartsWith("pdf-", StringComparison.Ordinal) || existing.ExtractionVersion == "legacy"))
             return existing.Scope != "Hợp nhất" || incoming.Scope == "Hợp nhất";
         if (existing.Fields.Any(f => !existing.UnverifiedFields.Contains(f))) return false;
-        if (existing.Rows.Count == 0 || existing.ExtractionVersion == "cafef-v1") return true;
-        if (existing.ExtractionVersion is not ("structured-v1" or "cafef-v2" or "cafef-v3")) return false;
+        if (existing.Rows.Count == 0 || existing.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)) return true;
+        if (existing.ExtractionVersion is not ("structured-v1" or "cafef-v1" or "cafef-v2" or "cafef-v3") && !existing.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)) return false;
         if (existing.Scope is "Hợp nhất" or "Riêng lẻ" && incoming.Scope != existing.Scope) return false;
-        if (existing.ReportingFamily != FinancialReportingFamily.Unknown && incoming.ReportingFamily != existing.ReportingFamily) return false;
+        if (existing.ReportingFamily != FinancialReportingFamily.Unknown && incoming.ReportingFamily != existing.ReportingFamily
+
+            && !(existing.ReportingFamily == FinancialReportingFamily.Corporate && FinancialReportingClassifier.IsSpecialized(incoming.ReportingFamily)))
+
+            return false;
         if (existing.UnitMultiplier > 0 && incoming.UnitMultiplier != existing.UnitMultiplier) return false;
         if (existing.PeriodBasis != "Chưa xác minh" && incoming.PeriodBasis != existing.PeriodBasis
             // Correct the old CafeF annual BS label without altering its year or scope.

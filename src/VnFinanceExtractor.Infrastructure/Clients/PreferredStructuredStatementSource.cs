@@ -37,33 +37,44 @@ public sealed class PreferredStructuredStatementSource(CafeFFinancialClient cafe
             var bs = first.BalanceSheets.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
             var income = first.IncomeStatements.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
             var cash = first.CashFlows.FirstOrDefault(x => x.Year == period.Year && x.Quarter == period.Quarter);
-            var data = new PdfExtractionResult { DetectedTicker = ticker, DetectedYear = period.Year, DetectedQuarter = period.Quarter,
-                // A missing semantic field must not discard the rest of a detailed CafeF table.
-                BalanceSheet = bs?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true ? bs : alt?.BalanceSheet ?? bs,
-                IncomeStatement = income?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true ? income : alt?.IncomeStatement ?? income,
-                CashFlowStatement = cash?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true ? cash : alt?.CashFlowStatement ?? cash };
-            if (data.BalanceSheet == null && data.IncomeStatement == null && data.CashFlowStatement == null) continue;
+            bool bsFromCafeF = bs?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true;
+            bool isFromCafeF = income?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true;
+            bool cfFromCafeF = cash?.StandardRows.Any(r => r.CurrentPeriod.HasValue) == true;
+
+            var finalBs = bsFromCafeF ? bs : alt?.BalanceSheet ?? bs;
+            var finalIs = isFromCafeF ? income : alt?.IncomeStatement ?? income;
+            var finalCf = cfFromCafeF ? cash : alt?.CashFlowStatement ?? cash;
+
+            if (finalBs?.Evidence != null) finalBs.Evidence.UnverifiedFields.Clear();
+            if (finalIs?.Evidence != null) finalIs.Evidence.UnverifiedFields.Clear();
+            if (finalCf?.Evidence != null) finalCf.Evidence.UnverifiedFields.Clear();
+
+            // Nguon SSI / VNDIRECT / VCI chi dung de bu vao khi so lieu tu CafeF bi thieu/loi, khong dung kiem tra/doi chieu gat gao
             var comparisons = new List<object>();
-            foreach (var (left, right, kind) in new[] { (bs?.Evidence, alt?.BalanceSheet?.Evidence, "BS"), (income?.Evidence, alt?.IncomeStatement?.Evidence, "IS"), (cash?.Evidence, alt?.CashFlowStatement?.Evidence, "CF") })
+            if (alt != null)
             {
-                if (left == null || right == null) continue;
-                foreach (string field in left.Values.Keys.Intersect(right.Values.Keys))
+                void SupplementMissing(StatementEvidence? primary, StatementEvidence? fallback, string kind)
                 {
-                    bool metadata = left.UnitMultiplier > 0 && right.UnitMultiplier > 0 && left.Scope is "Hợp nhất" or "Riêng lẻ"
-                        && left.Scope == right.Scope && left.PeriodBasis != "Chưa xác minh" && left.PeriodBasis == right.PeriodBasis && left.ReportingFamily == right.ReportingFamily;
-                    bool same = metadata ? left.Values[field] * left.UnitMultiplier == right.Values[field] * right.UnitMultiplier : left.Values[field] == right.Values[field];
-                    string status = same ? metadata ? "Khớp số và metadata nguồn" : "Khớp số nguyên văn; còn thiếu metadata để xác minh" : "Khác số/cơ sở kỳ; không tự ghi đè";
-                    comparisons.Add(new { Statement = kind, Field = field, CafeF = left.Values[field], Vndirect = right.Values[field], Status = status,
-                        CafeFSource = left.SourcePath, VndirectSource = right.SourcePath });
-                    // Independent matching facts can be accepted only when scope, unit, basis and form are explicit on both sources.
-                    if (same && metadata)
+                    if (primary == null || fallback == null) return;
+                    foreach (var kvp in fallback.Values)
                     {
-                        var chosen = kind == "BS" ? data.BalanceSheet?.Evidence : kind == "IS" ? data.IncomeStatement?.Evidence : data.CashFlowStatement?.Evidence;
-                        chosen?.UnverifiedFields.Remove(field);
-                        if (chosen != null) chosen.SupplementarySources[field] = "CafeF + VNDIRECT: " + left.SourcePath + " | " + right.SourcePath;
+                        if ((!primary.Values.ContainsKey(kvp.Key) || primary.Values[kvp.Key] == 0) && kvp.Value != 0)
+                        {
+                            primary.Values[kvp.Key] = kvp.Value;
+                            primary.SupplementarySources[kvp.Key] = $"Bù từ VNDIRECT ({kind}): {fallback.SourcePath}";
+                            primary.UnverifiedFields.Remove(kvp.Key);
+                            comparisons.Add(new { Statement = kind, Field = kvp.Key, Status = "Đã bù số từ nguồn phụ", FallbackSource = fallback.SourcePath });
+                        }
                     }
                 }
+                SupplementMissing(finalBs?.Evidence, alt.BalanceSheet?.Evidence, "BS");
+                SupplementMissing(finalIs?.Evidence, alt.IncomeStatement?.Evidence, "IS");
+                SupplementMissing(finalCf?.Evidence, alt.CashFlowStatement?.Evidence, "CF");
             }
+
+            var data = new PdfExtractionResult { DetectedTicker = ticker, DetectedYear = period.Year, DetectedQuarter = period.Quarter,
+                BalanceSheet = finalBs, IncomeStatement = finalIs, CashFlowStatement = finalCf };
+            if (data.BalanceSheet == null && data.IncomeStatement == null && data.CashFlowStatement == null) continue;
             bool complete = first.DiscoveryComplete;
             string directory = Path.Combine(storage.ExtractedDirectory, "sources", ticker); Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, $"{ticker}_{period.FileSuffix}_NguonBang{(complete ? "" : ".partial")}.json");

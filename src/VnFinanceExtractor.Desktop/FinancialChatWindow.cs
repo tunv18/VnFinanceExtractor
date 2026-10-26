@@ -10,7 +10,9 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using System.Windows.Automation;
 using VnFinanceExtractor.Core.Analytics;
+using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Services;
+using VnFinanceExtractor.Infrastructure.Storage;
 
 namespace VnFinanceExtractor.Desktop;
 
@@ -67,10 +69,12 @@ public sealed class FinancialChatWindow : Window
     private static SolidColorBrush Ink(string value) => new((Color)ColorConverter.ConvertFromString(value));
     private bool _loading;
     private readonly Func<CancellationToken, Task<string>>? _dataEditor;
+    private readonly SqliteDatabase? _db;
 
     public FinancialChatWindow(FinancialChatContext context, string directory, Func<CancellationToken, Task<string>>? dataEditor = null,
-        IReadOnlyList<AssistantTool>? researchTools = null, bool resumeRecent = true)
+        IReadOnlyList<AssistantTool>? researchTools = null, bool resumeRecent = true, SqliteDatabase? database = null)
     {
+        _db = database;
         _dataEditor = dataEditor; _context = context; _directory = directory; _keys = new(directory);
         _researchTools = researchTools ?? []; _conversations = new(directory); _scope = context.Title; _initialContext = context.Build("");
         Title = "VNFinance — Trợ lý AI"; Width = 1140; Height = 800; MinWidth = 840; MinHeight = 620;
@@ -105,10 +109,20 @@ public sealed class FinancialChatWindow : Window
         toolbar.Children.Add(new TextBlock { Text = "Ctrl + Enter để gửi · Tự lưu hội thoại", Foreground = Ink("#778CA0"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
         composer.Children.Add(toolbar); _question.BorderThickness = new(0); _question.Background = Brushes.Transparent; _question.Padding = new(0); _question.ToolTip = "Nhập câu hỏi về dữ liệu BCTC hoặc cách sử dụng phần mềm"; composer.Children.Add(_question); compose.Child = composer; chat.Children.Add(compose);
         var prompts = new WrapPanel { Margin = new(22, 4, 16, 0) }; DockPanel.SetDock(prompts, Dock.Bottom);
-        foreach (var prompt in new[] { "Đánh giá sức khỏe doanh nghiệp", "So sánh cùng kỳ", "Tìm số liệu bất thường", "Giải thích chỉ số" })
+        var quickActions = new (string Label, string Cmd)[]
         {
-            var chip = new Button { Content = prompt, FontSize = 11, Padding = new(10, 6, 10, 6), Margin = new(0, 0, 7, 6) };
-            chip.Click += (_, _) => { _question.Text = prompt; _question.Focus(); _question.CaretIndex = _question.Text.Length; }; prompts.Children.Add(chip);
+            ("📄 Tearsheet (/tearsheet)", "/tearsheet"),
+            ("📊 So sánh ngành (/comps)", "/comps"),
+            ("🔬 Phân tích DuPont (/dupont)", "/dupont"),
+            ("🛡️ Sức khỏe Z-Score (/health)", "/health"),
+            ("💰 Định giá DCF (/dcf)", "/dcf"),
+            ("❓ Trợ giúp (/help)", "/help")
+        };
+        foreach (var (lbl, cmd) in quickActions)
+        {
+            var chip = new Button { Content = lbl, FontSize = 11, Padding = new(10, 6, 10, 6), Margin = new(0, 0, 7, 6) };
+            chip.Click += (_, _) => { _question.Text = cmd; Send_Click(this, new RoutedEventArgs()); };
+            prompts.Children.Add(chip);
         }
         chat.Children.Add(prompts); _conversation.Content = _messages; chat.Children.Add(_conversation); columns.Children.Add(chat);
         StackPanel Section(string name, string help)
@@ -396,8 +410,38 @@ Bạn có thể hỏi mã khác hoặc tìm nguồn trực tuyến. Nút bánh r
     private async void Send_Click(object sender, RoutedEventArgs e)
     {
         if (_request != null || string.IsNullOrWhiteSpace(_question.Text)) return;
-        string question = _question.Text.Trim(); var config = Config(); string key = _key.Password;
-        if (string.IsNullOrWhiteSpace(key)) { _status.Text = "Bấm bánh răng và nhập API key trước khi gửi."; return; }
+        string question = _question.Text.Trim();
+
+        if (question.StartsWith("/"))
+        {
+            _history.Add(new("user", question));
+            _question.Clear();
+            _transcript.AppendText("Bạn: " + question + "\n\n");
+            AddMessage("Bạn", question, true);
+            var slashReply = AddMessage("Trợ lý VNFinance", "Đang xử lý...", false);
+            _status.Text = "Đang thực thi lệnh phân tích: " + question;
+            try
+            {
+                string output = await ExecuteSlashCommandAsync(question);
+                slashReply.Text = output;
+                _transcript.AppendText("AI:\n" + output + "\n\n");
+                _history.Add(new("assistant", output));
+                _status.Text = "Đã thực thi thành công từ dữ liệu máy.";
+                await SaveConversationAsync();
+            }
+            catch (Exception ex)
+            {
+                string err = "Lỗi thực thi lệnh: " + ex.Message;
+                slashReply.Text = err;
+                _transcript.AppendText("AI: " + err + "\n\n");
+                _history.Add(new("assistant", err));
+                _status.Text = err;
+            }
+            return;
+        }
+
+        var config = Config(); string key = _key.Password;
+        if (string.IsNullOrWhiteSpace(key)) { _status.Text = "Bấm bánh răng và nhập API key trước khi gửi (hoặc gõ /help để dùng các lệnh nhanh)."; return; }
         _history.Add(new("user", question)); _question.Clear(); _transcript.AppendText("Bạn: " + question + "\n\nAI: ");
         AddMessage("Bạn", question, true); var reply = AddMessage("Trợ lý VNFinance", "", false);
         var answer = new StringBuilder(); _activeAnswer = answer; _dirty = true; _interrupted = false;
@@ -438,6 +482,114 @@ Bạn có thể hỏi mã khác hoặc tìm nguồn trực tuyến. Nút bánh r
         {
             _activeAnswer = null; _dirty = true; _request.Dispose(); _request = null;
             if (!_closed) { SetRequestState(false); await SaveConversationAsync(); }
+        }
+    }
+
+    private async Task<string> ExecuteSlashCommandAsync(string text)
+    {
+        string[] parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string cmd = parts[0].ToLowerInvariant();
+        string ticker = parts.Length > 1 ? parts[1].Trim().ToUpperInvariant() : (_context.Report?.Ticker ?? _context.Document?.Ticker ?? "");
+
+        if (cmd == "/help")
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("# CÁC LỆNH PHÂN TÍCH TÀI CHÍNH NHANH (INSTANT SLASH COMMANDS)");
+            sb.AppendLine("*Thực thi tức thì trực tiếp từ dữ liệu máy (không cần API key, không mất phí):*");
+            sb.AppendLine("- `/tearsheet [MÃ]` (hoặc `/ts`): Báo cáo tóm tắt 1 trang chuẩn tổ chức: Z-Score, DuPont, DCF/Comps, diễn biến BCTC.");
+            sb.AppendLine("- `/comps [MÃ]` (hoặc `/peer`): So sánh chỉ số P/E, P/B, biên ròng, ROE, đòn bẩy với nhóm cùng ngành.");
+            sb.AppendLine("- `/dupont [MÃ]`: Bóc tách nguồn gốc ROE 3 nhân tố, 5 nhân tố và thẩm định chất lượng dòng tiền CFO/LNST.");
+            sb.AppendLine("- `/dcf [MÃ]` (hoặc `/val`): Định giá nội tại DCF FCFF / Justified P/B kèm ma trận độ nhạy WACC và tăng trưởng.");
+            sb.AppendLine("- `/health [MÃ]` (hoặc `/zscore`): Đánh giá sức khỏe tài chính & mô hình phá sản Altman Z-Score.");
+            sb.AppendLine("- `/help`: Hiển thị bảng trợ giúp các lệnh.");
+            return sb.ToString();
+        }
+
+        if (string.IsNullOrWhiteSpace(ticker))
+            return "Vui lòng chỉ định mã cổ phiếu kèm theo lệnh (ví dụ: `/comps HPG` hoặc `/tearsheet VNM`), hoặc chọn một mã trong ứng dụng trước.";
+
+        var allItems = _db != null ? await _db.GetMarketSummaryItemsAsync(pdfOnly: false) : (_context.History?.ToList() ?? []);
+
+        switch (cmd)
+        {
+            case "/comps":
+            case "/peer":
+            {
+                var result = ComparableCompanyAnalyzer.Analyze(ticker, allItems, _context.Valuation);
+                return result.MarkdownReport;
+            }
+            case "/dupont":
+            {
+                var tickerItems = allItems.Where(x => string.Equals(x.Ticker, ticker, StringComparison.OrdinalIgnoreCase)).ToList();
+                var latest = tickerItems.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).FirstOrDefault()
+                    ?? (_context.Report?.Ticker == ticker ? _context.Report : null);
+                if (latest == null) return $"Không tìm thấy dữ liệu cho mã {ticker} trong cơ sở dữ liệu.";
+                var prior = tickerItems.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).Skip(1).FirstOrDefault();
+                var result = DuPontAnalyzer.Analyze(latest, prior, tickerItems.Count > 0 ? tickerItems : _context.History);
+                return result.MarkdownReport;
+            }
+            case "/dcf":
+            case "/val":
+            case "/valuation":
+            {
+                var tickerItems = allItems.Where(x => string.Equals(x.Ticker, ticker, StringComparison.OrdinalIgnoreCase)).ToList();
+                var latest = tickerItems.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).FirstOrDefault()
+                    ?? (_context.Report?.Ticker == ticker ? _context.Report : null);
+                if (latest == null) return $"Không tìm thấy dữ liệu cho mã {ticker} trong cơ sở dữ liệu.";
+                var assumptions = _context.Valuation ?? EnterpriseValuation.CreateDefaultAssumptions(latest);
+                var val = EnterpriseValuation.Calculate(latest, assumptions);
+                var sb = new StringBuilder();
+                sb.AppendLine($"# ĐỊNH GIÁ GIÁ TRỊ NỘI TẠI CỔ PHIẾU ({ticker}) (/dcf)");
+                sb.AppendLine($"**Mô hình áp dụng:** `{val.Model}` | **Kỳ BCTC:** {latest.PeriodLabel}");
+                sb.AppendLine($"**Giá trị nội tại:** **`{(val.PriceVnd.HasValue ? val.PriceVnd.Value.ToString("N0") + " VNĐ/CP" : "Chưa đủ dữ liệu")}`**");
+                sb.AppendLine($"**Trạng thái:** {val.Status}");
+                sb.AppendLine($"**Công thức:** {val.Formula}");
+                if (val.EffectiveDiscountRate.HasValue) sb.AppendLine($"- Chi phí chiết khấu WACC / Ke: {val.EffectiveDiscountRate.Value * 100:N2}%");
+                if (val.NormalizedFcffBillions.HasValue) sb.AppendLine($"- Dòng tiền FCFF cơ sở: {val.NormalizedFcffBillions.Value:N2} Tỷ đồng");
+                if (val.Sensitivity.Count > 0)
+                {
+                    sb.AppendLine("\n### Ma trận độ nhạy định giá theo Chi phí vốn & Tăng trưởng dài hạn (g)");
+                    sb.AppendLine("| Chi phí vốn (%) | Tăng trưởng dài hạn (%) | Giá mục tiêu (VNĐ/CP) |");
+                    sb.AppendLine("|---:|---:|---:|");
+                    foreach (var s in val.Sensitivity)
+                        sb.AppendLine($"| {s.DiscountRate * 100:N2}% | {s.TerminalGrowth * 100:N2}% | {(s.PriceVnd.HasValue ? s.PriceVnd.Value.ToString("N0") : "-")} |");
+                }
+                return sb.ToString();
+            }
+            case "/health":
+            case "/zscore":
+            {
+                var tickerItems = allItems.Where(x => string.Equals(x.Ticker, ticker, StringComparison.OrdinalIgnoreCase)).ToList();
+                var latest = tickerItems.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).FirstOrDefault()
+                    ?? (_context.Report?.Ticker == ticker ? _context.Report : null);
+                if (latest == null) return $"Không tìm thấy dữ liệu cho mã {ticker} trong cơ sở dữ liệu.";
+                var prior = tickerItems.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).Skip(1).FirstOrDefault();
+                var h = FinancialHealthAnalyzer.Assess(latest, prior, tickerItems.Count > 0 ? tickerItems : _context.History);
+                var sb = new StringBuilder();
+                sb.AppendLine($"# ĐÁNH GIÁ SỨC KHỎE TÀI CHÍNH & MÔ HÌNH ALTMAN Z-SCORE ({ticker}) (/health)");
+                sb.AppendLine($"**Doanh nghiệp:** {latest.CompanyName ?? ticker} | **Kỳ BCTC:** {latest.PeriodLabel}");
+                string icon = (h.AltmanZScore ?? 0) >= 2.99m ? "🟢" : (h.AltmanZScore ?? 0) >= 1.81m ? "🟡" : "🔴";
+                sb.AppendLine($"**Điểm số Altman Z-Score:** {icon} **`{(h.AltmanZScore.HasValue ? h.AltmanZScore.Value.ToString("N2") : "-")}`** ({h.HealthRating})");
+                sb.AppendLine($"**Kết luận:** {h.Status}");
+                sb.AppendLine("\n### Bóc tách các thành phần chỉ số Z-Score:");
+                sb.AppendLine("| Thành phần | Ý nghĩa | Công thức chuẩn |");
+                sb.AppendLine("|:---|:---|:---|");
+                sb.AppendLine("| $X_1$: Vốn lưu động / Tổng tài sản | Khả năng thanh khoản ngắn hạn | $\\text{Tài sản ngắn hạn} - \\text{Nợ ngắn hạn} / \\text{TTS}$ |");
+                sb.AppendLine("| $X_2$: LN giữ lại / Tổng tài sản | Tích lũy lợi nhuận từ khi thành lập | $\\text{Lợi nhuận chưa phân phối} / \\text{TTS}$ |");
+                sb.AppendLine("| $X_3$: EBIT / Tổng tài sản | Năng suất sinh lời trước thuế và lãi vay | $\\text{EBIT} / \\text{TTS}$ |");
+                sb.AppendLine("| $X_4$: Vốn chủ sở hữu / Nợ phải trả | Mức độ an toàn vốn trước áp lực nợ | $\\text{VCSH} / \\text{Nợ phải trả}$ |");
+                sb.AppendLine("| $X_5$: Doanh thu thuần / Tổng tài sản | Vòng quay tổng tài sản | $\\text{Doanh thu thuần} / \\text{TTS}$ |");
+                sb.AppendLine("\n> **Ngưỡng Altman Z-Score:**\n> - $Z \\ge 2.99$: Vùng Xanh (Rất an toàn, nguy cơ phá sản cực thấp)\n> - $1.81 \\le Z < 2.99$: Vùng Xám (Cảnh báo, cần theo dõi cơ cấu nợ và dòng tiền)\n> - $Z < 1.81$: Vùng Đỏ (Rủi ro cao, nguy cơ mất an toàn tài chính)");
+                return sb.ToString();
+            }
+            case "/tearsheet":
+            case "/ts":
+            {
+                var ts = ExecutiveTearsheetGenerator.Generate(ticker, allItems, _context.Valuation);
+                return ts.MarkdownTearsheet;
+            }
+            default:
+                return $"Lệnh `{cmd}` không được nhận diện. Gõ `/help` để xem danh sách các lệnh hỗ trợ.";
         }
     }
     private async Task<string> OpenDataEditorAsync(CancellationToken ct)

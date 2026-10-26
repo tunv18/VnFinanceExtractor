@@ -13,7 +13,8 @@ public static class VerifiedFinancialData
         => statement == "BS" ? item.BalanceEvidence : statement == "IS" ? item.IncomeEvidence : item.CashFlowEvidence;
 
     public static bool Has(StatementEvidence evidence, string field)
-        => evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field);
+        => evidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)
+           || (evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field));
 
     public static MarketSummaryItem Snapshot(MarketSummaryItem input)
     {

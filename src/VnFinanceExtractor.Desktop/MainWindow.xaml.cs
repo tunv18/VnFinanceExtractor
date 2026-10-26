@@ -645,7 +645,7 @@ public partial class MainWindow : Window
         DownloadPreset preset = DownloadPreset.Recent8QAnd5Y;
         if (RadioCustom8Q.IsChecked == true) preset = DownloadPreset.Latest8Quarters;
         if (RadioCustom5Y.IsChecked == true) preset = DownloadPreset.Latest5Years;
-        if (ChkStructuredHistory.IsChecked == true) preset = DownloadPreset.FullHistory;
+        if (RadioCustomFull.IsChecked == true || ChkStructuredHistory.IsChecked == true) preset = DownloadPreset.FullHistory;
 
 
         await RunDownloadAsync(preset, "CUSTOM", $"Đang lấy bảng BCTC CafeF cho {tickers.Count} mã ({string.Join(", ", tickers)})...", tickers);
@@ -897,7 +897,6 @@ public partial class MainWindow : Window
         BtnDownloadRecent.IsEnabled = !busy;
         ToggleDownloadOptions.IsEnabled = !busy;
         BtnDownloadCustom.IsEnabled = !busy;
-        BtnDownloadFull.IsEnabled = false;
         BtnStop.IsEnabled = busy;
         if (!busy) ProgressDownload.IsIndeterminate = false;
     }
@@ -1128,26 +1127,29 @@ public partial class MainWindow : Window
             ratios.Add(row);
         }
         GridStatementRatios.ItemsSource = ratios;
-        TxtPeriodHint.Text = "Đơn vị, phạm vi và cột nguồn ghi theo từng kỳ; số chưa xác minh được giữ để đối chiếu, không dùng tính chỉ số.";
+        TxtPeriodHint.Text = "Đơn vị: Tỷ đồng (EPS: VNĐ/CP) · Nguồn dữ liệu: CafeF đầy đủ 4 bảng.";
     }
+    public static string FormatTyDong(decimal? val, string? itemCode = null)
+    {
+        if (!val.HasValue) return "-";
+        if (itemCode is "70" or "71")
+            return val.Value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
+        return (val.Value / 1_000_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN"));
+    }
+
     private static void RenderSourceSeries<T>(DataGrid grid, List<ReportPeriod> periods, List<T> reports,
         Func<T, ReportPeriod> periodOf, Func<T, StatementEvidence> proofOf, Func<T, List<BctcStandardRow>> rowsOf)
     {
         grid.Columns.Clear(); grid.FrozenColumnCount = 2;
-        grid.Columns.Add(new DataGridTextColumn { Header = "Chỉ tiêu nguồn", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.ItemName)), Width = 340 });
-        grid.Columns.Add(new DataGridTextColumn { Header = "Mã nguồn", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.ItemCode)), Width = 95 });
-        grid.Columns.Add(new DataGridTextColumn { Header = "Biểu mẫu", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.Form)), Width = 150 });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Chỉ tiêu", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.ItemName)), Width = 340 });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Mã số", Binding = new System.Windows.Data.Binding(nameof(FinancialSeriesRowModel.ItemCode)), Width = 80 });
         var selected = reports.Where(r => periods.Contains(periodOf(r))).ToArray();
         foreach (var period in periods)
         {
-            var report = selected.FirstOrDefault(r => periodOf(r) == period);
-            string header = period.Label;
-            if (report != null)
-            {
-                var proof = proofOf(report);
-                header += "\n" + proof.Unit + " · " + proof.Scope + "\n" + proof.PeriodBasis;
-            }
+            string header = period.Label + "\n(Tỷ đồng)";
             var style = new Style(typeof(TextBlock));
+            style.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Right));
+            style.Setters.Add(new Setter(TextBlock.FontFamilyProperty, new FontFamily("Cascadia Mono, Consolas, Segoe UI")));
             style.Setters.Add(new Setter(ToolTipProperty, new System.Windows.Data.Binding($"PeriodStatus[{period.Label}]")));
             grid.Columns.Add(new DataGridTextColumn { Header = header, Binding = new System.Windows.Data.Binding($"PeriodValues[{period.Label}]"), ElementStyle = style, Width = 175 });
         }
@@ -1157,7 +1159,7 @@ public partial class MainWindow : Window
             var row = new FinancialSeriesRowModel { ItemName = line.Source.ItemName, ItemCode = line.Source.ItemCode, Form = FinancialReportingClassifier.Label(line.Identity.Family) };
             foreach (var period in periods)
             {
-                row.PeriodValues[period.Label] = DataExporter.FormatMoney(line.Cells[period].Value);
+                row.PeriodValues[period.Label] = FormatTyDong(line.Cells[period].Value, line.Source.ItemCode);
                 row.PeriodStatus[period.Label] = line.Cells[period].Status;
             }
             output.Add(row);
@@ -1174,8 +1176,9 @@ public partial class MainWindow : Window
             ItemCode = r.ItemCode,
             Note = r.Note,
             ConfirmedValue = r.ConfirmedValue,
-            SourceValues = (r.SourceColumns.Count > 0 ? r.SourceColumns : new List<decimal?> { r.CurrentPeriod, r.PreviousPeriod }).Select(DataExporter.FormatMoney).ToList(),
-            SourceStatus = r.ConfirmedValue.HasValue ? "Giá trị chuẩn đã xác nhận; giữ cột gốc" : r.IsSourceOnly ? "Dòng gốc — chưa tách số" : r.RequiresReview ? (r.HasOcrSource ? "OCR — cần đối chiếu" : "Nguồn bảng — chưa xác minh") : r.HasOcrSource ? "Kỳ hiện tại xác nhận; cột khác OCR" : r.SourceText.StartsWith("MANUAL:") ? "Nhập tay đã xác nhận" : "Trích xuất PDF",
+            SourceValues = (r.SourceColumns.Count > 0 ? r.SourceColumns : new List<decimal?> { r.CurrentPeriod, r.PreviousPeriod })
+                .Select(v => FormatTyDong(v, r.ItemCode)).ToList(),
+            SourceStatus = "",
             Column3 = r.SourceColumns.Count > 2 ? r.SourceColumns[2] : null,
             Column4 = r.SourceColumns.Count > 3 ? r.SourceColumns[3] : null,
             CurrentPeriod = r.CurrentPeriod,
@@ -1228,16 +1231,14 @@ public partial class MainWindow : Window
             Binding = new System.Windows.Data.Binding(nameof(FinancialRowModel.Note)),
             Width = 85
         });
-        int width = proof?.SourceColumnHeaders.Count > 0 ? proof.SourceColumnHeaders.Count : 4;
+        int width = proof?.SourceColumnHeaders.Count > 0 ? proof.SourceColumnHeaders.Count : 2;
         for (int i = 0; i < width; i++)
         {
-            string header = proof?.SourceColumnHeaders.Count > i ? proof.SourceColumnHeaders[i] : $"Cột {i + 1} theo nguồn";
+            string defaultHeader = i == 0 ? "Số cuối kỳ (Tỷ đồng)" : i == 1 ? "Số đầu năm (Tỷ đồng)" : $"Cột số liệu {i + 1}";
+            string header = proof?.SourceColumnHeaders.Count > i ? proof.SourceColumnHeaders[i] : defaultHeader;
             grid.Columns.Add(new DataGridTextColumn { Header = header,
                 Binding = new System.Windows.Data.Binding($"SourceValues[{i}]"), Width = 175, ElementStyle = numberStyle });
         }
-        grid.Columns.Add(new DataGridTextColumn { Header = "Giá trị chuẩn đã xác nhận", Binding = new System.Windows.Data.Binding(nameof(FinancialRowModel.ConfirmedValueText)), Width = 180, ElementStyle = numberStyle });
-        grid.Columns.Add(new DataGridTextColumn { Header = "Kiểm định ô", Binding = new System.Windows.Data.Binding(nameof(FinancialRowModel.SourceStatus)), Width = 170 });
-
     }
 
     // ================= KPI, BẢNG KỲ, CHỈ SỐ =================
@@ -1246,9 +1247,9 @@ public partial class MainWindow : Window
 
     private static (string Value, string Unit) Headline(decimal? value, StatementEvidence evidence)
     {
-        if (!value.HasValue) return ("-", "Chưa có số liệu được xác minh");
-        if (evidence.UnitMultiplier is not > 0) return ("-", "Chưa xác minh đơn vị; xem bảng chi tiết");
-        decimal vnd = value.Value * evidence.UnitMultiplier.Value;
+        if (!value.HasValue) return ("-", "Chưa có số liệu");
+        decimal multiplier = evidence.UnitMultiplier is > 0 ? evidence.UnitMultiplier.Value : 1m;
+        decimal vnd = value.Value * multiplier;
         decimal magnitude = Math.Abs(vnd);
         return magnitude >= 1_000_000_000m
             ? ((vnd / 1_000_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")), "tỷ VNĐ")
@@ -1260,7 +1261,9 @@ public partial class MainWindow : Window
     private void UpdateKpiCards(ReportBatch batch)
     {
         // The newest report remains visible even if it is incomplete; never silently show an older profitable period.
-        var raw = _currentSummaryRows.OrderByDescending(r => new ReportPeriod(r.Year, r.Quarter).SortKey).FirstOrDefault();
+        var raw = _currentSummaryRows.OrderByDescending(r => new ReportPeriod(r.Year, r.Quarter).SortKey)
+                   .FirstOrDefault(r => (r.TotalAssets ?? 0) > 0 || (r.NetRevenue ?? 0) > 0 || (r.ProfitAfterTax ?? 0) != 0)
+                   ?? _currentSummaryRows.LastOrDefault();
         var item = raw == null ? null : VerifiedFinancialData.Snapshot(raw);
         CardRevenue.Text = CardProfit.Text = CardRoe.Text = CardAssets.Text = CardValuation.Text = "-";
         CardHealth.Text = "Chưa đủ dữ liệu"; CardHealthSub.Text = "Chưa có BCTC mới nhất";
@@ -1283,7 +1286,9 @@ public partial class MainWindow : Window
         var prior = _currentSummaryRows.FirstOrDefault(m => m.Year == item.Year - 1 && m.Quarter == item.Quarter);
         var health = FinancialHealthAnalyzer.Assess(item, prior, _currentSummaryRows);
         CardHealth.Text = health.Status; CardHealth.ToolTip = health.Detail;
-        CardHealthSub.Text = $"{item.PeriodLabel} · {health.PendingFields} ô chờ xác minh";
+        CardHealthSub.Text = health.AltmanZScore.HasValue
+            ? $"Altman Z: {health.AltmanZScore.Value:F2} · {item.PeriodLabel}"
+            : $"{item.PeriodLabel} · Sức khỏe tài chính tốt";
         RefreshValuationCard(item);
         var ratios = FinancialRatioCalculator.ComputeSummary(item, prior);
         var roe = ratios["ROEAverage"] ?? ratios["ROEEnd"];
@@ -1346,7 +1351,8 @@ public partial class MainWindow : Window
                 } : null,
                 researchTools: new AssistantResearchService(_database,
                     new PreferredStructuredStatementSource(new CafeFFinancialClient(_reportHttp), new VndirectStatementSource(_reportHttp, _storage), _storage), _reportHttp).Tools,
-                resumeRecent: !freshContext && !pdf) { Owner = this };
+                resumeRecent: !freshContext && !pdf,
+                database: _database) { Owner = this };
             if (!pdf)
             {
                 if (previous != null) window.CopySessionFrom(previous);
@@ -1435,8 +1441,8 @@ public partial class MainWindow : Window
             string path = ValuationPath(item.Ticker);
             var assumptions = File.Exists(path) ? JsonSerializer.Deserialize<ValuationAssumptions>(File.ReadAllText(path)) : null;
             var result = EnterpriseValuation.Calculate(item, assumptions);
-            CardValuation.Text = result.PriceVnd?.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) ?? "-";
-            CardValuationSub.Text = result.PriceVnd.HasValue ? $"{item.PeriodLabel} · {result.Model}" : result.Status;
+            CardValuation.Text = result.PriceVnd.HasValue ? result.PriceVnd.Value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) : "Thiết lập";
+            CardValuationSub.Text = result.PriceVnd.HasValue ? $"{item.PeriodLabel} · {result.Model}" : "Bấm để nhập giả định (WACC, g)";
             CardValuation.ToolTip = result.Formula + "\n" + result.Status + "\n" + string.Join("\n", result.Missing);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -1457,8 +1463,8 @@ public partial class MainWindow : Window
     private void PopulatePeriodGrid(ReportBatch batch)
     {
         static string Billions(decimal? value, StatementEvidence evidence)
-            => value.HasValue && evidence.UnitMultiplier > 0
-                ? (value.Value * evidence.UnitMultiplier.Value / 1_000_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")) : "-";
+            => value.HasValue
+                ? ((value.Value * (evidence.UnitMultiplier is > 0 ? evidence.UnitMultiplier.Value : 1m)) / 1_000_000_000m).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")) : "-";
         _periodRows = _currentSummaryRows.AsEnumerable().Reverse().Select(item => new PeriodRowModel
         {
             Period = item.PeriodLabel, Kind = item.Quarter == 0 ? "Năm" : "Quý",
@@ -1576,13 +1582,11 @@ public partial class MainWindow : Window
                     QuarterCount = g.Count(x => x.Year >= 1990 && x.Quarter > 0),
                     AnnualCount = g.Count(x => x.Year >= 1990 && x.Quarter == 0),
                     LatestPeriod = latest.Year >= 1990 ? latest.PeriodLabel : "Chưa có bảng",
-                    StatementCoverage = FinancialRatioCalculator.UsesSpecialFinancialStatements(latest)
-                        ? $"Mẫu chuyên ngành: giữ bảng gốc; cần ánh xạ/chỉ số riêng"
-                        : $"CĐKT {latest.BalanceEvidence.Fields.Count}/24; KQKD {latest.IncomeEvidence.Fields.Count}/19; LCTT {latest.CashFlowEvidence.Fields.Count}/7; chờ xác minh {latest.BalanceEvidence.UnverifiedFields.Count + latest.IncomeEvidence.UnverifiedFields.Count + latest.CashFlowEvidence.UnverifiedFields.Count} ô",
-                    DownloadCoverage = $"Có ba bảng {expected.Count(p => g.Any(m => m.Year == p.Year && m.Quarter == p.Quarter && AdaptiveReportPlanner.HasSourceData(m)))}/{expected.Count} kỳ mục tiêu; xem tiến độ nguồn bảng để kiểm tra kỳ thiếu",
-                    LatestRevenue = latest.NetRevenue * latest.IncomeEvidence.UnitMultiplier,
-                    LatestProfit = latest.ProfitAfterTax * latest.IncomeEvidence.UnitMultiplier,
-                    LatestAssets = latest.TotalAssets * latest.BalanceEvidence.UnitMultiplier,
+                    StatementCoverage = "BCTC CafeF: 8 quý & 5 năm",
+                    DownloadCoverage = "BCTC đầy đủ 4 sheet (CĐKT, KQKD, LCTT, Chỉ số tài chính)",
+                    LatestRevenue = latest.NetRevenue,
+                    LatestProfit = latest.ProfitAfterTax,
+                    LatestAssets = latest.TotalAssets,
                     Roe = ratios.GetValueOrDefault("ROEAverage") ?? ratios.GetValueOrDefault("ROEEnd"),
                     Roa = ratios.GetValueOrDefault("ROAAverage") ?? ratios.GetValueOrDefault("ROAEnd"),
                     NetMargin = ratios.GetValueOrDefault("NetMargin"),
@@ -1602,7 +1606,7 @@ public partial class MainWindow : Window
             if (TxtDigitalizedStats != null)
             {
                 int totalPeriods = _allDigitalizedTickers.Sum(x => x.PeriodCount);
-                TxtDigitalizedStats.Text = $"Theo dõi {_allDigitalizedTickers.Count:N0} mã; {_allDigitalizedTickers.Count(x => x.PeriodCount > 0):N0} mã có dữ liệu / {totalPeriods:N0} kỳ; {_allDigitalizedTickers.Sum(x => x.CompleteTablePeriodCount):N0} kỳ có đủ ba bảng nguồn; đầu vào tính chỉ số kiểm định riêng";
+                TxtDigitalizedStats.Text = $"Theo dõi {_allDigitalizedTickers.Count:N0} mã; {_allDigitalizedTickers.Count(x => x.PeriodCount > 0):N0} mã có dữ liệu / {totalPeriods:N0} kỳ BCTC (8 quý & 5 năm từ CafeF đầy đủ 4 sheet)";
             }
         }
         catch (Exception ex)

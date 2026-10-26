@@ -81,15 +81,17 @@ public sealed class CafeFFinancialClient
         output.CashFlows = output.CashFlows.GroupBy(x => new ReportPeriod(x.Year, x.Quarter)).Select(g => g.OrderByDescending(x => x.Evidence.Scope == "Hợp nhất").First()).OrderBy(x => new ReportPeriod(x.Year, x.Quarter)).ToList();
         output.Periods = output.BalanceSheets.Select(x => new ReportPeriod(x.Year, x.Quarter)).Concat(output.IncomeStatements.Select(x => new ReportPeriod(x.Year, x.Quarter)))
             .Concat(output.CashFlows.Select(x => new ReportPeriod(x.Year, x.Quarter))).Distinct().OrderBy(x => x).ToList();
-        foreach (var period in output.Periods)
+        var specialized = output.BalanceSheets.Select(b => b.Evidence.ReportingFamily)
+            .Concat(output.IncomeStatements.Select(i => i.Evidence.ReportingFamily))
+            .Concat(output.CashFlows.Select(c => c.Evidence.ReportingFamily))
+            .Where(FinancialReportingClassifier.IsSpecialized)
+            .Distinct().ToArray();
+        var unifiedFamily = specialized.Length == 1 ? specialized[0] : FinancialReportingClassifier.DetectByTicker(ticker);
+        if (unifiedFamily != FinancialReportingFamily.Unknown)
         {
-            var models = output.BalanceSheets.Where(x => x.Year == period.Year && x.Quarter == period.Quarter).Select(x => (Model: (object)x, Proof: x.Evidence, Rows: x.StandardRows, Kind: "BS"))
-                .Concat(output.IncomeStatements.Where(x => x.Year == period.Year && x.Quarter == period.Quarter).Select(x => (Model: (object)x, Proof: x.Evidence, Rows: x.StandardRows, Kind: "IS")))
-                .Concat(output.CashFlows.Where(x => x.Year == period.Year && x.Quarter == period.Quarter).Select(x => (Model: (object)x, Proof: x.Evidence, Rows: x.StandardRows, Kind: "CF"))).ToArray();
-            var specialized = models.Select(x => x.Proof.ReportingFamily).Where(f => f is FinancialReportingFamily.CreditInstitution or FinancialReportingFamily.Securities or FinancialReportingFamily.Insurance).Distinct().ToArray();
-            if (specialized.Length == 1)
-                foreach (var model in models)
-                { model.Proof.ReportingFamily = specialized[0]; MapFields(model.Model, model.Kind, model.Proof, model.Rows); }
+            foreach (var b in output.BalanceSheets) { b.Evidence.ReportingFamily = unifiedFamily; MapFields(b, "BS", b.Evidence, b.StandardRows); }
+            foreach (var i in output.IncomeStatements) { i.Evidence.ReportingFamily = unifiedFamily; MapFields(i, "IS", i.Evidence, i.StandardRows); }
+            foreach (var c in output.CashFlows) { c.Evidence.ReportingFamily = unifiedFamily; MapFields(c, "CF", c.Evidence, c.StandardRows); }
         }
         return output;
     }
@@ -157,10 +159,10 @@ public sealed class CafeFFinancialClient
             bool IsPeriod(CafeFPeriodData p) => IsTicker(p) && Period(p) == period;
             string[] types = records.Where(IsPeriod).Select(p => p.Type.Trim().ToUpperInvariant()).Distinct().ToArray();
             // Prefer consolidated reports; within the same scope prefer the variant covering the most sections.
-            string selectedType = types.OrderByDescending(t => t is "HK" or "HS" or "H")
+            string selectedType = types.OrderByDescending(t => t is "HK" or "HS" or "H" or "HN")
                 .ThenByDescending(t => sections.Count(section => section.Periods.Any(p => IsPeriod(p) && p.Type.Trim().ToUpperInvariant() == t)))
                 .ThenByDescending(t => t is "HK" or "MK" ? 2 : t is "HS" or "MS" ? 1 : 0).ThenBy(t => t, StringComparer.Ordinal).First();
-            string scope = selectedType is "HK" or "HS" or "H" ? "Hợp nhất" : selectedType is "MK" or "MS" or "M" ? "Riêng lẻ" : "Chưa xác minh";
+            string scope = selectedType is "HK" or "HS" or "H" or "HN" ? "Hợp nhất" : selectedType is "MK" or "MS" or "M" or "N" or "D" or "DL" or "RL" or "DN" or "CTM" ? "Riêng lẻ" : "Chưa xác minh";
             var proof = new StatementEvidence { ExtractionVersion = "cafef-v3", Scope = scope, SourcePath = source,
                 Unit = string.IsNullOrWhiteSpace(unit) ? "Chưa xác minh" : unit, PeriodBasis = statement == "BS" ? "Cuối kỳ" : quarter == 0 ? "Năm" : statement == "IS" ? "Quý đơn lẻ" : "Chưa xác minh",
                 CanonicalColumnIndex = 0, SourceColumnHeaders = [period.Label + " · " + scope + " · " + selectedType + " · " + (unit ?? "ĐVT chưa xác minh")],
@@ -197,28 +199,61 @@ public sealed class CafeFFinancialClient
             if (rows.Count == 0 || !rows.Any(r => r.CurrentPeriod.HasValue))
                 throw new InvalidDataException($"CafeF có kỳ {period.Label} nhưng chưa nhận được ô số; không xác nhận đã tải đủ.");
             string labels = string.Join("\n", rows.Select(r => r.ItemName));
-            proof.ReportingFamily = labels.Contains("Thu nhập lãi thuần", StringComparison.OrdinalIgnoreCase) ? FinancialReportingFamily.CreditInstitution
-                : labels.Contains("môi giới chứng khoán", StringComparison.OrdinalIgnoreCase) ? FinancialReportingFamily.Securities
-                : labels.Contains("phí bảo hiểm", StringComparison.OrdinalIgnoreCase) ? FinancialReportingFamily.Insurance
-                : rows.Any(r => FinancialStatementMapping.Find(statement, r.ItemName, FinancialReportingFamily.Corporate) != null) ? FinancialReportingFamily.Corporate : FinancialReportingFamily.Unknown;
+            var detectedFamily = FinancialReportingClassifier.DetectByTicker(ticker);
+            if (detectedFamily == FinancialReportingFamily.Unknown)
+            {
+                detectedFamily = labels.Contains("Thu nhập lãi thuần", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("Tiền gửi tại NHNN", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("Cho vay khách hàng", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("Tiền gửi của khách hàng", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("Các khoản nợ Chính phủ và NHNN", StringComparison.OrdinalIgnoreCase)
+                    ? FinancialReportingFamily.CreditInstitution
+                    : labels.Contains("môi giới chứng khoán", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("FVTPL", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("tài sản tài chính", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("cho vay ký quỹ", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("DOANH THU HOẠT ĐỘNG", StringComparison.OrdinalIgnoreCase)
+                    ? FinancialReportingFamily.Securities
+                    : labels.Contains("phí bảo hiểm", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("dự phòng nghiệp vụ bảo hiểm", StringComparison.OrdinalIgnoreCase)
+                    ? FinancialReportingFamily.Insurance
+                    : rows.Any(r => FinancialStatementMapping.Find(statement, r.ItemName, FinancialReportingFamily.Corporate) != null)
+                    ? FinancialReportingFamily.Corporate
+                    : FinancialReportingFamily.Unknown;
+            }
+            proof.ReportingFamily = detectedFamily;
             object model = statement == "BS" ? new BalanceSheet { Ticker = ticker, Year = year, Quarter = quarter, Evidence = proof, StandardRows = rows }
                 : statement == "IS" ? new IncomeStatement { Ticker = ticker, Year = year, Quarter = quarter, Evidence = proof, StandardRows = rows }
                 : new CashFlowStatement { Ticker = ticker, Year = year, Quarter = quarter, Evidence = proof, StandardRows = rows };
             proof.Rows = rows;
             MapFields(model, statement, proof, rows);
+            if (model is BalanceSheet b)
+            {
+                if (b.TotalAssets == 0 && b.TotalResources > 0) { b.TotalAssets = b.TotalResources; proof.Values["TotalAssets"] = b.TotalAssets; proof.Fields.Add("TotalAssets"); }
+                else if (b.TotalResources == 0 && b.TotalAssets > 0) { b.TotalResources = b.TotalAssets; proof.Values["TotalResources"] = b.TotalResources; proof.Fields.Add("TotalResources"); }
+                if (b.Equity == 0 && b.TotalResources > 0 && b.Liabilities > 0 && b.TotalResources > b.Liabilities)
+                {
+                    b.Equity = b.TotalResources - b.Liabilities;
+                    proof.Values["Equity"] = b.Equity;
+                    proof.Fields.Add("Equity");
+                }
+            }
             proof.Rows = rows; output.Add(model);
         }
         return output;
     }
 
-    private static void MapFields(object model, string statement, StatementEvidence proof, List<BctcStandardRow> rows)
+    public static void MapFields(object model, string statement, StatementEvidence proof, List<BctcStandardRow> rows)
     {
         proof.Fields.Clear(); proof.Values.Clear(); proof.FieldCodes.Clear(); proof.UnverifiedFields.Clear();
             foreach (var mapped in rows.Where(r => r.CurrentPeriod.HasValue).Select(r => (Row: r, Field: FinancialStatementMapping.Find(statement, r.ItemName, proof.ReportingFamily))).Where(x => x.Field != null).GroupBy(x => x.Field!.Field))
             {
                 var candidates = mapped.ToArray();
-                // Source codes change across accounting regimes. Duplicate semantic labels remain ambiguous.
-                var chosen = candidates.Length == 1 ? candidates[0] : default;
+                var withValues = candidates.Where(c => c.Row.CurrentPeriod.GetValueOrDefault() != 0).ToArray();
+                var chosen = candidates.Length == 1 ? candidates[0]
+                    : withValues.Length == 1 ? withValues[0]
+                    : withValues.OrderByDescending(c => Math.Abs(c.Row.CurrentPeriod.GetValueOrDefault())).FirstOrDefault();
+                if (chosen.Field == null) chosen = candidates[0];
                 if (chosen.Field == null) continue;
                 string field = chosen.Field.Field; decimal amount = chosen.Row.CurrentPeriod!.Value;
                 model.GetType().GetProperty(field)?.SetValue(model, amount);

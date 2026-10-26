@@ -6,6 +6,9 @@ namespace VnFinanceExtractor.Core.Analytics;
 
 public sealed class FinancialChatContext(MarketSummaryItem? report, FinancialDocument? document, IEnumerable<MarketSummaryItem>? history = null, ValuationAssumptions? valuation = null)
 {
+    public MarketSummaryItem? Report => report;
+    public IEnumerable<MarketSummaryItem>? History => history;
+    public ValuationAssumptions? Valuation => valuation;
     public string Title => document != null ? $"{document.Ticker} · {new ReportPeriod(document.Year, document.Quarter).Label} · {document.Scope} · {Path.GetFileName(document.SourceFile)}"
         : report != null ? $"Trợ lý VnFinance · {report.Ticker} · {report.PeriodLabel}" : "Trợ lý VnFinance";
     public FinancialDocument? Document => document;

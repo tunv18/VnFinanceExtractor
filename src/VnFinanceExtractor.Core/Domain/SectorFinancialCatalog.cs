@@ -36,7 +36,7 @@ public static class SectorFinancialCatalog
         new("Securities.TotalRisk", FinancialReportingFamily.Securities, "BS", "Tổng giá trị rủi ro", "Tổng giá trị rủi ro"),
         new("Securities.BrokerageRevenue", FinancialReportingFamily.Securities, "IS", "Doanh thu môi giới", "Doanh thu nghiệp vụ môi giới chứng khoán"),
         new("Securities.MarginIncome", FinancialReportingFamily.Securities, "IS", "Thu nhập cho vay ký quỹ", "Thu nhập từ cho vay ký quỹ"),
-        new("Securities.OperatingRevenue", FinancialReportingFamily.Securities, "IS", "Tổng doanh thu hoạt động", "Tổng doanh thu hoạt động"),
+        new("Securities.OperatingRevenue", FinancialReportingFamily.Securities, "IS", "Tổng doanh thu hoạt động", "Tổng doanh thu hoạt động", "Cộng doanh thu hoạt động", "Doanh thu hoạt động"),
         new("Insurance.NetEarnedPremiums", FinancialReportingFamily.Insurance, "IS", "Phí bảo hiểm thuần được hưởng", "Phí bảo hiểm thuần được hưởng"),
         new("Insurance.NetIncurredClaims", FinancialReportingFamily.Insurance, "IS", "Chi phí bồi thường phát sinh thuần", "Chi phí bồi thường phát sinh thuần", "Tổn thất phát sinh thuần"),
         new("Insurance.UnderwritingExpenses", FinancialReportingFamily.Insurance, "IS", "Chi phí khai thác và quản lý bảo hiểm", "Chi phí khai thác và quản lý bảo hiểm"),
@@ -46,10 +46,10 @@ public static class SectorFinancialCatalog
 
     public static string NormalizeLabel(string text)
     {
-        text = text.Normalize(System.Text.NormalizationForm.FormD);
+        text = (text ?? "").Normalize(System.Text.NormalizationForm.FormD);
         text = new string(text.Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray())
             .Replace('đ', 'd').Replace('Đ', 'D').ToUpperInvariant();
-        text = Regex.Replace(text, @"^\s*(?:(?:[IVXLCDM]+|\d+|[A-Z])[.)-]\s*|\d+\s+)", "");
+        text = Regex.Replace(text, @"^\s*(?:(?:[IVXLCDM]+|\d+(?:\.\d+)*|[A-Z])(?:\.|\s+|-|\))\s*)+", "");
         return Regex.Replace(Regex.Replace(text, @"[^A-Z0-9]+", " "), @"\s+", " ").Trim();
     }
 }

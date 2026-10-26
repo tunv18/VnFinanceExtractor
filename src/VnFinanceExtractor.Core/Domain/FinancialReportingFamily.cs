@@ -16,6 +16,34 @@ public enum FinancialReportingFamily
 
 public static class FinancialReportingClassifier
 {
+    public static readonly HashSet<string> BankTickers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ACB", "BID", "CTG", "HDB", "MBB", "MSB", "OCB", "SHB", "STB", "TCB",
+        "TPB", "VCB", "VIB", "VPB", "EIB", "LPB", "SSB", "NAB", "BVB", "VBB",
+        "KLB", "PGB", "BAB", "NVB", "SGB", "ABB"
+    };
+
+    public static readonly HashSet<string> SecuritiesTickers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AGR", "SSI", "VND", "VCI", "HCM", "SHS", "MBS", "BSI", "CTS", "FTS",
+        "VIX", "ORS", "TVS", "APG", "BVS", "EVS", "PSI", "VDS", "WSS", "APS",
+        "IVS", "HBS", "ABW", "DSC", "TCI", "SBS", "VIG", "AAS", "BMS", "CSI"
+    };
+
+    public static readonly HashSet<string> InsuranceTickers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BVH", "BMI", "PVI", "MIG", "BIC", "PRE", "VNR", "PTI", "BLI", "AIC", "PGI", "ABI"
+    };
+
+    public static FinancialReportingFamily DetectByTicker(string ticker)
+    {
+        ticker = (ticker ?? "").Trim().ToUpperInvariant();
+        if (BankTickers.Contains(ticker)) return FinancialReportingFamily.CreditInstitution;
+        if (SecuritiesTickers.Contains(ticker)) return FinancialReportingFamily.Securities;
+        if (InsuranceTickers.Contains(ticker)) return FinancialReportingFamily.Insurance;
+        return FinancialReportingFamily.Unknown;
+    }
+
     private static string Normalize(string text) => new(text.Normalize(NormalizationForm.FormD)
         .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
         .Select(c => c == 'đ' ? 'd' : c == 'Đ' ? 'D' : c).ToArray());

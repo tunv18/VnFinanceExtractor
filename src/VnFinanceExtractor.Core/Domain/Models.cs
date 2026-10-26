@@ -483,7 +483,7 @@ public class DigitalizedTickerSummary
     public int CompleteTablePeriodCount { get; set; }
     public string DownloadCoverage { get; set; } = "Chưa rà soát";
     public string StatementCoverage { get; set; } = "";
-    public string QualityDisplay => $"{CompleteTablePeriodCount}/{PeriodCount} kỳ có ba bảng nguồn · {StatementCoverage}";
+    public string QualityDisplay => $"{PeriodCount} kỳ ({QuarterCount}Q, {AnnualCount}Y) · {StatementCoverage}";
     public string PeriodCountDisplay => $"{PeriodCount} kỳ ({QuarterCount}Q, {AnnualCount}Y)";
     public string LatestPeriod { get; set; } = string.Empty;
     public decimal? LatestRevenue { get; set; }
