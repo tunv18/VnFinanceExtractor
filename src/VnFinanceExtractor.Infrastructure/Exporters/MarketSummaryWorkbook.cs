@@ -72,6 +72,12 @@ internal static class MarketSummaryWorkbook
         {
             new("Sức khỏe theo phần đã kiểm tra", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "text", m => health(m).Status),
             new("Định giá ước tính (VNĐ/CP)", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "number", m => valuation(m).PriceVnd),
+            new("Beta lịch sử", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "number", m => valuation(m).CapitalCost?.Beta.Beta),
+            new("R² beta", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "percent", m => valuation(m).CapitalCost?.Beta.RSquared),
+            new("Số quan sát beta", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "integer", m => valuation(m).CapitalCost?.Beta.Observations),
+            new("Ke theo CAPM", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "percent", m => valuation(m).CapitalCost?.Ke),
+            new("Chiết khấu dùng định giá", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "percent", m => valuation(m).EffectiveDiscountRate),
+            new("FCFF chuẩn hóa (tỷ VNĐ)", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "number", m => valuation(m).NormalizedFcffBillions),
             new("Phương pháp định giá", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "text", m => valuation(m).Model),
             new("Cơ sở định giá / dữ liệu thiếu", "PHÂN TÍCH VÀ ĐỊNH GIÁ", "text", m => valuation(m).Status + "; " + string.Join("; ", valuation(m).Missing)),
             new("Kết quả đối chiếu tự động", "KIỂM ĐỊNH VÀ NGUỒN", "text", m => review(m).Summary),
@@ -106,7 +112,7 @@ internal static class MarketSummaryWorkbook
         var health = items.ToDictionary(Key, item =>
         {
             lookup.TryGetValue((item.Ticker.ToUpperInvariant(), item.Year - 1, item.Quarter), out var prior);
-            return FinancialHealthAnalyzer.Assess(item, prior);
+            return FinancialHealthAnalyzer.Assess(item, prior, lookup.Values);
         });
         var assumptions = new Dictionary<string, ValuationAssumptions?>(StringComparer.OrdinalIgnoreCase);
         foreach (string ticker in items.Select(i => i.Ticker).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -190,7 +196,7 @@ internal static class MarketSummaryWorkbook
         foreach (var item in items)
         {
             lookup.TryGetValue((item.Ticker.ToUpperInvariant(), item.Year - 1, item.Quarter), out var prior);
-            foreach (var metric in SectorFinancialAnalyzer.Evaluate(item, prior))
+            foreach (var metric in SectorFinancialAnalyzer.Evaluate(item, prior, lookup.Values))
                 sectors.Rows.Add(++sectorIndex, item.Ticker, item.PeriodLabel, SectorFinancialAnalyzer.ProfileLabel(item),
                     metric.Group, metric.Label, metric.Unit, (object?)(metric.Unit == "%" ? metric.Value * 100m : metric.Value) ?? DBNull.Value,
                     metric.Status, metric.Missing, metric.Formula, metric.RuleBasis, item.BalanceSheetSource, item.IncomeStatementSource, item.CashFlowSource);

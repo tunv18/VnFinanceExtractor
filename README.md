@@ -224,3 +224,5 @@ Khi nâng cấp từ bộ đọc cũ, các trường chưa có `ExtractionVersio
 Xem [hướng dẫn nguồn dữ liệu, ánh xạ BCTC, định giá và trợ lý tài chính](docs/FINANCIAL_ASSISTANT_WORKSPACE.md). Ưu tiên lấy bảng dữ liệu; PDF bù bảng thiếu. Trợ lý dùng Kilo/API cloud, nhập khóa trên giao diện và lưu bảo vệ bằng Windows DPAPI; không chạy mô hình AI local. Trợ lý chỉ mở biểu mẫu chỉnh dữ liệu tài chính có kiểm tra, không sửa code/PDF gốc; số liệu chưa xác minh không tự dùng tính chỉ số.
 
 Trong **Trợ lý AI → Model & API**, model nhập tay vẫn có thể dùng qua **Kilo Gateway** với khóa Kilo: bấm **Nhập model khác trong Kilo**, gõ Model ID và **Kiểm tra API / model**. Có thêm cấu hình API tương thích OpenAI của nhà cung cấp khác; không bắt buộc lấy danh sách model.
+
+Đánh giá/định giá bổ sung: **CASA, CoR, NIM năm/TTM, ROIC, DSO/DIO/DPO/CCC**, beta OLS từ CSV giá thật, CAPM/Ke/WACC, cầu nối FCFF, dự báo từng năm và thu nhập thặng dư. Xem [nguồn đầu vào, công thức và giới hạn](docs/VALUATION_AND_RISK.md). Không tự điền beta/lãi suất hay coi đầu vào chưa xác minh là dữ liệu thật.

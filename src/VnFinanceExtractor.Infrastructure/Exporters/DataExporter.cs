@@ -118,7 +118,8 @@ public static class DataExporter
             ["Kết Quả Kinh Doanh"] = incRows,
             ["Lưu Chuyển Tiền Tệ"] = cfRows,
             ["Ý Kiến Kiểm Toán"] = auditRows,
-            ["Chỉ Số Tài Chính"] = ratioRows
+            ["Chỉ Số Tài Chính"] = ratioRows,
+            ["Chỉ Tiêu Chuyên Ngành"] = SectorRows([context], priorContext == null ? [] : [priorContext])
         };
 
         // Table-first, lossless text output. Keep every source line/cell even when no financial code is mapped.
@@ -307,12 +308,30 @@ public static class DataExporter
                 c => new ReportPeriod(c.Year, c.Quarter),
                 c => StandardBctcMapper.MapCashFlowRows(c)),
             ["Chỉ Số Tài Chính"] = BuildRatioSeriesRows(batch),
+            ["Chỉ Tiêu Chuyên Ngành"] = SectorRows(batch.Periods.Select(p => FinancialStatementSnapshot.Create(ticker, p.Year, p.Quarter,
+                batch.BalanceSheets.FirstOrDefault(r => r.Year == p.Year && r.Quarter == p.Quarter),
+                batch.IncomeStatements.FirstOrDefault(r => r.Year == p.Year && r.Quarter == p.Quarter),
+                batch.CashFlows.FirstOrDefault(r => r.Year == p.Year && r.Quarter == p.Quarter)))),
             ["Dong nguon cac ky"] = SourceSeriesTable(batch)
         };
 
         await MiniExcel.SaveAsAsync(filePath, sheets, overwriteFile: true);
         AutoFitColumns(filePath);
         PreserveExcelPrecision(filePath);
+    }
+
+    private static DataTable SectorRows(IEnumerable<MarketSummaryItem> reports, IEnumerable<MarketSummaryItem>? comparison = null)
+    {
+        var items = reports.ToArray(); var history = items.Concat(comparison ?? []).ToArray();
+        var table = new DataTable();
+        foreach (string name in new[] { "STT", "Mã", "Kỳ", "Nhóm", "Chỉ tiêu", "ĐVT", "Giá trị", "Công thức", "Trạng thái", "Thiếu dữ liệu", "Cơ sở" })
+            table.Columns.Add(name, name == "STT" ? typeof(int) : name == "Giá trị" ? typeof(decimal) : typeof(string));
+        int index = 0;
+        foreach (var item in items)
+            foreach (var metric in SectorFinancialAnalyzer.Evaluate(item, history.FirstOrDefault(r => r.Ticker == item.Ticker && r.Year == item.Year - 1 && r.Quarter == item.Quarter), history))
+                table.Rows.Add(++index, item.Ticker, item.PeriodLabel, metric.Group, metric.Label, metric.Unit,
+                    (object?)(metric.Unit == "%" ? metric.Value * 100 : metric.Value) ?? DBNull.Value, metric.Formula, metric.Status, metric.Missing, metric.RuleBasis);
+        return table;
     }
 
     private static DataTable SourceSeriesTable(ReportBatch batch)

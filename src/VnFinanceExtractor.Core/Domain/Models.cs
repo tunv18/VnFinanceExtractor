@@ -231,7 +231,7 @@ public class FinancialRatios
 
     // Đánh giá sức khỏe & rủi ro tài chính
     public decimal AltmanZScore { get; set; } // Chỉ số Z-Score dự báo nguy cơ phá sản
-    public string FinancialHealthRating { get; set; } = "An toàn";
+    public string FinancialHealthRating { get; set; } = "Chưa đánh giá";
 }
 
 /// <summary>

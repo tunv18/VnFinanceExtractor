@@ -51,7 +51,7 @@ Thay đổi parser không ép OCR lại mọi trang đã có checkpoint. Tài li
 
 ## Định giá và sức khỏe
 
-Hai ô trên tổng quan mở cửa sổ phân tích:
+Hai ô trên tổng quan mở cửa sổ phân tích. Bản bổ sung có **Beta & chi phí vốn**, TTM, CASA/CoR, ROIC/CCC, cầu nối FCFF, residual income và độ nhạy; xem [hướng dẫn hiện hành](VALUATION_AND_RISK.md). Các mô hình cơ sở:
 
 - Phi tài chính/sản xuất: DCF FCFF chuẩn hóa, dự báo 5 năm, WACC, tăng trưởng cuối kỳ; cầu nối EV sang vốn cổ đông thường gồm tiền, đầu tư ngoài hoạt động, nợ vay, lợi ích không kiểm soát và vốn ưu đãi.
 - Ngân hàng/công ty tài chính: P/B hợp lý từ ROE bền vững, chi phí vốn chủ và tăng trưởng dài hạn. Không áp FCFF/nợ vay kiểu công nghiệp.

@@ -132,6 +132,7 @@ public partial class MainWindow : Window
                 Application.Current.Shutdown(0);
                 return;
             }
+            _ = RefreshAnalyticsExportsOnUpgradeAsync();
             StartAutoSyncTimer();
         }
         catch (Exception ex)
@@ -1061,6 +1062,12 @@ public partial class MainWindow : Window
                     Formula = d.Formula
                 });
             }
+            if (summaryItem != null)
+                foreach (var metric in SectorFinancialAnalyzer.Evaluate(summaryItem, priorSummaryItem, _currentSummaryRows))
+                    if (!FinancialRatioCalculator.SummaryDefinitions.Any(d => d.Key == metric.Key))
+                        ratioRows.Add(new StatementRatioModel { Index = ++stt, Name = metric.Label, Unit = metric.Unit,
+                            Value = metric.Value?.ToString(metric.Unit == "%" ? "P2" : "N2", CultureInfo.GetCultureInfo("vi-VN")) ?? "-",
+                            Formula = metric.Formula + " | " + (metric.Value.HasValue ? metric.Status : metric.Missing) });
             GridStatementRatios.ItemsSource = ratioRows;
             BuildStatementRatioColumns(GridStatementRatios);
         }
@@ -1102,6 +1109,19 @@ public partial class MainWindow : Window
                 decimal? amount = report == null ? null : FinancialRatioCalculator.ComputeSummary(report, prior)[definition.Key];
                 row.PeriodValues[period.Label] = amount.HasValue ? (amount.Value * (definition.Unit == "%" ? 100 : 1)).ToString("N2", CultureInfo.GetCultureInfo("vi-VN")) : "-";
             }
+            ratios.Add(row);
+        }
+        var sectorHistory = periods.ToDictionary(p => p.Label, p =>
+        {
+            var report = _currentSummaryRows.FirstOrDefault(r => r.Year == p.Year && r.Quarter == p.Quarter);
+            return report == null ? (IReadOnlyList<SectorMetric>)[] : SectorFinancialAnalyzer.Evaluate(report,
+                _currentSummaryRows.FirstOrDefault(r => r.Year == p.Year - 1 && r.Quarter == p.Quarter), _currentSummaryRows);
+        });
+        foreach (var metric in sectorHistory.Values.SelectMany(v => v).Where(m => !FinancialRatioCalculator.SummaryDefinitions.Any(d => d.Key == m.Key)).DistinctBy(m => m.Key))
+        {
+            var row = new FinancialSeriesRowModel { ItemName = metric.Label + " (" + metric.Unit + ")" };
+            foreach (var period in periods)
+                row.PeriodValues[period.Label] = sectorHistory[period.Label].FirstOrDefault(m => m.Key == metric.Key)?.Value?.ToString(metric.Unit == "%" ? "P2" : "N2", CultureInfo.GetCultureInfo("vi-VN")) ?? "-";
             ratios.Add(row);
         }
         GridStatementRatios.ItemsSource = ratios;
@@ -1261,7 +1281,7 @@ public partial class MainWindow : Window
         CardProfit.ToolTip = $"{Money(item.ProfitAfterTax)} · {item.IncomeEvidence.Unit}";
         CardAssets.ToolTip = $"{Money(item.TotalAssets)} · {item.BalanceEvidence.Unit}";
         var prior = _currentSummaryRows.FirstOrDefault(m => m.Year == item.Year - 1 && m.Quarter == item.Quarter);
-        var health = FinancialHealthAnalyzer.Assess(item, prior);
+        var health = FinancialHealthAnalyzer.Assess(item, prior, _currentSummaryRows);
         CardHealth.Text = health.Status; CardHealth.ToolTip = health.Detail;
         CardHealthSub.Text = $"{item.PeriodLabel} · {health.PendingFields} ô chờ xác minh";
         RefreshValuationCard(item);
@@ -1301,7 +1321,10 @@ public partial class MainWindow : Window
                 : reports.OrderByDescending(r => r.Year).ThenByDescending(r => r.Quarter == 0 ? 5 : r.Quarter).FirstOrDefault();
             if (!pdf && report != null) document = await _database.GetFinancialDocumentAsync(ticker, report.Year, report.Quarter);
             if (document != null && report != null && report.BalanceEvidence.Scope != document.Scope) report = null;
-            var context = new FinancialChatContext(report, document);
+            string assumptionPath = ValuationPath(ticker);
+            var assumptions = !string.IsNullOrWhiteSpace(ticker) && File.Exists(assumptionPath)
+                ? JsonSerializer.Deserialize<ValuationAssumptions>(await File.ReadAllTextAsync(assumptionPath)) : null;
+            var context = new FinancialChatContext(report, document, reports, assumptions);
             int? year = document?.Year ?? report?.Year, quarter = document?.Quarter ?? report?.Quarter;
             FinancialChatWindow? window = null;
             window = new FinancialChatWindow(context, Path.Combine(_storage.BaseDirectory, "assistant"), year.HasValue && quarter.HasValue
@@ -1364,6 +1387,25 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { SetStatus("Không lưu được báo cáo: " + ex.Message); }
     }
 
+    private async Task RefreshAnalyticsExportsOnUpgradeAsync()
+    {
+        const string version = "operating-risk-valuation-v1";
+        string marker = Path.Combine(_storage.ExtractedDirectory, "analytics_version.txt");
+        try
+        {
+            if (File.Exists(marker) && (await File.ReadAllTextAsync(marker, _lifetime.Token)).Trim() == version) return;
+            _digitalizer.MarkMasterDirty();
+            if (await _digitalizer.RefreshMasterWorkbookAsync(_lifetime.Token))
+            {
+                await File.WriteAllTextAsync(marker + ".tmp", version, _lifetime.Token); File.Move(marker + ".tmp", marker, true);
+                Log("[Cập nhật chỉ số] Đã xuất lại tổng hợp/Desktop bằng bộ tính mới từ dữ liệu bảng BCTC đã lưu.");
+            }
+            else Log("[Cập nhật chỉ số] File tổng hợp/Desktop đang khóa; giữ yêu cầu xuất lại.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        { Log("[Cập nhật chỉ số] Chưa hoàn tất xuất lại: " + ex.Message); }
+    }
+
     private string ValuationPath(string ticker) => Path.Combine(_storage.ExtractedDirectory, "valuation", ticker + ".json");
     private void RefreshValuationCard(MarketSummaryItem item)
     {
@@ -1384,7 +1426,7 @@ public partial class MainWindow : Window
         var item = _currentSummaryRows.OrderByDescending(r => new ReportPeriod(r.Year, r.Quarter).SortKey).FirstOrDefault();
         if (item == null) { SetStatus("Chưa có BCTC của mã đang chọn để định giá và đánh giá sức khỏe."); return; }
         var prior = _currentSummaryRows.FirstOrDefault(r => r.Year == item.Year - 1 && r.Quarter == item.Quarter);
-        var window = new CompanyValuationWindow(item, prior, ValuationPath(item.Ticker), sender is Button { Tag: "health" }) { Owner = this };
+        var window = new CompanyValuationWindow(item, prior, ValuationPath(item.Ticker), sender is Button { Tag: "health" }, _currentSummaryRows) { Owner = this };
         window.ShowDialog(); RefreshValuationCard(item);
         if (window.Saved)
             try { _digitalizer.MarkMasterDirty(); await _digitalizer.RefreshMasterWorkbookAsync(_lifetime.Token); SetStatus("Đã đồng bộ giả định định giá và file tổng hợp."); }
@@ -1745,6 +1787,15 @@ public partial class MainWindow : Window
                 var value = metrics[period.PeriodLabel][definition.Key];
                 row.Values[period.PeriodLabel] = value?.ToString(definition.Unit == "%" ? "P2" : "N2", CultureInfo.GetCultureInfo("vi-VN")) ?? "-";
             }
+            rows.Add(row);
+        }
+        var sectorValues = periods.ToDictionary(p => p.PeriodLabel, p => SectorFinancialAnalyzer.Evaluate(p,
+            _currentSummaryRows.FirstOrDefault(m => m.Year == p.Year - 1 && m.Quarter == p.Quarter), _currentSummaryRows));
+        foreach (var definition in sectorValues.Values.SelectMany(v => v).Where(m => !FinancialRatioCalculator.SummaryDefinitions.Any(d => d.Key == m.Key)).DistinctBy(m => m.Key))
+        {
+            var row = new RatioRowModel { Group = definition.Group, Name = definition.Label, Benchmark = definition.Unit };
+            foreach (var period in periods)
+                row.Values[period.PeriodLabel] = sectorValues[period.PeriodLabel].FirstOrDefault(m => m.Key == definition.Key)?.Value?.ToString(definition.Unit == "%" ? "P2" : "N2", CultureInfo.GetCultureInfo("vi-VN")) ?? "-";
             rows.Add(row);
         }
         GridRatios.Columns.Clear(); GridRatios.FrozenColumnCount = 2;

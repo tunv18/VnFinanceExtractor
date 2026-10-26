@@ -3,7 +3,7 @@ using VnFinanceExtractor.Core.Domain;
 namespace VnFinanceExtractor.Core.Analytics;
 
 /// <summary>
-/// Máy tính các chỉ số tài chính chuẩn mực quốc tế & mô hình định lượng (DuPont, Altman Z-Score)
+/// Chỉ số tài chính từ bằng chứng và cơ sở kỳ; API cũ giữ tương thích, không tự chứng nhận sức khỏe.
 /// </summary>
 public static class FinancialRatioCalculator
 {
@@ -129,6 +129,7 @@ public static class FinancialRatioCalculator
         return r;
     }
 
+    [Obsolete("API cũ không phục vụ định giá/xếp hạng; dùng ComputeSummary/SectorFinancialAnalyzer với bằng chứng.")]
     public static FinancialRatios Compute(BalanceSheet bs, IncomeStatement inc, BalanceSheet? priorBs = null)
     {
         var ratios = new FinancialRatios
@@ -228,26 +229,8 @@ public static class FinancialRatioCalculator
         // 5. Nhóm chỉ số giá thị trường & Định giá (Market Value Ratios)
         ratios.EPS = inc.BasicEarningsPerShare;
 
-        // Mô hình dự báo phá sản Altman Z-Score
-        if (bs.TotalAssets > 0 && bs.Liabilities > 0)
-        {
-            decimal workingCapital = bs.ShortTermAssets - bs.ShortTermLiabilities;
-            decimal x1 = workingCapital / bs.TotalAssets;
-            decimal x2 = bs.UndistributedEarnings / bs.TotalAssets;
-            decimal x3 = ebit / bs.TotalAssets;
-            decimal x4 = bs.Equity / bs.Liabilities;
-            decimal x5 = inc.NetRevenue / bs.TotalAssets;
-
-            decimal z = (1.2m * x1) + (1.4m * x2) + (3.3m * x3) + (0.6m * x4) + (0.999m * x5);
-            ratios.AltmanZScore = Math.Round(z, 2);
-
-            if (z >= 2.99m)
-                ratios.FinancialHealthRating = "Rất An Toàn (Vùng Xanh)";
-            else if (z >= 1.81m)
-                ratios.FinancialHealthRating = "Cảnh Báo / Vùng Xám";
-            else
-                ratios.FinancialHealthRating = "Rủi Ro Cao (Vùng Đỏ)";
-        }
+        // No universal Altman verdict: the original model requires market equity and a matching issuer/model calibration.
+        ratios.FinancialHealthRating = "Chưa đánh giá — dùng bộ chỉ tiêu theo loại hình và bằng chứng nguồn";
 
         return ratios;
     }
@@ -257,6 +240,7 @@ public static class FinancialRatioCalculator
     /// Bao gồm 7 khối chỉ số: Khả năng thanh toán, Biên lợi nhuận, Khả năng sinh lợi, Tỷ lệ nợ & Cấu trúc vốn,
     /// Hiệu suất hoạt động, Chỉ báo dòng tiền, Chỉ số định giá, Phân tích cơ cấu chi phí và Mô hình DuPont.
     /// </summary>
+    [Obsolete("API cũ; dùng ComputeSummary/SectorFinancialAnalyzer và EnterpriseValuation với bằng chứng.")]
     public static ComprehensiveFinancialAnalysis ComputeComprehensive(
         BalanceSheet bs,
         IncomeStatement inc,
@@ -279,7 +263,7 @@ public static class FinancialRatioCalculator
             SharesOutstanding = sharesOutstanding
         };
 
-        decimal ebit = inc.OperatingProfit != 0 ? inc.OperatingProfit : (inc.ProfitBeforeTax + inc.InterestExpense);
+        decimal ebit = inc.ProfitBeforeTax + inc.InterestExpense;
         decimal totalDebt = bs.ShortTermDebt + bs.LongTermDebt;
         decimal cfo = cf?.OperatingCashFlow ?? 0m;
         decimal capitalEmployed = bs.Equity + bs.LongTermLiabilities;
@@ -361,7 +345,7 @@ public static class FinancialRatioCalculator
         {
             a.CfoToRevenue = Math.Round(cfo / inc.NetRevenue, 2);
         }
-        decimal effectiveCapex = capex != 0 ? capex : (cf != null ? Math.Abs(cf.InvestingCashFlow) : 0m);
+        decimal effectiveCapex = capex != 0 ? Math.Abs(capex) : cf != null && VerifiedFinancialData.Has(cf.Evidence, "CapitalExpenditure") ? Math.Abs(cf.CapitalExpenditure) : 0m;
         decimal fcf = cfo - effectiveCapex;
         if (cfo != 0)
         {

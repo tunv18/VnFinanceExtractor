@@ -6,11 +6,11 @@ public sealed record FinancialHealthAssessment(string Status, string Detail, int
 
 public static class FinancialHealthAnalyzer
 {
-    public static FinancialHealthAssessment Assess(MarketSummaryItem latest, MarketSummaryItem? previous = null)
+    public static FinancialHealthAssessment Assess(MarketSummaryItem latest, MarketSummaryItem? previous = null, IEnumerable<MarketSummaryItem>? history = null)
     {
         var m = VerifiedFinancialData.Snapshot(latest);
         var review = FinancialAnomalyAnalyzer.Analyze(m, previous);
-        var metrics = SectorFinancialAnalyzer.Evaluate(m, previous);
+        var metrics = SectorFinancialAnalyzer.Evaluate(m, previous, history);
         int verified = new[] { m.BalanceEvidence, m.IncomeEvidence, m.CashFlowEvidence }.Sum(e => e.Fields.Count(f => !e.UnverifiedFields.Contains(f)));
         int pending = new[] { m.BalanceEvidence, m.IncomeEvidence, m.CashFlowEvidence }.Sum(e => e.UnverifiedFields.Count);
         bool critical = new[] { "TotalAssets", "Liabilities", "Equity" }.All(f => VerifiedFinancialData.Has(m.BalanceEvidence, f))
@@ -21,10 +21,11 @@ public static class FinancialHealthAnalyzer
             && m.ShortTermAssets < m.ShortTermLiabilities)
             signals.Add("Tài sản ngắn hạn thấp hơn nợ ngắn hạn; cần xem kỳ hạn và chất lượng tài sản, không kết luận mất khả năng thanh toán chỉ từ tỷ lệ này.");
         var family = SectorFinancialAnalyzer.Family(m);
-        string[] required = family == FinancialReportingFamily.CreditInstitution ? ["BANK_NPL", "BANK_COVERAGE", "BANK_CAR"]
+        string[] required = family == FinancialReportingFamily.CreditInstitution ? ["BANK_NPL", "BANK_COVERAGE", "BANK_CAR", "BANK_NIM", "BANK_CIR", "BANK_COR"]
             : family == FinancialReportingFamily.Securities ? ["SEC_MARGIN", "SEC_FVTPL", "SEC_CAPITAL"]
-            : family == FinancialReportingFamily.Insurance ? ["INS_COMBINED", "INS_SOLVENCY"] : [];
-        bool sectorIncomplete = required.Any(key => !metrics.Any(metric => metric.Key == key && metric.Value.HasValue));
+            : family == FinancialReportingFamily.Insurance ? ["INS_COMBINED", "INS_SOLVENCY"] : family == FinancialReportingFamily.Corporate ? ["CORP_ROIC"] : [];
+        bool sectorIncomplete = required.Any(key => !metrics.Any(metric => metric.Key == key && metric.Value.HasValue))
+            || metrics.Any(metric => metric.Key == "BANK_CASA" && !metric.Value.HasValue);
         string status = review.Findings.Any(f => f.Severity == "Sai lệch cần đối chiếu") ? "Số liệu cần đối chiếu"
             : m.Equity < 0 ? "Vốn chủ sở hữu âm" : !critical ? "Chưa đủ dữ liệu xác minh"
             : family == FinancialReportingFamily.Unknown ? "Chưa xác định loại hình" : sectorIncomplete ? "Thiếu chỉ tiêu chuyên ngành" : signals.Count > 0 ? $"{signals.Count} tín hiệu cần theo dõi" : "Chưa thấy tín hiệu trong phần đã kiểm tra";

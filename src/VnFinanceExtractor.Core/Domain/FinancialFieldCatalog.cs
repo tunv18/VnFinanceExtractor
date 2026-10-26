@@ -10,7 +10,8 @@ public static class FinancialFieldCatalog
 
     public static IEnumerable<FinancialFieldDefinition> EditableFields(FinancialReportingFamily family)
     {
-        if (family == FinancialReportingFamily.Corporate) return Fields;
+        if (family == FinancialReportingFamily.Corporate) return Fields.Concat(SectorFinancialCatalog.Fields.Where(f => f.Family == family)
+            .Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label)));
         string[] common = ["TotalAssets", "TotalResources", "Liabilities", "Equity", "CashAndEquivalents", "ProfitBeforeTax", "ProfitAfterTax", "OperatingCashFlow", "InvestingCashFlow", "FinancingCashFlow", "NetCashFlow", "BeginningCash", "EndingCash"];
         return Fields.Where(f => common.Contains(f.Field)).Concat(SectorFinancialCatalog.Fields.Where(f => f.Family == family)
             .Select(f => new FinancialFieldDefinition(f.Key, f.Statement, "", f.Label)));

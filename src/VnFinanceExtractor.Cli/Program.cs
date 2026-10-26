@@ -685,79 +685,16 @@ async Task ConfigureStorageMenuAsync()
 
 async Task RunComprehensiveAnalysisCliAsync(string ticker, int year)
 {
-    AnsiConsole.Write(new Rule($"[bold yellow]HỆ THỐNG PHÂN TÍCH BÁO CÁO TÀI CHÍNH TOÀN DIỆN (VIC MODEL) - MÃ {ticker} ({year})[/]").RuleStyle("yellow"));
-
-    var bs = await client.GetBalanceSheetAsync(ticker, year);
-    var inc = await client.GetIncomeStatementAsync(ticker, year);
-    var cf = await client.GetCashFlowAsync(ticker, year);
-
-    if (bs == null || inc == null)
-    {
-        AnsiConsole.MarkupLine("[red]Không tìm thấy dữ liệu báo cáo tài chính cho mã này![/]");
-        return;
-    }
-
-    decimal marketPrice = ticker == "VIC" ? 92700m : 110000m;
-    decimal shares = ticker == "VIC" ? 3382430590m : 1270000000m;
-    decimal divPerShare = ticker == "VIC" ? 1500m : 2500m;
-    int employees = ticker == "VIC" ? 65325 : 48000;
-
-    var analysis = FinancialRatioCalculator.ComputeComprehensive(
-        bs, inc, cf,
-        marketPrice: marketPrice,
-        sharesOutstanding: shares,
-        dividendPerShare: divPerShare,
-        employees: employees
-    );
-
-    // 1. Khả năng thanh toán
-    var t1 = new Table().Border(TableBorder.Rounded).Title("[bold cyan]1. Khả Năng Thanh Toán (Liquidity)[/]");
-    t1.AddColumn("[bold]Chỉ Số Phân Tích[/]");
-    t1.AddColumn(new TableColumn("[bold]Giá Trị[/]").RightAligned());
-    t1.AddColumn("[bold]Ngưỡng An Toàn / Đánh Giá[/]");
-    t1.AddRow("Khả năng thanh toán ngắn hạn (Current Ratio)", $"{analysis.CurrentRatio:F2}x", analysis.CurrentRatio >= 1.5m ? "[green]An toàn (>= 1.5x)[/]" : "[yellow]Cần theo dõi (< 1.5x)[/]");
-    t1.AddRow("Khả năng thanh toán nhanh (Quick Ratio)", $"{analysis.QuickRatio:F2}x", analysis.QuickRatio >= 1.0m ? "[green]Tốt (>= 1.0x)[/]" : "[yellow]Thấp (< 1.0x)[/]");
-    t1.AddRow("Khả năng thanh toán bằng tiền (Cash Ratio)", $"{analysis.CashRatio:F2}x", "Tiền mặt & tương đương / Nợ NH");
-    t1.AddRow("Khả năng thanh toán lãi vay (ICR = EBIT/Lãi vay)", $"{analysis.InterestCoverageRatio:F2}x", analysis.InterestCoverageRatio >= 2.0m ? "[green]Rất an toàn (>= 2.0x)[/]" : "[red]Rủi ro (< 2.0x)[/]");
-    AnsiConsole.Write(t1);
-
-    // 2. Biên lợi nhuận
-    var t2 = new Table().Border(TableBorder.Rounded).Title("[bold green]2. Biên Lợi Nhuận (Profit Margins)[/]");
-    t2.AddColumn("[bold]Chỉ Số Phân Tích[/]");
-    t2.AddColumn(new TableColumn("[bold]Tỷ Lệ (%)[/]").RightAligned());
-    t2.AddColumn("[bold]Đánh Giá Chuẩn Mực[/]");
-    t2.AddRow("Biên Lợi Nhuận Gộp (Gross Margin)", $"{analysis.GrossMargin:F2}%", analysis.GrossMargin > 20 ? "[green]Biên gộp dày (> 20%)[/]" : "Trung bình");
-    t2.AddRow("Biên Lợi Nhuận Hoạt Động (Operating Margin)", $"{analysis.OperatingMargin:F2}%", "Hiệu quả vận hành cốt lõi");
-    t2.AddRow("Biên Lợi Nhuận Trước Thuế (Pre-Tax Margin)", $"{analysis.PreTaxMargin:F2}%", "Trước thuế TNDN");
-    t2.AddRow("Biên Lợi Nhuận Ròng (Net Margin)", $"{analysis.NetMargin:F2}%", analysis.NetMargin > 10 ? "[green]Xuất sắc (> 10%)[/]" : "Ổn định");
-    AnsiConsole.Write(t2);
-
-    // 3. Khả năng sinh lợi & DuPont
-    var t3 = new Table().Border(TableBorder.Rounded).Title("[bold magenta]3. Khả Năng Sinh Lợi & Mô Hình DuPont[/]");
-    t3.AddColumn("[bold]Yếu Tố / Chỉ Số[/]");
-    t3.AddColumn(new TableColumn("[bold]Giá Trị[/]").RightAligned());
-    t3.AddColumn("[bold]Ý Nghĩa Phân Tích[/]");
-    t3.AddRow("ROA (Lợi nhuận sau thuế / Tổng tài sản)", $"{analysis.ROA:F2}%", "Hiệu suất sinh lời trên toàn bộ tài sản");
-    t3.AddRow("ROE (Lợi nhuận sau thuế / Vốn CSH)", $"[bold green]{analysis.ROE:F2}%[/]", analysis.ROE > 15 ? "[green]Xuất sắc (> 15%)[/]" : "Bình thường");
-    t3.AddRow("ROCE (EBIT / Vốn dài hạn sử dụng)", $"{analysis.ROCE:F2}%", "Sinh lời trên vốn đầu tư dài hạn");
-    t3.AddRow("DuPont 1: Biên lợi nhuận ròng", $"{analysis.DuPontNetMargin:F2}%", "Đòn bẩy lợi nhuận thuần");
-    t3.AddRow("DuPont 2: Vòng quay tài sản", $"{analysis.DuPontAssetTurnover:F2} vòng", "Hiệu quả sử dụng tài sản");
-    t3.AddRow("DuPont 3: Đòn bẩy tài chính", $"{analysis.DuPontFinancialLeverage:F2}x", "Khuếch đại đòn bẩy tài chính");
-    t3.AddRow("[bold]DuPont ROE = Tích 3 nhân tố[/]", $"[bold green]{analysis.DuPontROE:F2}%[/]", "Khớp chính xác với mô hình chuẩn");
-    AnsiConsole.Write(t3);
-
-    // 4. Cơ cấu nợ & Dòng tiền
-    var t4 = new Table().Border(TableBorder.Rounded).Title("[bold yellow]4. Cơ Cấu Nợ & Dòng Tiền (Cash Flow Health)[/]");
-    t4.AddColumn("[bold]Chỉ Tiêu[/]");
-    t4.AddColumn(new TableColumn("[bold]Giá Trị[/]").RightAligned());
-    t4.AddColumn("[bold]Nhận Định[/]");
-    t4.AddRow("Tỷ lệ Nợ phải trả / Tổng tài sản", $"{analysis.DebtToAssets:F2}%", analysis.DebtToAssets < 60 ? "Mức nợ an toàn" : "Đòn bẩy tài sản cao");
-    t4.AddRow("Tỷ lệ Nợ phải trả / Vốn CSH (D/E)", $"{analysis.DebtToEquity:F2}x", "Tỷ lệ đòn bẩy tài chính");
-    t4.AddRow("Tỷ suất vốn hóa (Nợ dài hạn / Nguồn vốn dài hạn)", $"{analysis.CapitalizationRatio:F2}%", "Cơ cấu tài trợ dự án dài hạn");
-    t4.AddRow("Dòng tiền HĐKD / Doanh thu thuần (CFO/Revenue)", $"{analysis.CfoToRevenue:F2}x", "Chất lượng chuyển đổi tiền mặt");
-    t4.AddRow("Dòng tiền tự do / CFO (FCF/CFO)", $"{analysis.FcfToCfo:F2}x", "Thặng dư sau chi phí đầu tư CapEx");
-    t4.AddRow("Vòng quay TSCĐ", $"{analysis.FixedAssetTurnover:F2} vòng", "Hiệu suất khai thác tài sản cố định");
-    AnsiConsole.Write(t4);
+    var reports = await db.GetMarketSummaryItemsAsync(ticker: ticker);
+    // One verified calculation path for CLI, Desktop and the exported research brief; no hardcoded prices/shares/thresholds.
+    var selected = reports.Where(r => r.Year <= year).ToArray();
+    if (selected.Length == 0) { AnsiConsole.MarkupLine("[yellow]Chưa có BCTC cho mã/kỳ đã chọn.[/]"); return; }
+    string assumptionPath = Path.Combine(storage.ExtractedDirectory, "valuation", ticker + ".json");
+    ValuationAssumptions? assumptions = null;
+    try { if (File.Exists(assumptionPath)) assumptions = System.Text.Json.JsonSerializer.Deserialize<ValuationAssumptions>(await File.ReadAllTextAsync(assumptionPath)); }
+    catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { AnsiConsole.WriteLine("Không đọc được giả định: " + ex.Message); }
+    var brief = FinancialResearchBrief.Build(selected, "Tổng quan theo loại hình và chi phí vốn", "Đánh giá số liệu đã xác minh, kỳ tính, rủi ro và dữ liệu còn thiếu", assumptions);
+    AnsiConsole.Write(new Text(brief.LocalReport)); AnsiConsole.WriteLine();
 }
 
 async Task ProcessExportAsync()
@@ -776,7 +713,7 @@ async Task ProcessExportAsync()
     await DataExporter.ExportTickerWorkbookAsync(ticker, year, bs, inc, cf, null, null, audit, tickerExcelPath);
 
     AnsiConsole.MarkupLine($"[bold green]✔ Đã xuất DUY NHẤT 1 file BCTC Excel hoàn chỉnh tại:[/] [yellow]{tickerExcelPath}[/]");
-    AnsiConsole.MarkupLine("[grey]  -> Gồm 4 sheets chuẩn: 'Cân Đối Kế Toán', 'Kết Quả Kinh Doanh', 'Lưu Chuyển Tiền Tệ', 'Ý Kiến Kiểm Toán'.[/]");
+    AnsiConsole.MarkupLine("[grey]  -> Gồm ba bảng nguồn, ý kiến kiểm toán, chỉ số tài chính và chỉ tiêu theo loại hình.[/]");
     AnsiConsole.MarkupLine("[grey]  -> Cột chuẩn: Chỉ tiêu | Mã số | Thuyết minh | Số cuối kỳ | Số đầu năm.[/]");
 }
 

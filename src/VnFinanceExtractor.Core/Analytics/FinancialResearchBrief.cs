@@ -13,9 +13,9 @@ public static class FinancialResearchBrief
         if (reports.Length == 0) return new("", "", workflow, "Chưa có BCTC để phân tích. Cập nhật dữ liệu của mã đang chọn trước.", "{}");
         var latest = reports[0];
         var previous = reports.FirstOrDefault(x => x.Year == latest.Year - 1 && x.Quarter == latest.Quarter);
-        var health = FinancialHealthAnalyzer.Assess(latest, previous);
+        var health = FinancialHealthAnalyzer.Assess(latest, previous, reports);
         var review = FinancialAnomalyAnalyzer.Analyze(latest, previous);
-        var metrics = SectorFinancialAnalyzer.Evaluate(latest, previous);
+        var metrics = SectorFinancialAnalyzer.Evaluate(latest, previous, reports);
         var value = EnterpriseValuation.Calculate(latest, valuation);
         var evidencePeriods = reports.Take(4).Concat(previous == null ? [] : new[] { previous })
             .Concat(reports.Where(x => x.Quarter == 0).Take(2)).Distinct().Take(7).ToArray();
@@ -33,7 +33,10 @@ public static class FinancialResearchBrief
                     Value = amount, Unit = field.Field == "BasicEarningsPerShare" ? "VNĐ/CP" : evidence.Unit, UnitMultiplier = field.Field == "BasicEarningsPerShare" ? 1m : evidence.UnitMultiplier, evidence.Scope, evidence.PeriodBasis, SourceCode = code, Page = row?.SourcePage, Line = row?.SourceLineNumber, Source = source });
             }
         var bundle = new { Latest = new { latest.Ticker, latest.PeriodLabel, Family = SectorFinancialAnalyzer.ProfileLabel(latest), latest.ReportScope },
-            Facts = facts, Health = health, Checks = review, SectorMetrics = metrics, Valuation = value, Assumptions = valuation,
+            Facts = facts, Health = health, Checks = review, SectorMetrics = metrics, Valuation = value, Assumptions = valuation == null ? null : new { valuation.InputSources, valuation.ValuationDate, valuation.DiscountMethod, valuation.ForecastYears,
+                valuation.FinancialMethod, valuation.SustainableRoe, valuation.InitialForecastRoe, valuation.ForecastBookGrowth, valuation.TerminalGrowth,
+                valuation.FcffMethod, valuation.ForecastGrowth, valuation.ExplicitFcffForecastBillions, valuation.CommonSharesMillions,
+                PriceSource = valuation.PriceHistory?.Source, PriceSha256 = valuation.PriceHistory?.SourceSha256, PriceCount = valuation.PriceHistory?.Prices.Count },
             Limits = "Chỉ facts đã xác minh; không có số OCR/nguồn bảng còn chờ xác minh. Thiếu consensus, thị giá, guidance hoặc dữ liệu đồng ngành thì không kết luận beat/miss, đắt/rẻ hay xếp hạng. Không thay LNST mẹ bằng LNST toàn doanh nghiệp. Không thường niên hóa quý tùy tiện." };
         string reportText = $"{latest.Ticker} · {latest.PeriodLabel}\n{workflow}\nCâu hỏi: {question}\n\n{health.Status}\n{health.Detail}\n\nĐịnh giá\n{value.Model}: {(value.PriceVnd.HasValue ? value.PriceVnd.Value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " VNĐ/CP" : value.Status)}\n{value.Formula}\n"
             + string.Join("\n", value.Missing.Select(x => "• " + x))

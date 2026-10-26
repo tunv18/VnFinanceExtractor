@@ -4,7 +4,7 @@ using VnFinanceExtractor.Core.Domain;
 
 namespace VnFinanceExtractor.Core.Analytics;
 
-public sealed class FinancialChatContext(MarketSummaryItem? report, FinancialDocument? document)
+public sealed class FinancialChatContext(MarketSummaryItem? report, FinancialDocument? document, IEnumerable<MarketSummaryItem>? history = null, ValuationAssumptions? valuation = null)
 {
     public string Title => document != null ? $"{document.Ticker} · {new ReportPeriod(document.Year, document.Quarter).Label} · {document.Scope} · {Path.GetFileName(document.SourceFile)}"
         : report != null ? $"Trợ lý VnFinance · {report.Ticker} · {report.PeriodLabel}" : "Trợ lý VnFinance";
@@ -22,6 +22,15 @@ public sealed class FinancialChatContext(MarketSummaryItem? report, FinancialDoc
                 var proof = VerifiedFinancialData.Evidence(m, definition.Statement);
                 var value = (decimal?)typeof(MarketSummaryItem).GetProperty(definition.Field)!.GetValue(m);
                 if (value.HasValue && proof.UnitMultiplier > 0) output.AppendLine($"[F:{definition.Field}] {definition.Label}={value.Value.ToString(CultureInfo.InvariantCulture)} {proof.Unit}; {proof.Scope}; {proof.PeriodBasis}.");
+            }
+            var prior = history?.FirstOrDefault(p => p.Ticker == m.Ticker && p.Year == m.Year - 1 && p.Quarter == m.Quarter);
+            foreach (var metric in SectorFinancialAnalyzer.Evaluate(m, prior, history))
+                output.AppendLine($"[F:{metric.Key}] {metric.Label}: {(metric.Value.HasValue ? (metric.Value.Value * (metric.Unit == "%" ? 100 : 1)).ToString(CultureInfo.InvariantCulture) + " " + metric.Unit : "Chưa tính: " + metric.Missing)}. Công thức: {metric.Formula}. {metric.RuleBasis}");
+            if (valuation != null)
+            {
+                var value = EnterpriseValuation.Calculate(m, valuation);
+                output.AppendLine($"[F:VALUATION] {value.Model}; giá theo giả định={value.PriceVnd?.ToString(CultureInfo.InvariantCulture) ?? "chưa có"} VNĐ/CP; {value.Status}. {value.Formula}. Thiếu: {string.Join("; ", value.Missing)}.");
+                if (value.CapitalCost != null) output.AppendLine($"[F:CAPM] Beta={value.CapitalCost.Beta.Beta}; {value.CapitalCost.Beta.Observations} quan sát; {value.CapitalCost.Beta.Method}; Ke={value.CapitalCost.Ke}; WACC={value.CapitalCost.Wacc} (tỷ lệ dạng phân số). Nguồn giá: {valuation.PriceHistory?.Source}. Giả định: {valuation.InputSources}");
             }
             var review = FinancialAnomalyAnalyzer.Analyze(m);
             output.AppendLine("Phép kiểm tra tại máy: " + review.Summary);
