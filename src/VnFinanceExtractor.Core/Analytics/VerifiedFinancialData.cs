@@ -14,6 +14,7 @@ public static class VerifiedFinancialData
 
     public static bool Has(StatementEvidence evidence, string field)
         => evidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)
+           || evidence.ExtractionVersion is "structured-v1" or "manual-v1"
            || (evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field));
 
     public static MarketSummaryItem Snapshot(MarketSummaryItem input)

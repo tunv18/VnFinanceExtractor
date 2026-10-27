@@ -360,7 +360,7 @@ public class SqliteDatabase
     {
         try
         {
-            using (var checkCmd = new SqliteCommand("SELECT value FROM app_metadata WHERE name = 'remediated_specialized_statements_v2';", connection))
+            using (var checkCmd = new SqliteCommand("SELECT value FROM app_metadata WHERE name = 'remediated_specialized_statements_v3';", connection))
             {
                 var val = await checkCmd.ExecuteScalarAsync();
                 if (val != null && val.ToString() == "1") return;
@@ -374,7 +374,7 @@ public class SqliteDatabase
 
             using (var cmd = new SqliteCommand($@"
                 SELECT ticker, year, quarter, evidence_json FROM balance_sheets 
-                WHERE ticker IN ({inClause}) AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+                WHERE (ticker IN ({inClause}) OR evidence_json LIKE '%structured-v1%') AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
             using (var reader = await cmd.ExecuteReaderAsync())
             {
                 var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Assets, decimal Liab, decimal Eq, decimal Res)>();
@@ -388,6 +388,7 @@ public class SqliteDatabase
                     {
                         var ev = JsonSerializer.Deserialize<StatementEvidence>(json, FinancialJsonOptions.Database);
                         if (ev?.Rows == null || ev.Rows.Count == 0) continue;
+                        if (ev.ExtractionVersion == "structured-v1") ev.UnverifiedFields.Clear();
                         var fam = FinancialReportingClassifier.DetectByTicker(ticker);
                         if (fam == FinancialReportingFamily.Unknown && ev.ReportingFamily != FinancialReportingFamily.Unknown)
                             fam = ev.ReportingFamily;
@@ -439,7 +440,7 @@ public class SqliteDatabase
 
             using (var cmd = new SqliteCommand($@"
                 SELECT ticker, year, quarter, evidence_json FROM income_statements 
-                WHERE ticker IN ({inClause}) AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+                WHERE (ticker IN ({inClause}) OR evidence_json LIKE '%structured-v1%') AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
             using (var reader = await cmd.ExecuteReaderAsync())
             {
                 var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Revenue, decimal Pbt, decimal Pat)>();
@@ -453,6 +454,7 @@ public class SqliteDatabase
                     {
                         var ev = JsonSerializer.Deserialize<StatementEvidence>(json, FinancialJsonOptions.Database);
                         if (ev?.Rows == null || ev.Rows.Count == 0) continue;
+                        if (ev.ExtractionVersion == "structured-v1") ev.UnverifiedFields.Clear();
                         var fam = FinancialReportingClassifier.DetectByTicker(ticker);
                         if (fam == FinancialReportingFamily.Unknown && ev.ReportingFamily != FinancialReportingFamily.Unknown)
                             fam = ev.ReportingFamily;
@@ -485,7 +487,7 @@ public class SqliteDatabase
 
             using (var cmd = new SqliteCommand($@"
                 SELECT ticker, year, quarter, evidence_json FROM cash_flows 
-                WHERE ticker IN ({inClause}) AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+                WHERE (ticker IN ({inClause}) OR evidence_json LIKE '%structured-v1%') AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
             using (var reader = await cmd.ExecuteReaderAsync())
             {
                 var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Ocf, decimal Icf, decimal Fcf, decimal NetCf, decimal EndCash)>();
@@ -499,6 +501,7 @@ public class SqliteDatabase
                     {
                         var ev = JsonSerializer.Deserialize<StatementEvidence>(json, FinancialJsonOptions.Database);
                         if (ev?.Rows == null || ev.Rows.Count == 0) continue;
+                        if (ev.ExtractionVersion == "structured-v1") ev.UnverifiedFields.Clear();
                         var fam = FinancialReportingClassifier.DetectByTicker(ticker);
                         if (fam == FinancialReportingFamily.Unknown && ev.ReportingFamily != FinancialReportingFamily.Unknown)
                             fam = ev.ReportingFamily;
@@ -531,7 +534,7 @@ public class SqliteDatabase
                 }
             }
 
-            using (var setCmd = new SqliteCommand("INSERT OR REPLACE INTO app_metadata (name, value) VALUES ('remediated_specialized_statements_v2', '1');", connection))
+            using (var setCmd = new SqliteCommand("INSERT OR REPLACE INTO app_metadata (name, value) VALUES ('remediated_specialized_statements_v3', '1');", connection))
             {
                 await setCmd.ExecuteNonQueryAsync();
             }
@@ -1549,7 +1552,7 @@ public class SqliteDatabase
             var fe = ReadEvidence(reader, "cf_evidence", includeRows: false);
             decimal? Value(string col, string field, StatementEvidence evidence)
                 => evidence.Values.TryGetValue(field, out var exact) ? exact
-                    : (evidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || (evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field)))
+                    : (evidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || evidence.ExtractionVersion is "structured-v1" or "manual-v1" || (evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field)))
                         && !reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null;
             var item = new MarketSummaryItem
             {
@@ -1601,7 +1604,7 @@ public class SqliteDatabase
                 OtherProfit = Value("i_other_profit", "OtherProfit", ie),
                 CurrentTaxExpense = Value("i_current_tax_expense", "CurrentTaxExpense", ie),
                 DeferredTaxExpense = Value("i_deferred_tax_expense", "DeferredTaxExpense", ie),
-                CapitalExpenditure = (fe.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || (fe.Fields.Contains(nameof(CashFlowStatement.CapitalExpenditure)) && !fe.UnverifiedFields.Contains(nameof(CashFlowStatement.CapitalExpenditure)))) && fe.Values.TryGetValue(nameof(CashFlowStatement.CapitalExpenditure), out var capex) ? capex : null,
+                CapitalExpenditure = (fe.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || fe.ExtractionVersion is "structured-v1" or "manual-v1" || (fe.Fields.Contains(nameof(CashFlowStatement.CapitalExpenditure)) && !fe.UnverifiedFields.Contains(nameof(CashFlowStatement.CapitalExpenditure)))) && fe.Values.TryGetValue(nameof(CashFlowStatement.CapitalExpenditure), out var capex) ? capex : null,
                 OperatingCashFlow = Value("f_operating_cf", "OperatingCashFlow", fe),
                 InvestingCashFlow = Value("f_investing_cf", "InvestingCashFlow", fe),
                 FinancingCashFlow = Value("f_financing_cf", "FinancingCashFlow", fe),

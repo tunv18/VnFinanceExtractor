@@ -13,7 +13,7 @@ public static class FinancialHealthAnalyzer
         var metrics = SectorFinancialAnalyzer.Evaluate(m, previous, history);
         int verified = new[] { m.BalanceEvidence, m.IncomeEvidence, m.CashFlowEvidence }.Sum(e => e.Fields.Count(f => !e.UnverifiedFields.Contains(f)));
         int pending = new[] { m.BalanceEvidence, m.IncomeEvidence, m.CashFlowEvidence }.Sum(e => e.UnverifiedFields.Count);
-        bool isCafef = m.BalanceEvidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase);
+        bool isCafef = m.BalanceEvidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || m.BalanceEvidence.ExtractionVersion is "structured-v1";
         bool critical = isCafef
             ? (m.TotalAssets.HasValue && m.TotalAssets > 0)
             : new[] { "TotalAssets", "Liabilities", "Equity" }.All(f => VerifiedFinancialData.Has(m.BalanceEvidence, f))

@@ -20,14 +20,15 @@ public static class FinancialReportingClassifier
     {
         "ACB", "BID", "CTG", "HDB", "MBB", "MSB", "OCB", "SHB", "STB", "TCB",
         "TPB", "VCB", "VIB", "VPB", "EIB", "LPB", "SSB", "NAB", "BVB", "VBB",
-        "KLB", "PGB", "BAB", "NVB", "SGB", "ABB"
+        "KLB", "PGB", "BAB", "NVB", "SGB", "ABB", "EVF"
     };
 
     public static readonly HashSet<string> SecuritiesTickers = new(StringComparer.OrdinalIgnoreCase)
     {
         "AGR", "SSI", "VND", "VCI", "HCM", "SHS", "MBS", "BSI", "CTS", "FTS",
         "VIX", "ORS", "TVS", "APG", "BVS", "EVS", "PSI", "VDS", "WSS", "APS",
-        "IVS", "HBS", "ABW", "DSC", "TCI", "SBS", "VIG", "AAS", "BMS", "CSI"
+        "IVS", "HBS", "ABW", "DSC", "TCI", "SBS", "VIG", "AAS", "BMS", "CSI",
+        "VCK", "DSE"
     };
 
     public static readonly HashSet<string> InsuranceTickers = new(StringComparer.OrdinalIgnoreCase)

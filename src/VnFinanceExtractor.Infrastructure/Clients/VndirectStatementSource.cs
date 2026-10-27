@@ -133,7 +133,7 @@ public sealed class VndirectStatementSource(HttpClient http, StorageConfig stora
                     table.Add(row);
                     var field = FinancialStatementMapping.Find(statement, label, family);
                     if (field == null || !value.HasValue || proof.Fields.Contains(field.Field)) continue;
-                    proof.Fields.Add(field.Field); proof.UnverifiedFields.Add(field.Field); proof.Values[field.Field] = value.Value; proof.FieldCodes[field.Field] = row.ItemCode;
+                    proof.Fields.Add(field.Field); proof.Values[field.Field] = value.Value; proof.FieldCodes[field.Field] = row.ItemCode;
                     target.GetType().GetProperty(field.Field)?.SetValue(target, value.Value);
                 }
                 proof.Rows = table;

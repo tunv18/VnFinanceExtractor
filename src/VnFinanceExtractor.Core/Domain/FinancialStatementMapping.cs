@@ -36,7 +36,7 @@ public static class FinancialStatementMapping
     private static readonly Dictionary<FinancialReportingFamily, string[]> RevenueAliases = new()
     {
         [FinancialReportingFamily.Corporate] = ["Doanh thu thuần", "Doanh thu thuần về bán hàng và cung cấp dịch vụ", "Doanh thu thuần bán hàng và cung cấp dịch vụ", "Doanh thu bán hàng và cung cấp dịch vụ"],
-        [FinancialReportingFamily.Securities] = ["Doanh thu hoạt động", "Cộng doanh thu hoạt động", "Tổng doanh thu hoạt động"],
+        [FinancialReportingFamily.Securities] = ["Doanh thu hoạt động", "Cộng doanh thu hoạt động", "Tổng doanh thu hoạt động", "Tổng doanh thu hoạt động kinh doanh", "Doanh thu hoạt động kinh doanh", "Doanh thu thuần"],
         [FinancialReportingFamily.CreditInstitution] = ["Tổng thu nhập hoạt động", "Thu nhập hoạt động"],
         [FinancialReportingFamily.Insurance] = ["Doanh thu thuần hoạt động kinh doanh bảo hiểm", "Doanh thu phí bảo hiểm thuần", "Doanh thu hoạt động kinh doanh bảo hiểm"]
     };
