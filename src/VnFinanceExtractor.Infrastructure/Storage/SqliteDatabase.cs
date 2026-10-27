@@ -360,9 +360,21 @@ public class SqliteDatabase
     {
         try
         {
-            using (var cmd = new SqliteCommand(@"
+            using (var checkCmd = new SqliteCommand("SELECT value FROM app_metadata WHERE name = 'remediated_specialized_statements_v2';", connection))
+            {
+                var val = await checkCmd.ExecuteScalarAsync();
+                if (val != null && val.ToString() == "1") return;
+            }
+
+            var specializedTickers = FinancialReportingClassifier.BankTickers
+                .Concat(FinancialReportingClassifier.SecuritiesTickers)
+                .Concat(FinancialReportingClassifier.InsuranceTickers)
+                .Select(t => $"'{t}'");
+            string inClause = string.Join(",", specializedTickers);
+
+            using (var cmd = new SqliteCommand($@"
                 SELECT ticker, year, quarter, evidence_json FROM balance_sheets 
-                WHERE evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+                WHERE ticker IN ({inClause}) AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
             using (var reader = await cmd.ExecuteReaderAsync())
             {
                 var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Assets, decimal Liab, decimal Eq, decimal Res)>();
@@ -425,9 +437,9 @@ public class SqliteDatabase
                 }
             }
 
-            using (var cmd = new SqliteCommand(@"
+            using (var cmd = new SqliteCommand($@"
                 SELECT ticker, year, quarter, evidence_json FROM income_statements 
-                WHERE evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+                WHERE ticker IN ({inClause}) AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
             using (var reader = await cmd.ExecuteReaderAsync())
             {
                 var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Revenue, decimal Pbt, decimal Pat)>();
@@ -471,9 +483,9 @@ public class SqliteDatabase
                 }
             }
 
-            using (var cmd = new SqliteCommand(@"
+            using (var cmd = new SqliteCommand($@"
                 SELECT ticker, year, quarter, evidence_json FROM cash_flows 
-                WHERE evidence_json IS NOT NULL AND evidence_json <> '';", connection))
+                WHERE ticker IN ({inClause}) AND evidence_json IS NOT NULL AND evidence_json <> '';", connection))
             using (var reader = await cmd.ExecuteReaderAsync())
             {
                 var updates = new List<(string Ticker, int Year, int Quarter, StatementEvidence Evidence, decimal Ocf, decimal Icf, decimal Fcf, decimal NetCf, decimal EndCash)>();
@@ -517,6 +529,11 @@ public class SqliteDatabase
                     upCmd.Parameters.AddWithValue("$quarter", u.Quarter);
                     await upCmd.ExecuteNonQueryAsync();
                 }
+            }
+
+            using (var setCmd = new SqliteCommand("INSERT OR REPLACE INTO app_metadata (name, value) VALUES ('remediated_specialized_statements_v2', '1');", connection))
+            {
+                await setCmd.ExecuteNonQueryAsync();
             }
         }
         catch { }
