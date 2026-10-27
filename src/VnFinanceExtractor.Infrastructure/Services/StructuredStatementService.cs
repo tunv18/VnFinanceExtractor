@@ -70,18 +70,16 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
         if (incoming.Rows.Count == 0 || !incoming.Rows.Any(r => r.CurrentPeriod.HasValue)) return false;
         if (existing == null) return true;
         // Confirmed/manual data remains authoritative, even if its raw source table is empty.
-        if (existing.SupplementarySources.Count > 0) return false;
         if (existing.Rows.Any(r => r.ConfirmedValue.HasValue || r.SourceText.StartsWith("MANUAL:", StringComparison.Ordinal))) return false;
+        if (existing.SupplementarySources.Values.Any(v => v.Contains("Manual", StringComparison.OrdinalIgnoreCase) || v.Contains("Thủ công", StringComparison.OrdinalIgnoreCase))) return false;
         if (incoming.ExtractionVersion is "cafef-v2" or "cafef-v3" && (existing.ExtractionVersion.StartsWith("pdf-", StringComparison.Ordinal) || existing.ExtractionVersion == "legacy"))
             return existing.Scope != "Hợp nhất" || incoming.Scope == "Hợp nhất";
-        if (existing.Fields.Any(f => !existing.UnverifiedFields.Contains(f))) return false;
         if (existing.Rows.Count == 0 || existing.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)) return true;
+        if (existing.Fields.Any(f => !existing.UnverifiedFields.Contains(f))) return false;
         if (existing.ExtractionVersion is not ("structured-v1" or "cafef-v1" or "cafef-v2" or "cafef-v3") && !existing.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase)) return false;
         if (existing.Scope is "Hợp nhất" or "Riêng lẻ" && incoming.Scope != existing.Scope) return false;
         if (existing.ReportingFamily != FinancialReportingFamily.Unknown && incoming.ReportingFamily != existing.ReportingFamily
-
             && !(existing.ReportingFamily == FinancialReportingFamily.Corporate && FinancialReportingClassifier.IsSpecialized(incoming.ReportingFamily)))
-
             return false;
         if (existing.UnitMultiplier > 0 && incoming.UnitMultiplier != existing.UnitMultiplier) return false;
         if (existing.PeriodBasis != "Chưa xác minh" && incoming.PeriodBasis != existing.PeriodBasis

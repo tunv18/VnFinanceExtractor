@@ -7,8 +7,15 @@ public sealed record StatementSeriesLine(StatementRowIdentity Identity, BctcStan
 /// <summary>One shared row/column join for the table viewer and Excel. Never joins on row position or a legal-form code alone.</summary>
 public static class StatementSeriesMapping
 {
-    public static StatementRowIdentity Identity(BctcStandardRow row, StatementEvidence proof) => new(
-        proof.ReportingFamily, row.ReportType.Trim().ToUpperInvariant(), row.ItemCode.Trim(),
+    public static string NormalizeItemCode(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return "";
+        string trimmed = code.Trim();
+        return int.TryParse(trimmed, out int n) ? n.ToString() : trimmed;
+    }
+
+    public static StatementRowIdentity Identity(BctcStandardRow row, StatementEvidence proof, FinancialReportingFamily? overrideFamily = null) => new(
+        overrideFamily ?? proof.ReportingFamily, row.ReportType.Trim().ToUpperInvariant(), NormalizeItemCode(row.ItemCode),
         FinancialStatementMapping.NormalizeLabel(row.ItemName)
             + (row.ItemName.StartsWith("Chỉ tiêu nguồn chưa có nhãn", StringComparison.Ordinal)
                 ? " | Chưa rõ nghĩa tại " + string.Join(" | ", proof.SourceColumnHeaders) + " | " + proof.SourcePath : ""));
@@ -36,10 +43,17 @@ public static class StatementSeriesMapping
         var selected = reports.Where(r => periods.Contains(periodOf(r))).OrderByDescending(r => periodOf(r)).ToArray();
         var columns = selected.GroupBy(periodOf).ToDictionary(g => g.Key, g => g.ToArray());
         var indexes = selected.Select(r => (Report: r, Rows: rowsOf(r), Proof: proofOf(r))).ToArray();
+
+        var specializedFamily = selected.Select(proofOf).Select(p => p.ReportingFamily)
+            .FirstOrDefault(FinancialReportingClassifier.IsSpecialized);
+        var unifiedFamily = specializedFamily != FinancialReportingFamily.Unknown
+            ? specializedFamily
+            : selected.Select(proofOf).Select(p => p.ReportingFamily).FirstOrDefault(f => f != FinancialReportingFamily.Unknown);
+
         var byPeriod = indexes.GroupBy(x => periodOf(x.Report)).ToDictionary(g => g.Key,
             g => g.SelectMany(x => x.Rows.Select(row => (Row: row, Proof: x.Proof)))
-                .GroupBy(x => Identity(x.Row, x.Proof)).ToDictionary(x => x.Key, x => x.ToArray()));
-        var templates = indexes.SelectMany(x => x.Rows.Select(row => (Row: row, Key: Identity(row, x.Proof))))
+                .GroupBy(x => Identity(x.Row, x.Proof, unifiedFamily)).ToDictionary(x => x.Key, x => x.ToArray()));
+        var templates = indexes.SelectMany(x => x.Rows.Select(row => (Row: row, Key: Identity(row, x.Proof, unifiedFamily))))
             .DistinctBy(x => x.Key);
         return templates.Select(template =>
         {
@@ -48,7 +62,19 @@ public static class StatementSeriesMapping
             {
                 if (!columns.TryGetValue(period, out var column)) cells[period] = new(null, "Chưa có bảng tại kỳ này");
                 else if (column.Length != 1) cells[period] = new(null, "Trùng báo cáo cùng kỳ; chưa chọn phạm vi/phiên bản");
-                else if (!byPeriod[period].TryGetValue(template.Key, out var matches)) cells[period] = new(null, "Kỳ này không có dòng nguồn tương ứng");
+                else if (!byPeriod[period].TryGetValue(template.Key, out var matches))
+                {
+                    var labelMatches = byPeriod[period].Values.SelectMany(v => v)
+                        .Where(x => string.Equals(FinancialStatementMapping.NormalizeLabel(x.Row.ItemName),
+                                                 FinancialStatementMapping.NormalizeLabel(template.Row.ItemName),
+                                                 StringComparison.OrdinalIgnoreCase)
+                                 && string.Equals(x.Row.ReportType, template.Row.ReportType, StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
+                    if (labelMatches.Length == 1)
+                        cells[period] = ReadCell(labelMatches[0].Row, labelMatches[0].Proof);
+                    else
+                        cells[period] = new(null, "Kỳ này không có dòng nguồn tương ứng");
+                }
                 else cells[period] = matches.Length == 1 ? ReadCell(matches[0].Row, matches[0].Proof)
                     : new(null, "Trùng mã và nhãn chỉ tiêu; giữ các dòng gốc, không tự chọn hay cộng số");
             }

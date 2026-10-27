@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Clients;
+using VnFinanceExtractor.Infrastructure.Exporters;
 using VnFinanceExtractor.Infrastructure.Storage;
 using Xunit;
 
@@ -70,6 +71,35 @@ public class SpecializedReportingTests
             Assert.True(latest.Equity > 0, $"{ticker} Equity should be > 0 but was {latest.Equity}");
             Assert.True(latest.NetRevenue > 0, $"{ticker} NetRevenue should be > 0 but was {latest.NetRevenue}");
             Assert.NotNull(latest.ProfitAfterTax);
+        }
+    }
+
+    [Fact]
+    public async Task Export_Series_Workbooks_For_AGR_And_Specialized_Tickers()
+    {
+        string dbPath = @"E:\VnFinanceExtractor\data\extracted\vnfinance_data.db";
+        if (!File.Exists(dbPath)) return;
+
+        var db = new SqliteDatabase(dbPath);
+        await db.InitializeSchemaAsync();
+
+        var storage = StorageConfig.Default;
+        string[] specialized = ["AGR", "ACB", "APG", "HCM", "HDB"];
+        foreach (var ticker in specialized)
+        {
+            var batch = await db.GetReportBatchAsync(ticker, pdfOnly: false);
+            if (batch.BalanceSheets.Count == 0 && batch.IncomeStatements.Count == 0) continue;
+
+            string quyPath = Path.Combine(storage.ExtractedQuarterlyDirectory, $"{ticker}_BCTC_TheoQuy.xlsx");
+            string namPath = Path.Combine(storage.ExtractedAnnualDirectory, $"{ticker}_BCTC_TheoNam.xlsx");
+            string toanBoKyPath = storage.GetTickerAllPeriodsWorkbookPath(ticker);
+
+            await DataExporter.ExportQuarterlySeriesWorkbookAsync(ticker, batch, quyPath);
+            await DataExporter.ExportAnnualSeriesWorkbookAsync(ticker, batch, namPath);
+            await DataExporter.ExportPeriodSeriesWorkbookAsync(ticker, batch, toanBoKyPath);
+
+            Assert.True(File.Exists(quyPath));
+            Assert.True(File.Exists(namPath));
         }
     }
 }
