@@ -113,8 +113,9 @@ public partial class MainWindow : Window
             InitializeResearchYears();
             ConfigureModuleTabs();
             await LoadAcquisitionReportAsync();
-            RefreshStorageSizeInfo();
+            _ = Task.Run(RefreshStorageSizeInfo);
             _ = LoadDigitalizedTickersSummaryAsync();
+            _ = Task.Run(RefreshLateFilingsAsync);
             CheckAndAutoResumeDownload();
 
             if (_tickers.Count > 0)
@@ -958,7 +959,6 @@ public partial class MainWindow : Window
             PopulatePeriodCombo(_currentBatch);
             UpdateKpiCards(_currentBatch);
             PopulatePeriodGrid(_currentBatch);
-            await RefreshLateFilingsAsync();
             if (version != _loadVersion) return;
             PopulateRatios(_currentBatch, quarterly: RadRatioQuarter.IsChecked == true);
             var periodWithData = _currentSummaryRows.OrderByDescending(r => new ReportPeriod(r.Year, r.Quarter).SortKey)
@@ -1536,6 +1536,9 @@ public partial class MainWindow : Window
         string scope)
     {
         var output = new List<DigitalizedTickerSummary>();
+        var existingExcels = Directory.Exists(_storage.ExtractedDirectory)
+            ? Directory.EnumerateFiles(_storage.ExtractedDirectory, "*.xlsx").Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : [];
         int idx = 1;
         foreach (var g in groups)
         {
@@ -1613,7 +1616,7 @@ public partial class MainWindow : Window
                 Roa = roa,
                 NetMargin = netMargin,
                 DebtToEquity = debtToEquity,
-                HasExcel = File.Exists(excelPath),
+                HasExcel = existingExcels.Contains(Path.GetFileName(excelPath)),
                 HasQuyExcel = g.Any(x => x.Quarter > 0),
                 HasNamExcel = g.Any(x => x.Quarter == 0),
                 QuyExcelPath = quyFile,
@@ -1632,7 +1635,7 @@ public partial class MainWindow : Window
         {
             var (all, q, y) = await Task.Run(async () =>
             {
-                var items = await _database.GetMarketSummaryItemsAsync(pdfOnly: false);
+                var items = await _database.GetMarketSummaryItemsAsync(pdfOnly: false, includeEvidence: false);
                 var metaCompanies = SymbolUniverse.ToCompanies(tickers, _storage).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
 
                 var known = items.Select(x => x.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -2429,8 +2432,8 @@ public partial class MainWindow : Window
             string existing = File.ReadAllText(LogFilePath, System.Text.Encoding.UTF8);
             if (string.IsNullOrWhiteSpace(existing)) return;
             // Chỉ lấy 400 KB cuối để UI không bị chậm khi file log lớn
-            if (existing.Length > 400_000)
-                existing = "[...log cũ lược bỏ trên UI — xem file đầy đủ tại: " + LogFilePath + "]\n" + existing[^400_000..];
+            if (existing.Length > 40_000)
+                existing = "[...log cũ lược bỏ trên UI — xem file đầy đủ tại: " + LogFilePath + "]\n" + existing[^40_000..];
             TxtLogs.Text = existing;
             TxtLogs.ScrollToEnd();
         }

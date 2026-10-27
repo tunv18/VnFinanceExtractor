@@ -1465,16 +1465,19 @@ public class SqliteDatabase
         return await command.ExecuteScalarAsync(ct) is string json ? JsonSerializer.Deserialize<FinancialDocument>(json) : null;
     }
 
-    public async Task<List<MarketSummaryItem>> GetMarketSummaryItemsAsync(int? year = null, string? ticker = null, bool pdfOnly = true)
+    public async Task<List<MarketSummaryItem>> GetMarketSummaryItemsAsync(int? year = null, string? ticker = null, bool pdfOnly = true, bool includeEvidence = true)
     {
         using var connection = await CreateOpenConnectionAsync();
-        string sql = @"
+        string evCols = includeEvidence
+            ? "b.evidence_json AS bs_evidence, i.evidence_json AS is_evidence, f.evidence_json AS cf_evidence,"
+            : "NULL AS bs_evidence, NULL AS is_evidence, NULL AS cf_evidence,";
+        string sql = $@"
             SELECT p.ticker, p.year, p.quarter,
                 COALESCE(c.name, p.ticker) AS company_name,
                 COALESCE(c.exchange, 'Chưa xác minh') AS exchange,
                 COALESCE(c.sub_industry, 'Chưa xác minh') AS industry,
                 b.source_file AS bs_source, i.source_file AS is_source, f.source_file AS cf_source,
-                COALESCE(b.updated_at,i.updated_at,f.updated_at,'') AS updated_at, b.evidence_json AS bs_evidence, i.evidence_json AS is_evidence, f.evidence_json AS cf_evidence,
+                COALESCE(b.updated_at,i.updated_at,f.updated_at,'') AS updated_at, {evCols}
                 COALESCE(op.audit_firm, 'Chưa xác định') AS audit_firm,
                 COALESCE(op.opinion_title, 'Chưa xác định') AS opinion,
                 b.short_term_assets AS b_short_term_assets,
@@ -1547,11 +1550,12 @@ public class SqliteDatabase
         while (await reader.ReadAsync())
         {
             string Text(string col) => reader.IsDBNull(reader.GetOrdinal(col)) ? "" : reader.GetString(reader.GetOrdinal(col));
-            var be = ReadEvidence(reader, "bs_evidence", includeRows: false);
-            var ie = ReadEvidence(reader, "is_evidence", includeRows: false);
-            var fe = ReadEvidence(reader, "cf_evidence", includeRows: false);
+            var be = includeEvidence ? ReadEvidence(reader, "bs_evidence", includeRows: false) : new StatementEvidence { ExtractionVersion = "structured-v1" };
+            var ie = includeEvidence ? ReadEvidence(reader, "is_evidence", includeRows: false) : new StatementEvidence { ExtractionVersion = "structured-v1" };
+            var fe = includeEvidence ? ReadEvidence(reader, "cf_evidence", includeRows: false) : new StatementEvidence { ExtractionVersion = "structured-v1" };
             decimal? Value(string col, string field, StatementEvidence evidence)
-                => evidence.Values.TryGetValue(field, out var exact) ? exact
+                => !includeEvidence ? (!reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null)
+                    : evidence.Values.TryGetValue(field, out var exact) ? exact
                     : (evidence.ExtractionVersion.StartsWith("cafef-", StringComparison.OrdinalIgnoreCase) || evidence.ExtractionVersion is "structured-v1" or "manual-v1" || (evidence.Fields.Contains(field) && !evidence.UnverifiedFields.Contains(field)))
                         && !reader.IsDBNull(reader.GetOrdinal(col)) ? ReadDecimal(reader, col) : null;
             var item = new MarketSummaryItem
