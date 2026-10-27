@@ -1525,7 +1525,104 @@ public partial class MainWindow : Window
     }
 
     private List<DigitalizedTickerSummary> _allDigitalizedTickers = [];
+    private List<DigitalizedTickerSummary> _tickersSummaryAll = [];
+    private List<DigitalizedTickerSummary> _tickersSummaryQuarter = [];
+    private List<DigitalizedTickerSummary> _tickersSummaryYear = [];
     private int _summaryVersion;
+
+    private List<DigitalizedTickerSummary> BuildTickerSummaries(
+        List<IGrouping<string, MarketSummaryItem>> groups,
+        Dictionary<string, Company> metaCompanies,
+        string scope)
+    {
+        var output = new List<DigitalizedTickerSummary>();
+        int idx = 1;
+        foreach (var g in groups)
+        {
+            string ticker = g.Key;
+            metaCompanies.TryGetValue(ticker, out var comp);
+
+            MarketSummaryItem? target = null;
+            if (scope == "quarter")
+            {
+                target = g.Where(x => x.Year >= 1990 && x.Quarter > 0)
+                          .OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey)
+                          .FirstOrDefault();
+            }
+            else if (scope == "year")
+            {
+                target = g.Where(x => x.Year >= 1990 && x.Quarter == 0)
+                          .OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey)
+                          .FirstOrDefault();
+            }
+            else
+            {
+                target = g.Where(x => x.Year >= 1990)
+                          .OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey)
+                          .FirstOrDefault();
+            }
+
+            var fallback = g.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).FirstOrDefault();
+            var latest = target ?? fallback;
+
+            string compName = !string.IsNullOrWhiteSpace(comp?.Name) && comp.Name != ticker
+                ? comp.Name
+                : (latest != null && !string.IsNullOrWhiteSpace(latest.CompanyName) && latest.CompanyName != ticker ? latest.CompanyName : ticker);
+
+            string exchange = comp?.Exchange ?? latest?.Exchange ?? "";
+            if (string.IsNullOrWhiteSpace(exchange) || exchange == "Chưa xác minh") exchange = latest?.Exchange ?? "";
+
+            string industry = comp?.Industry.ToString() ?? latest?.Industry ?? "";
+
+            string excelPath = _storage.GetTickerAllPeriodsWorkbookPath(ticker);
+            string quyFile = Path.Combine(_storage.ExtractedQuarterlyDirectory, $"{ticker}_BCTC_TheoQuy.xlsx");
+            string namFile = Path.Combine(_storage.ExtractedAnnualDirectory, $"{ticker}_BCTC_TheoNam.xlsx");
+
+            MarketSummaryItem? prior = null;
+            if (target != null)
+            {
+                prior = g.FirstOrDefault(m => m.Year == target.Year - 1 && m.Quarter == target.Quarter);
+            }
+
+            var ratios = target != null ? FinancialRatioCalculator.ComputeSummary(target, prior) : null;
+            decimal? roe = ratios?.GetValueOrDefault("ROEAverage") ?? ratios?.GetValueOrDefault("ROEEnd");
+            decimal? roa = ratios?.GetValueOrDefault("ROAAverage") ?? ratios?.GetValueOrDefault("ROAEnd");
+            decimal? netMargin = ratios?.GetValueOrDefault("NetMargin");
+            decimal? debtToEquity = ratios?.GetValueOrDefault("LiabilitiesToEquity");
+
+            output.Add(new DigitalizedTickerSummary
+            {
+                Index = idx++,
+                Ticker = ticker,
+                CompanyName = compName,
+                Exchange = exchange,
+                Industry = industry,
+                PeriodCount = g.Count(x => x.Year >= 1990),
+                CompleteTablePeriodCount = g.Count(AdaptiveReportPlanner.HasSourceData),
+                QuarterCount = g.Count(x => x.Year >= 1990 && x.Quarter > 0),
+                AnnualCount = g.Count(x => x.Year >= 1990 && x.Quarter == 0),
+                LatestPeriod = target != null && target.Year >= 1990 
+                    ? target.PeriodLabel 
+                    : (scope == "quarter" ? "Chưa có kỳ quý" : scope == "year" ? "Chưa có kỳ năm" : "Chưa có bảng"),
+                StatementCoverage = "BCTC CafeF: 8 quý & 5 năm",
+                DownloadCoverage = "BCTC đầy đủ 4 sheet (CĐKT, KQKD, LCTT, Chỉ số tài chính)",
+                LatestRevenue = target?.NetRevenue,
+                LatestProfit = target?.ProfitAfterTax,
+                LatestAssets = target?.TotalAssets,
+                Roe = roe,
+                Roa = roa,
+                NetMargin = netMargin,
+                DebtToEquity = debtToEquity,
+                HasExcel = File.Exists(excelPath),
+                HasQuyExcel = g.Any(x => x.Quarter > 0),
+                HasNamExcel = g.Any(x => x.Quarter == 0),
+                QuyExcelPath = quyFile,
+                NamExcelPath = namFile,
+                ExcelPath = excelPath
+            });
+        }
+        return output;
+    }
 
     private async Task LoadDigitalizedTickersSummaryAsync()
     {
@@ -1533,74 +1630,25 @@ public partial class MainWindow : Window
         string[] tickers = _tickers.ToArray();
         try
         {
-            var list = await Task.Run(async () =>
+            var (all, q, y) = await Task.Run(async () =>
             {
-            var items = await _database.GetMarketSummaryItemsAsync(pdfOnly: false);
-            var metaCompanies = SymbolUniverse.ToCompanies(tickers, _storage).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
+                var items = await _database.GetMarketSummaryItemsAsync(pdfOnly: false);
+                var metaCompanies = SymbolUniverse.ToCompanies(tickers, _storage).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
 
-            var output = new List<DigitalizedTickerSummary>();
-            var known = items.Select(x => x.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            items.AddRange(tickers.Where(t => !known.Contains(t)).Select(t => new MarketSummaryItem { Ticker = t }));
-            var expected = ReportBatchDownloader.BuildPlan(DownloadPreset.Recent8QAnd5Y, FilingCalendar.VietnamNow).Periods;
-            var groups = items.GroupBy(i => i.Ticker, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key).ToList();
+                var known = items.Select(x => x.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                items.AddRange(tickers.Where(t => !known.Contains(t)).Select(t => new MarketSummaryItem { Ticker = t }));
+                var groups = items.GroupBy(i => i.Ticker, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key).ToList();
 
-            int idx = 1;
-            foreach (var g in groups)
-            {
-                string ticker = g.Key;
-                metaCompanies.TryGetValue(ticker, out var comp);
-
-                var latest = g.OrderByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).First();
-
-                string compName = !string.IsNullOrWhiteSpace(comp?.Name) && comp.Name != ticker
-                    ? comp.Name
-                    : (!string.IsNullOrWhiteSpace(latest.CompanyName) && latest.CompanyName != ticker ? latest.CompanyName : ticker);
-
-                string exchange = comp?.Exchange ?? latest.Exchange;
-                if (string.IsNullOrWhiteSpace(exchange) || exchange == "Chưa xác minh") exchange = latest.Exchange;
-
-                string industry = comp?.Industry.ToString() ?? latest.Industry;
-
-                string excelPath = _storage.GetTickerAllPeriodsWorkbookPath(ticker);
-                if (!File.Exists(excelPath)) excelPath = Path.Combine(_storage.GetTickerExportsDirectory(ticker, latest.Quarter > 0), $"{ticker}_BCTC_{new ReportPeriod(latest.Year, latest.Quarter).FileSuffix}.xlsx");
-                if (!File.Exists(excelPath)) excelPath = Path.Combine(_storage.GetTickerExportsDirectory(ticker, latest.Quarter > 0), $"{ticker}_BCTC_{new ReportPeriod(latest.Year, latest.Quarter).FileSuffix}_NguonBang.xlsx");
-                bool hasExcel = File.Exists(excelPath);
-                string quyFile = Path.Combine(_storage.ExtractedQuarterlyDirectory, $"{ticker}_BCTC_TheoQuy.xlsx");
-                string namFile = Path.Combine(_storage.ExtractedAnnualDirectory, $"{ticker}_BCTC_TheoNam.xlsx");
-
-                var prior = g.FirstOrDefault(m => m.Year == latest.Year - 1 && m.Quarter == latest.Quarter);
-                var ratios = FinancialRatioCalculator.ComputeSummary(latest, prior);
-                output.Add(new DigitalizedTickerSummary
-                {
-                    Index = idx++,
-                    Ticker = ticker,
-                    CompanyName = compName,
-                    Exchange = exchange,
-                    Industry = industry,
-                    PeriodCount = g.Count(x => x.Year >= 1990),
-                    CompleteTablePeriodCount = g.Count(AdaptiveReportPlanner.HasSourceData),
-                    QuarterCount = g.Count(x => x.Year >= 1990 && x.Quarter > 0),
-                    AnnualCount = g.Count(x => x.Year >= 1990 && x.Quarter == 0),
-                    LatestPeriod = latest.Year >= 1990 ? latest.PeriodLabel : "Chưa có bảng",
-                    StatementCoverage = "BCTC CafeF: 8 quý & 5 năm",
-                    DownloadCoverage = "BCTC đầy đủ 4 sheet (CĐKT, KQKD, LCTT, Chỉ số tài chính)",
-                    LatestRevenue = latest.NetRevenue,
-                    LatestProfit = latest.ProfitAfterTax,
-                    LatestAssets = latest.TotalAssets,
-                    Roe = ratios.GetValueOrDefault("ROEAverage") ?? ratios.GetValueOrDefault("ROEEnd"),
-                    Roa = ratios.GetValueOrDefault("ROAAverage") ?? ratios.GetValueOrDefault("ROAEnd"),
-                    NetMargin = ratios.GetValueOrDefault("NetMargin"),
-                    DebtToEquity = ratios.GetValueOrDefault("LiabilitiesToEquity"),
-                    HasExcel = hasExcel, HasQuyExcel = g.Any(x => x.Quarter > 0), HasNamExcel = g.Any(x => x.Quarter == 0),
-                    QuyExcelPath = quyFile, NamExcelPath = namFile,
-                    ExcelPath = excelPath
-                });
-            }
-
-            return output;
+                var allSummaries = BuildTickerSummaries(groups, metaCompanies, "all");
+                var qSummaries = BuildTickerSummaries(groups, metaCompanies, "quarter");
+                var ySummaries = BuildTickerSummaries(groups, metaCompanies, "year");
+                return (allSummaries, qSummaries, ySummaries);
             });
             if (version != _summaryVersion) return;
-            _allDigitalizedTickers = list;
+            _tickersSummaryAll = all;
+            _tickersSummaryQuarter = q;
+            _tickersSummaryYear = y;
+            _allDigitalizedTickers = _tickersSummaryAll;
             UpdateRecordViews();
 
             if (TxtDigitalizedStats != null)
@@ -1706,12 +1754,15 @@ public partial class MainWindow : Window
 
         if (DashboardRecords.SelectedIndex == 0)
         {
-            var rows = _allDigitalizedTickers.Where(r => Match($"{r.Ticker} {r.CompanyName} {r.Exchange} {r.Industry}")).ToList();
+            var sourceList = quarterly ? _tickersSummaryQuarter : annual ? _tickersSummaryYear : _tickersSummaryAll;
+            if (sourceList.Count == 0 && _allDigitalizedTickers.Count > 0) sourceList = _allDigitalizedTickers;
+            var rows = sourceList.Where(r => Match($"{r.Ticker} {r.CompanyName} {r.Exchange} {r.Industry}")).ToList();
             total = rows.Count;
             _recordPage = Math.Clamp(_recordPage, 0, Math.Max(0, (total - 1) / pageSize));
             if (GridDigitalizedTickers != null)
                 GridDigitalizedTickers.ItemsSource = rows.Skip(_recordPage * pageSize).Take(pageSize).ToList();
-            TxtRecordCount.Text = $"Tổng số: {total:N0} doanh nghiệp đã số hóa";
+            string scopeText = quarterly ? "theo quý gần nhất" : annual ? "theo năm gần nhất" : "kỳ gần nhất";
+            TxtRecordCount.Text = $"Tổng số: {total:N0} doanh nghiệp đã số hóa ({scopeText})";
         }
         else if (DashboardRecords.SelectedIndex == 3)
         {

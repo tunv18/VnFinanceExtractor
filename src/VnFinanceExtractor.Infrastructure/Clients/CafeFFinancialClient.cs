@@ -86,7 +86,9 @@ public sealed class CafeFFinancialClient
             .Concat(output.CashFlows.Select(c => c.Evidence.ReportingFamily))
             .Where(FinancialReportingClassifier.IsSpecialized)
             .Distinct().ToArray();
-        var unifiedFamily = specialized.Length == 1 ? specialized[0] : FinancialReportingClassifier.DetectByTicker(ticker);
+        var tickerFamily = FinancialReportingClassifier.DetectByTicker(ticker);
+        var unifiedFamily = tickerFamily != FinancialReportingFamily.Unknown ? tickerFamily
+            : specialized.Length == 1 ? specialized[0] : FinancialReportingFamily.Corporate;
         if (unifiedFamily != FinancialReportingFamily.Unknown)
         {
             foreach (var b in output.BalanceSheets) { b.Evidence.ReportingFamily = unifiedFamily; MapFields(b, "BS", b.Evidence, b.StandardRows); }
@@ -204,22 +206,16 @@ public sealed class CafeFFinancialClient
             {
                 detectedFamily = labels.Contains("Thu nhập lãi thuần", StringComparison.OrdinalIgnoreCase)
                     || labels.Contains("Tiền gửi tại NHNN", StringComparison.OrdinalIgnoreCase)
-                    || labels.Contains("Cho vay khách hàng", StringComparison.OrdinalIgnoreCase)
-                    || labels.Contains("Tiền gửi của khách hàng", StringComparison.OrdinalIgnoreCase)
-                    || labels.Contains("Các khoản nợ Chính phủ và NHNN", StringComparison.OrdinalIgnoreCase)
+                    || (labels.Contains("Cho vay khách hàng", StringComparison.OrdinalIgnoreCase) && labels.Contains("Tiền gửi của khách hàng", StringComparison.OrdinalIgnoreCase))
                     ? FinancialReportingFamily.CreditInstitution
                     : labels.Contains("môi giới chứng khoán", StringComparison.OrdinalIgnoreCase)
-                    || labels.Contains("FVTPL", StringComparison.OrdinalIgnoreCase)
-                    || labels.Contains("tài sản tài chính", StringComparison.OrdinalIgnoreCase)
                     || labels.Contains("cho vay ký quỹ", StringComparison.OrdinalIgnoreCase)
-                    || labels.Contains("DOANH THU HOẠT ĐỘNG", StringComparison.OrdinalIgnoreCase)
+                    || labels.Contains("tự doanh chứng khoán", StringComparison.OrdinalIgnoreCase)
                     ? FinancialReportingFamily.Securities
-                    : labels.Contains("phí bảo hiểm", StringComparison.OrdinalIgnoreCase)
+                    : labels.Contains("phí bảo hiểm gốc", StringComparison.OrdinalIgnoreCase)
                     || labels.Contains("dự phòng nghiệp vụ bảo hiểm", StringComparison.OrdinalIgnoreCase)
                     ? FinancialReportingFamily.Insurance
-                    : rows.Any(r => FinancialStatementMapping.Find(statement, r.ItemName, FinancialReportingFamily.Corporate) != null)
-                    ? FinancialReportingFamily.Corporate
-                    : FinancialReportingFamily.Unknown;
+                    : FinancialReportingFamily.Corporate;
             }
             proof.ReportingFamily = detectedFamily;
             object model = statement == "BS" ? new BalanceSheet { Ticker = ticker, Year = year, Quarter = quarter, Evidence = proof, StandardRows = rows }

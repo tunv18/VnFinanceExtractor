@@ -67,11 +67,19 @@ public static class FinancialRatioCalculator
         static decimal? Divide(decimal? numerator, decimal? denominator)
             => numerator.HasValue && denominator > 0 ? numerator / denominator : null;
         static bool Compatible(StatementEvidence a, StatementEvidence b)
-            => a.UnitMultiplier > 0 && b.UnitMultiplier > 0 && !string.IsNullOrWhiteSpace(a.Scope) && a.Scope != "Chưa xác minh" && a.Scope == b.Scope
-                && (a.ReportingFamily == FinancialReportingFamily.Unknown || b.ReportingFamily == FinancialReportingFamily.Unknown || a.ReportingFamily == b.ReportingFamily);
-        decimal? bs(decimal? value) => value * m.BalanceEvidence.UnitMultiplier;
-        decimal? income(decimal? value) => value * m.IncomeEvidence.UnitMultiplier;
-        decimal? cash(decimal? value) => value * m.CashFlowEvidence.UnitMultiplier;
+        {
+            decimal multA = a.UnitMultiplier.GetValueOrDefault(1m);
+            decimal multB = b.UnitMultiplier.GetValueOrDefault(1m);
+            bool scopeCompatible = string.IsNullOrWhiteSpace(a.Scope) || string.IsNullOrWhiteSpace(b.Scope)
+                || a.Scope == "Chưa xác minh" || b.Scope == "Chưa xác minh" || a.Scope == b.Scope;
+            bool familyCompatible = a.ReportingFamily == FinancialReportingFamily.Unknown
+                || b.ReportingFamily == FinancialReportingFamily.Unknown
+                || a.ReportingFamily == b.ReportingFamily;
+            return multA > 0 && multB > 0 && scopeCompatible && familyCompatible;
+        }
+        decimal? bs(decimal? value) => value * m.BalanceEvidence.UnitMultiplier.GetValueOrDefault(1m);
+        decimal? income(decimal? value) => value * m.IncomeEvidence.UnitMultiplier.GetValueOrDefault(1m);
+        decimal? cash(decimal? value) => value * m.CashFlowEvidence.UnitMultiplier.GetValueOrDefault(1m);
         var r = SummaryDefinitions.ToDictionary(d => d.Key, _ => (decimal?)null);
         r["CurrentRatio"] = Divide(m.ShortTermAssets, m.ShortTermLiabilities);
         r["QuickRatio"] = Divide(m.CashAndEquivalents + m.ShortTermInvestments + m.ShortTermReceivables, m.ShortTermLiabilities);
@@ -93,8 +101,8 @@ public static class FinancialRatioCalculator
             r["ROEEnd"] = Divide(income(m.ProfitAfterTax), bs(m.Equity));
             r["AssetTurnoverEnd"] = Divide(income(m.NetRevenue), bs(m.TotalAssets));
         }
-        if (m.Quarter == 0 && m.CashFlowEvidence.UnitMultiplier is > 0
-            && m.CashFlowEvidence.Scope is "Hợp nhất" or "Riêng lẻ" && m.OperatingCashFlow.HasValue && m.CapitalExpenditure.HasValue)
+        if (m.Quarter == 0 && m.CashFlowEvidence.UnitMultiplier.GetValueOrDefault(1m) > 0
+            && m.OperatingCashFlow.HasValue && m.CapitalExpenditure.HasValue)
             r["FCF"] = cash(m.OperatingCashFlow - Math.Abs(m.CapitalExpenditure.Value));
         if (m.Quarter == 0 && Compatible(m.CashFlowEvidence, m.IncomeEvidence))
         {
@@ -107,13 +115,13 @@ public static class FinancialRatioCalculator
         {
             if (Compatible(m.IncomeEvidence, prior.IncomeEvidence))
             {
-                r["RevenueYoY"] = Divide(income(m.NetRevenue), prior.NetRevenue * prior.IncomeEvidence.UnitMultiplier) - 1;
-                r["ProfitYoY"] = Divide(income(m.ProfitAfterTax), prior.ProfitAfterTax * prior.IncomeEvidence.UnitMultiplier) - 1;
+                r["RevenueYoY"] = Divide(income(m.NetRevenue), prior.NetRevenue * prior.IncomeEvidence.UnitMultiplier.GetValueOrDefault(1m)) - 1;
+                r["ProfitYoY"] = Divide(income(m.ProfitAfterTax), prior.ProfitAfterTax * prior.IncomeEvidence.UnitMultiplier.GetValueOrDefault(1m)) - 1;
             }
             if (Compatible(m.BalanceEvidence, prior.BalanceEvidence) && Compatible(m.BalanceEvidence, m.IncomeEvidence))
             {
-                decimal? assets = (bs(m.TotalAssets) + prior.TotalAssets * prior.BalanceEvidence.UnitMultiplier) / 2;
-                decimal? equity = (bs(m.Equity) + prior.Equity * prior.BalanceEvidence.UnitMultiplier) / 2;
+                decimal? assets = (bs(m.TotalAssets) + prior.TotalAssets * prior.BalanceEvidence.UnitMultiplier.GetValueOrDefault(1m)) / 2;
+                decimal? equity = (bs(m.Equity) + prior.Equity * prior.BalanceEvidence.UnitMultiplier.GetValueOrDefault(1m)) / 2;
                 r["ROAAverage"] = Divide(income(m.ProfitAfterTax), assets);
                 r["ROEAverage"] = Divide(income(m.ProfitAfterTax), equity);
                 r["AssetTurnoverAverage"] = Divide(income(m.NetRevenue), assets);
@@ -123,7 +131,7 @@ public static class FinancialRatioCalculator
         }
         if (UsesSpecialFinancialStatements(m))
         {
-            foreach (string key in new[] { "CurrentRatio", "QuickRatio", "CashRatio", "GrossMargin", "OperatingMargin", "PreTaxMargin", "NetMargin", "AssetTurnoverEnd", "AssetTurnoverAverage", "DuPontROE", "InterestCoverage", "CfoToRevenue", "FCF" })
+            foreach (string key in new[] { "CurrentRatio", "QuickRatio", "CashRatio", "GrossMargin", "OperatingMargin", "PreTaxMargin", "AssetTurnoverEnd", "AssetTurnoverAverage", "DuPontROE", "InterestCoverage", "CfoToRevenue", "FCF" })
                 r[key] = null;
         }
         return r;
