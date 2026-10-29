@@ -693,11 +693,23 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (!File.Exists(_automatic.AcquisitionReportPath)) return;
-            var rows = JsonSerializer.Deserialize<List<ReportAcquisitionItem>>(await File.ReadAllTextAsync(_automatic.AcquisitionReportPath)) ?? [];
-            _acquisitionRows.Clear();
-            foreach (var row in rows) _acquisitionRows[(row.Ticker, row.Year, row.Quarter)] = row;
-            UpdateRecordViews();
+            List<ReportAcquisitionItem>? rows = null;
+            if (File.Exists(_automatic.AcquisitionReportBinPath))
+            {
+                rows = await BinaryStorage.LoadAcquisitionItemsBinaryAsync(_automatic.AcquisitionReportBinPath);
+            }
+            if (rows == null && File.Exists(_automatic.AcquisitionReportPath))
+            {
+                rows = JsonSerializer.Deserialize<List<ReportAcquisitionItem>>(await File.ReadAllTextAsync(_automatic.AcquisitionReportPath)) ?? [];
+                try { _ = BinaryStorage.SaveAcquisitionItemsBinaryAsync(_automatic.AcquisitionReportBinPath, rows, CancellationToken.None); } catch { }
+            }
+
+            if (rows != null)
+            {
+                _acquisitionRows.Clear();
+                foreach (var row in rows) _acquisitionRows[(row.Ticker, row.Year, row.Quarter)] = row;
+                UpdateRecordViews();
+            }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { Log("[Lịch sử kỳ tải] " + ex.Message); }
     }
@@ -812,6 +824,7 @@ public partial class MainWindow : Window
     // ================= QUẢN LÝ TIẾN TRÌNH TẢI NỐI TIẾP =================
 
     private string ResumeStateFilePath => Path.Combine(_storage.BaseDirectory, "download_resume_state.json");
+    private string ResumeStateBinPath => Path.Combine(_storage.BaseDirectory, "download_resume_state.bin");
 
     private void SaveResumeState(DownloadPreset preset, bool inProgress)
     {
@@ -825,6 +838,7 @@ public partial class MainWindow : Window
                 PresetName = ReportBatchDownloader.PresetTitle(preset),
                 Timestamp = DateTime.Now
             };
+            try { BinaryStorage.SaveResumeStateBinary(ResumeStateBinPath, state); } catch { }
             File.WriteAllText(ResumeStateFilePath, System.Text.Json.JsonSerializer.Serialize(state));
         }
         catch { }
@@ -834,6 +848,10 @@ public partial class MainWindow : Window
     {
         try
         {
+            if (BinaryStorage.TryReadResumeStateBinary(ResumeStateBinPath, out var binState) && binState != null)
+            {
+                return binState;
+            }
             if (File.Exists(ResumeStateFilePath))
             {
                 string json = File.ReadAllText(ResumeStateFilePath);
@@ -848,14 +866,12 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (File.Exists(ResumeStateFilePath))
+            var state = LoadResumeState();
+            if (state != null)
             {
-                var state = LoadResumeState();
-                if (state != null)
-                {
-                    state.IsInProgress = false;
-                    File.WriteAllText(ResumeStateFilePath, System.Text.Json.JsonSerializer.Serialize(state));
-                }
+                state.IsInProgress = false;
+                try { BinaryStorage.SaveResumeStateBinary(ResumeStateBinPath, state); } catch { }
+                File.WriteAllText(ResumeStateFilePath, System.Text.Json.JsonSerializer.Serialize(state));
             }
         }
         catch { }
@@ -904,6 +920,7 @@ public partial class MainWindow : Window
 
     private async Task RefreshAfterDownloadAsync()
     {
+        BinaryStorage.InvalidateAllTickerCaches(_storage);
         RefreshStorageSizeInfo();
         await LoadDigitalizedTickersSummaryAsync();
         _growthLoaded = false;
@@ -941,9 +958,9 @@ public partial class MainWindow : Window
 
         try
         {
-            TxtStatus.Text = $"Đang đọc dữ liệu {ticker} từ SQLite...";
-            var batch = await _database.GetReportBatchAsync(ticker, pdfOnly: false);
-            var summaryRows = await _database.GetMarketSummaryItemsAsync(ticker: ticker);
+            TxtStatus.Text = $"Đang đọc dữ liệu {ticker}...";
+            var batch = await BinaryStorage.GetOrLoadReportBatchAsync(_storage, _database, ticker);
+            var summaryRows = await BinaryStorage.GetOrLoadMarketSummaryAsync(_storage, _database, ticker: ticker);
             if (version != _loadVersion) return;
             _currentBatch = batch;
             _currentSummaryRows = summaryRows;
@@ -1635,7 +1652,7 @@ public partial class MainWindow : Window
         {
             var (all, q, y) = await Task.Run(async () =>
             {
-                var items = await _database.GetMarketSummaryItemsAsync(pdfOnly: false, includeEvidence: false);
+                var items = await BinaryStorage.GetOrLoadMarketSummaryAsync(_storage, _database);
                 var metaCompanies = SymbolUniverse.ToCompanies(tickers, _storage).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
 
                 var known = items.Select(x => x.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);

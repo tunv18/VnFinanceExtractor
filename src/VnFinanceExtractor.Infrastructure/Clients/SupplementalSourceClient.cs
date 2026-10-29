@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using VnFinanceExtractor.Core.Analytics;
 using System.IO.Compression;
 using System.Text.Json;
@@ -48,8 +49,14 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
             try
             {
                 string path = Path.Combine(directory, provider.Name + ".json");
+                string binPath = Path.Combine(directory, provider.Name + ".bin");
                 string json;
-                if (File.Exists(path) && File.GetLastWriteTimeUtc(path) > DateTime.UtcNow.AddHours(-6))
+                if (File.Exists(binPath) && File.GetLastWriteTimeUtc(binPath) > DateTime.UtcNow.AddHours(-6))
+                {
+                    byte[]? binData = await BinaryStorage.ReadPayloadBinaryAsync(binPath, ct);
+                    json = binData != null ? Encoding.UTF8.GetString(binData) : await File.ReadAllTextAsync(path, ct);
+                }
+                else if (File.Exists(path) && File.GetLastWriteTimeUtc(path) > DateTime.UtcNow.AddHours(-6))
                     json = await File.ReadAllTextAsync(path, ct);
                 else
                 {
@@ -71,8 +78,10 @@ public sealed class SupplementalSourceClient(HttpClient http, StorageConfig stor
                         if (buffer.Length + read > 8 * 1024 * 1024) throw new InvalidDataException("Phản hồi nguồn vượt 8 MiB.");
                         buffer.Write(chunk, 0, read);
                     }
-                    json = System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+                    byte[] rawBytes = buffer.ToArray();
+                    json = System.Text.Encoding.UTF8.GetString(rawBytes);
                     using var validate = JsonDocument.Parse(json);
+                    try { await BinaryStorage.WritePayloadBinaryAsync(binPath, rawBytes, ct); } catch { }
                     string temporary = path + ".tmp"; await File.WriteAllTextAsync(temporary, json, ct); File.Move(temporary, path, true);
                 }
                 using var document = JsonDocument.Parse(json);

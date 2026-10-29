@@ -31,10 +31,16 @@ public sealed class StructuredStatementService(IStructuredStatementSource source
                 string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json)))[..16];
                 string directory = Path.Combine(storage.ExtractedDirectory, "sources", ticker, "before_table_update"); Directory.CreateDirectory(directory);
                 string backup = Path.Combine(directory, $"{ticker}_{report.Period.FileSuffix}_{statement}_{hash}.json");
-                if (!File.Exists(backup)) { await File.WriteAllTextAsync(backup + ".tmp", json, ct); File.Move(backup + ".tmp", backup, true); }
+                string backupBin = Path.Combine(directory, $"{ticker}_{report.Period.FileSuffix}_{statement}_{hash}.bin");
+                if (!File.Exists(backup)) { 
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                    try { await BinaryStorage.WritePayloadBinaryAsync(backupBin, bytes, ct); } catch { }
+                    await File.WriteAllTextAsync(backup + ".tmp", json, ct); File.Move(backup + ".tmp", backup, true); 
+                }
                 messages.Add($"{report.Period.Label}/{statement}: đã giữ bản dữ liệu cũ tại {backup}; dùng bảng nguồn mới.");
             }
             digitalizer.MarkMasterDirty();
+            BinaryStorage.InvalidateTickerCache(storage, ticker);
             // A failure on an older page must not throw away valid, already received periods.
             if (report.Data.BalanceSheet != null && CanReplace(bs?.Evidence, report.Data.BalanceSheet.Evidence)) { await BackupLegacyAsync(bs, bs?.Evidence, "BS"); bs = report.Data.BalanceSheet; await db.SaveBalanceSheetAsync(bs, bs.Evidence.SourcePath.Length > 0 ? bs.Evidence.SourcePath : report.SourceFile); }
             if (report.Data.IncomeStatement != null && CanReplace(income?.Evidence, report.Data.IncomeStatement.Evidence)) { await BackupLegacyAsync(income, income?.Evidence, "IS"); income = report.Data.IncomeStatement; await db.SaveIncomeStatementAsync(income, income.Evidence.SourcePath.Length > 0 ? income.Evidence.SourcePath : report.SourceFile); }

@@ -41,6 +41,7 @@ public sealed class AutomaticReportService
     public IProgress<ReportAcquisitionItem>? PeriodProgress { get; set; }
     public StructuredStatementService? StructuredStatements { get; set; }
     public string AcquisitionReportPath => Path.Combine(_storage.BaseDirectory, "last_report_acquisition.json");
+    public string AcquisitionReportBinPath => Path.Combine(_storage.BaseDirectory, "last_report_acquisition.bin");
     public DateTime? NextScheduledCheck { get; private set; }
     private readonly StorageConfig _storage;
     private readonly SqliteDatabase _db;
@@ -50,6 +51,7 @@ public sealed class AutomaticReportService
     private long _sequence;
     private sealed record RetryState(string Targets, int Misses, DateTime NextCheckAt);
     private string RetryPath => Path.Combine(_storage.BaseDirectory, "table_scan_state.json");
+    private string RetryBinPath => Path.Combine(_storage.BaseDirectory, "table_scan_state.bin");
 
     public AutomaticReportService(StorageConfig storage, SqliteDatabase db, PdfDigitalizer exports)
         => (_storage, _db, _exports) = (storage, db, exports);
@@ -82,9 +84,20 @@ public sealed class AutomaticReportService
             var existing = (await _db.GetMarketSummaryItemsAsync(pdfOnly: false)).Where(r => tickerSet.Contains(r.Ticker)
                 && expectedSet.Contains(new(r.Year, r.Quarter)) && AdaptiveReportPlanner.HasSourceData(r))
                 .Select(r => (r.Ticker.ToUpperInvariant(), new ReportPeriod(r.Year, r.Quarter))).ToHashSet();
-            Dictionary<string, RetryState> retries;
-            try { retries = File.Exists(RetryPath) ? JsonSerializer.Deserialize<Dictionary<string, RetryState>>(await File.ReadAllTextAsync(RetryPath, ct)) ?? [] : []; }
-            catch (Exception ex) when (ex is IOException or JsonException) { retries = []; }
+            Dictionary<string, RetryState> retries = [];
+            if (File.Exists(RetryBinPath))
+            {
+                var binRetries = await BinaryStorage.LoadTableScanStateBinaryAsync(RetryBinPath, ct);
+                if (binRetries != null)
+                {
+                    retries = binRetries.ToDictionary(k => k.Key, v => new RetryState(v.Value.Targets, v.Value.Misses, v.Value.NextCheckAt));
+                }
+            }
+            if (retries.Count == 0 && File.Exists(RetryPath))
+            {
+                try { retries = JsonSerializer.Deserialize<Dictionary<string, RetryState>>(await File.ReadAllTextAsync(RetryPath, ct)) ?? []; }
+                catch (Exception ex) when (ex is IOException or JsonException) { retries = []; }
+            }
             string signature = string.Join(',', expected.Select(p => p.Code));
             var scheduleLock = new object();
             void Schedule(string ticker, bool complete, bool failed = false)
@@ -164,6 +177,14 @@ public sealed class AutomaticReportService
             NextScheduledCheck = retries.Where(x => tickerSet.Contains(x.Key) && x.Value.Targets == signature).Select(x => (DateTime?)x.Value.NextCheckAt).Min()
                 ?? AdaptiveReportPlanner.NextReportingWindow(asOf);
             Directory.CreateDirectory(_storage.BaseDirectory);
+
+            try
+            {
+                var binRetries = retries.ToDictionary(k => k.Key, v => new BinaryStorage.RetryStateItem(v.Value.Targets, v.Value.Misses, v.Value.NextCheckAt));
+                await BinaryStorage.SaveTableScanStateBinaryAsync(RetryBinPath, binRetries, ct);
+            }
+            catch { }
+
             await File.WriteAllTextAsync(RetryPath + ".tmp", JsonSerializer.Serialize(retries), ct); File.Move(RetryPath + ".tmp", RetryPath, true);
             if (received.Count > 0 || File.Exists(Path.Combine(_storage.ExtractedDirectory, "master_refresh_pending.txt")))
                 if (!await _exports.RefreshMasterWorkbookAsync(ct)) result.Messages.Add("Bảng đã lưu; Excel tổng hợp đang khóa, sẽ thử đồng bộ lại.");
@@ -179,8 +200,16 @@ public sealed class AutomaticReportService
                     foreach (var row in acquisition.Values.Where(x => x.Status is "Chờ lấy bảng dữ liệu" or "Đang lấy bảng dữ liệu"))
                         Track(row.Ticker, new(row.Year, row.Quarter), ct.IsCancellationRequested ? "Đã dừng — cần tiếp tục bảng" : "Chưa hoàn tất bảng", row.Detail);
                     Directory.CreateDirectory(_storage.BaseDirectory);
-                    await File.WriteAllTextAsync(AcquisitionReportPath + ".tmp", JsonSerializer.Serialize(acquisition.Values.OrderBy(x => x.Ticker)
-                        .ThenByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey), new JsonSerializerOptions { WriteIndented = true }));
+                    var sorted = acquisition.Values.OrderBy(x => x.Ticker)
+                        .ThenByDescending(x => new ReportPeriod(x.Year, x.Quarter).SortKey).ToList();
+
+                    try
+                    {
+                        await BinaryStorage.SaveAcquisitionItemsBinaryAsync(AcquisitionReportBinPath, sorted, CancellationToken.None);
+                    }
+                    catch { }
+
+                    await File.WriteAllTextAsync(AcquisitionReportPath + ".tmp", JsonSerializer.Serialize(sorted, new JsonSerializerOptions { WriteIndented = true }));
                     File.Move(AcquisitionReportPath + ".tmp", AcquisitionReportPath, true);
                 }
             }

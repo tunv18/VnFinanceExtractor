@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace VnFinanceExtractor.Infrastructure.Storage;
 
@@ -6,7 +6,7 @@ namespace VnFinanceExtractor.Infrastructure.Storage;
 /// Cấu hình quản lý tập trung toàn bộ cấu trúc thư mục lưu trữ của hệ thống:
 /// - Nơi lưu trữ tài liệu tải về (Raw Downloads / PDF inbox): data/downloads/
 /// - Nơi lưu trữ dữ liệu bóc tách (Extracted Data): data/extracted/ (SQLite DB & Exports CSV/JSON)
-/// Hỗ trợ cấu hình qua file storage_settings.json, biến môi trường hoặc tham số code.
+/// Hỗ trợ cấu hình qua file storage_settings.bin, storage_settings.json, biến môi trường hoặc tham số code.
 /// </summary>
 public class StorageConfig
 {
@@ -55,15 +55,18 @@ public class StorageConfig
         && !string.IsNullOrWhiteSpace(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "VnFinance") : "";
 
-    /// <summary>Danh sách mã chuẩn của phần mềm (mặc định: symbols_whatlists.txt ở thư mục chương trình).</summary>
+    /// <summary>Danh sách mã chuẩn của phần mềm (mặc định: symbols_whatlists.bin / symbols_whatlists.txt ở thư mục chương trình).</summary>
     public string? CustomWatchlistPath { get; set; }
     public string WatchlistPath { get; set; } = string.Empty;
+    public string WatchlistBinPath { get; set; } = string.Empty;
 
     /// <summary>Danh mục dự phòng, chỉ dùng khi symbols_whatlists.txt không tồn tại.</summary>
     public string StockListPath { get; set; } = string.Empty;
+    public string StockListBinPath { get; set; } = string.Empty;
 
     /// <summary>Metadata tên doanh nghiệp / sàn / ngành (chỉ phục vụ hiển thị).</summary>
     public string SymbolMetaPath { get; set; } = string.Empty;
+    public string SymbolMetaBinPath { get; set; } = string.Empty;
 
     public StorageConfig() : this(null)
     {
@@ -115,25 +118,32 @@ public class StorageConfig
 
         string symbolRoot = ResolveSymbolRoot(baseDir);
         WatchlistPath = Path.Combine(symbolRoot, SymbolUniverse.PrimaryFileName);
+        WatchlistBinPath = Path.Combine(symbolRoot, SymbolUniverse.PrimaryBinFileName);
         StockListPath = Path.Combine(symbolRoot, SymbolUniverse.FallbackFileName);
-        SymbolMetaPath = Path.Combine(symbolRoot, "symbols_meta.txt");
+        StockListBinPath = Path.Combine(symbolRoot, SymbolUniverse.FallbackBinFileName);
+        SymbolMetaPath = Path.Combine(symbolRoot, SymbolUniverse.MetaFileName);
+        SymbolMetaBinPath = Path.Combine(symbolRoot, SymbolUniverse.MetaBinFileName);
     }
 
     /// <summary>
-    /// Thư mục chứa các file symbols_*.txt. Khi publish ra thư mục phát hành, ưu tiên file nằm
+    /// Thư mục chứa các file symbols_*.bin hoặc symbols_*.txt. Khi publish ra thư mục phát hành, ưu tiên file nằm
     /// cạnh file thực thi để người dùng có thể sửa danh sách mã bất cứ lúc nào.
     /// </summary>
     private static string ResolveSymbolRoot(string baseDir)
     {
         string appDir = AppContext.BaseDirectory;
-        if (File.Exists(Path.Combine(appDir, SymbolUniverse.PrimaryFileName)) ||
+        if (File.Exists(Path.Combine(appDir, SymbolUniverse.PrimaryBinFileName)) ||
+            File.Exists(Path.Combine(appDir, SymbolUniverse.PrimaryFileName)) ||
+            File.Exists(Path.Combine(appDir, SymbolUniverse.FallbackBinFileName)) ||
             File.Exists(Path.Combine(appDir, SymbolUniverse.FallbackFileName)))
         {
             return appDir;
         }
 
         string projectRoot = FindProjectRoot();
-        if (File.Exists(Path.Combine(projectRoot, SymbolUniverse.PrimaryFileName)) ||
+        if (File.Exists(Path.Combine(projectRoot, SymbolUniverse.PrimaryBinFileName)) ||
+            File.Exists(Path.Combine(projectRoot, SymbolUniverse.PrimaryFileName)) ||
+            File.Exists(Path.Combine(projectRoot, SymbolUniverse.FallbackBinFileName)) ||
             File.Exists(Path.Combine(projectRoot, SymbolUniverse.FallbackFileName)))
         {
             return projectRoot;
@@ -249,14 +259,10 @@ public class StorageConfig
                     string.Equals(Path.GetFullPath(dir), Path.GetFullPath(ExtractedDirectory), StringComparison.OrdinalIgnoreCase);
                 if (sameAsActive) continue;
 
-                if (Directory.EnumerateFileSystemEntries(dir).Any()) continue;
-
-                Directory.Delete(dir, recursive: false);
-
-                string parent = Path.GetDirectoryName(dir) ?? string.Empty;
-                if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+                // Chỉ xóa nếu thư mục hoàn toàn rỗng
+                if (!Directory.EnumerateFileSystemEntries(dir).Any())
                 {
-                    Directory.Delete(parent, recursive: false);
+                    Directory.Delete(dir, recursive: false);
                 }
             }
         }
@@ -295,7 +301,27 @@ public class StorageConfig
     private static StorageConfig InitializeDefault()
     {
         string root = FindProjectRoot();
+        string settingsBinPath = Path.Combine(root, "storage_settings.bin");
         string settingsPath = Path.Combine(root, "storage_settings.json");
+
+        if (File.Exists(settingsBinPath))
+        {
+            try
+            {
+                var loaded = LoadFromFile(settingsBinPath);
+                if (loaded != null)
+                {
+                    loaded.EnsureDirectoriesCreated();
+                    if (loaded.IsCustomBaseDirectory) loaded.CleanupLegacyEmptyDirectories();
+                    return loaded;
+                }
+            }
+            catch
+            {
+                // Fallback nạp JSON
+            }
+        }
+
         if (File.Exists(settingsPath))
         {
             try
@@ -305,6 +331,7 @@ public class StorageConfig
                 {
                     loaded.EnsureDirectoriesCreated();
                     if (loaded.IsCustomBaseDirectory) loaded.CleanupLegacyEmptyDirectories();
+                    try { loaded.SaveToFile(settingsBinPath); } catch { }
                     return loaded;
                 }
             }
@@ -323,7 +350,25 @@ public class StorageConfig
     {
         if (!File.Exists(filePath)) return null;
 
-        string json = File.ReadAllText(filePath);
+        string json;
+        if (filePath.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            byte[] bytes = File.ReadAllBytes(filePath);
+            if (bytes.Length > 9 && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0, 4)) == BinaryStorage.MagicPayload)
+            {
+                int len = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(5, 4));
+                json = System.Text.Encoding.UTF8.GetString(bytes, 9, len);
+            }
+            else
+            {
+                json = System.Text.Encoding.UTF8.GetString(bytes);
+            }
+        }
+        else
+        {
+            json = File.ReadAllText(filePath);
+        }
+
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
@@ -392,7 +437,9 @@ public class StorageConfig
             if (persistToFile)
             {
                 string settingsPath = Path.Combine(FindProjectRoot(), "storage_settings.json");
+                string settingsBinPath = Path.Combine(FindProjectRoot(), "storage_settings.bin");
                 config.SaveToFile(settingsPath);
+                try { config.SaveToFile(settingsBinPath); } catch { }
             }
 
             return config;
@@ -418,7 +465,15 @@ public class StorageConfig
             }
         };
 
-        string json = JsonSerializer.Serialize(model, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(filePath, json);
+        if (filePath.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(model, new JsonSerializerOptions { WriteIndented = false });
+            BinaryStorage.WritePayloadBinaryAsync(filePath, bytes).GetAwaiter().GetResult();
+        }
+        else
+        {
+            string json = JsonSerializer.Serialize(model, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(filePath, json);
+        }
     }
 }

@@ -78,10 +78,13 @@ public sealed class PreferredStructuredStatementSource(CafeFFinancialClient cafe
             bool complete = first.DiscoveryComplete;
             string directory = Path.Combine(storage.ExtractedDirectory, "sources", ticker); Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, $"{ticker}_{period.FileSuffix}_NguonBang{(complete ? "" : ".partial")}.json");
+            string binPath = Path.Combine(directory, $"{ticker}_{period.FileSuffix}_NguonBang{(complete ? "" : ".partial")}.bin");
             string temporary = path + ".tmp";
-            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new { Data = data, Comparisons = comparisons }, FinancialJsonOptions.Snapshot), ct); File.Move(temporary, path, true);
+            byte[] snapshotBytes = JsonSerializer.SerializeToUtf8Bytes(new { Data = data, Comparisons = comparisons }, FinancialJsonOptions.Snapshot);
+            try { await BinaryStorage.WritePayloadBinaryAsync(binPath, snapshotBytes, ct); } catch { }
+            await File.WriteAllBytesAsync(temporary, snapshotBytes, ct); File.Move(temporary, path, true);
             data.ExtractionLogs.Add($"Đối chiếu CafeF/VNDIRECT: {comparisons.Count} chỉ tiêu chung; xem Comparisons trong {path}.");
-            output.Add(new(period, data, path));
+            output.Add(new(period, data, binPath));
         }
         return new(output, messages, first.DiscoveryComplete);
     }

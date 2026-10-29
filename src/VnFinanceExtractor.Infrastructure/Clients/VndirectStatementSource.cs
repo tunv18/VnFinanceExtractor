@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using VnFinanceExtractor.Core.Domain;
 using VnFinanceExtractor.Infrastructure.Parsers;
@@ -27,19 +28,29 @@ public sealed class VndirectStatementSource(HttpClient http, StorageConfig stora
         string directory = Path.Combine(storage.ExtractedDirectory, "sources", ticker); Directory.CreateDirectory(directory);
         var messages = new List<string>();
         string catalogPath = Path.Combine(storage.ExtractedDirectory, "sources", "vndirect_financial_models.json");
+        string catalogBinPath = Path.Combine(storage.ExtractedDirectory, "sources", "vndirect_financial_models.bin");
         List<JsonElement> catalog;
         await CatalogGate.WaitAsync(ct);
         try
         {
-            if (File.Exists(catalogPath) && File.GetLastWriteTimeUtc(catalogPath) > DateTime.UtcNow.AddDays(-7))
+            if (File.Exists(catalogBinPath) && File.GetLastWriteTimeUtc(catalogBinPath) > DateTime.UtcNow.AddDays(-7))
+            {
+                byte[]? binBytes = await BinaryStorage.ReadPayloadBinaryAsync(catalogBinPath, ct);
+                if (binBytes != null && binBytes.Length > 0) catalog = JsonSerializer.Deserialize<List<JsonElement>>(binBytes) ?? [];
+                else catalog = [];
+            }
+            else if (File.Exists(catalogPath) && File.GetLastWriteTimeUtc(catalogPath) > DateTime.UtcNow.AddDays(-7))
             {
                 if (CatalogCache.TryGetValue(catalogPath, out var cache) && cache.Stamp == File.GetLastWriteTimeUtc(catalogPath)) catalog = cache.Rows;
                 else catalog = JsonSerializer.Deserialize<List<JsonElement>>(await File.ReadAllTextAsync(catalogPath, ct)) ?? [];
+                try { await BinaryStorage.WritePayloadBinaryAsync(catalogBinPath, JsonSerializer.SerializeToUtf8Bytes(catalog), ct); } catch { }
             }
             else
             {
                 catalog = await ReadPagesAsync(Endpoint + "financial_models?sort=modelType:asc,itemCode:asc&size=1000", ct);
-                await WriteAtomicAsync(catalogPath, JsonSerializer.Serialize(catalog), ct);
+                byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(catalog);
+                try { await BinaryStorage.WritePayloadBinaryAsync(catalogBinPath, bytes, ct); } catch { }
+                await WriteAtomicAsync(catalogPath, Encoding.UTF8.GetString(bytes), ct);
             }
             CatalogCache[catalogPath] = (File.GetLastWriteTimeUtc(catalogPath), catalog);
         }
@@ -79,8 +90,11 @@ public sealed class VndirectStatementSource(HttpClient http, StorageConfig stora
         foreach (var report in reports)
         {
             string path = Path.Combine(directory, $"{ticker}_{report.DetectedYear}_{report.DetectedQuarter}_VNDIRECT{(completeDiscovery ? "" : ".partial")}.json");
-            await WriteAtomicAsync(path, JsonSerializer.Serialize(report, FinancialJsonOptions.Snapshot), ct);
-            saved.Add(new(new(report.DetectedYear, report.DetectedQuarter), report, path));
+            string binPath = Path.Combine(directory, $"{ticker}_{report.DetectedYear}_{report.DetectedQuarter}_VNDIRECT{(completeDiscovery ? "" : ".partial")}.bin");
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(report, FinancialJsonOptions.Snapshot);
+            try { await BinaryStorage.WritePayloadBinaryAsync(binPath, bytes, ct); } catch { }
+            await WriteAtomicAsync(path, Encoding.UTF8.GetString(bytes), ct);
+            saved.Add(new(new(report.DetectedYear, report.DetectedQuarter), report, binPath));
         }
         messages.Add($"VNDIRECT: đã lấy {saved.Count}/{periods.Count} kỳ có dữ liệu bảng. Nguồn chưa khai báo đầy đủ phạm vi/đơn vị/cơ sở cột: giữ số nguyên văn và trạng thái chưa xác minh; chưa tự dùng để tính tỷ số.");
         return new(saved, messages, completeDiscovery);
