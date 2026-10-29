@@ -159,7 +159,9 @@ public class ReportBatchDownloader
         var summary = new BatchDownloadSummary();
 
         // 1. Lọc theo danh sách mã chuẩn symbols_whatlists.txt
-        var allowed = new HashSet<string>(SymbolUniverse.Load(_storageConfig).Tickers, StringComparer.OrdinalIgnoreCase);
+        // 1. Lọc theo danh sách mã hợp lệ trên thị trường (symbols_stocks.txt hoặc symbols_whatlists.txt)
+        var allMarketTickers = SymbolUniverse.LoadAllTickers(_storageConfig);
+        var allowed = new HashSet<string>(allMarketTickers.Count > 0 ? allMarketTickers : SymbolUniverse.Load(_storageConfig).Tickers, StringComparer.OrdinalIgnoreCase);
         var selected = tickers
             .Select(t => t.Trim().ToUpperInvariant())
             .Where(t => t.Length > 0)
@@ -382,7 +384,9 @@ public class ReportBatchDownloader
     /// </summary>
     public async Task<List<ReportLag>> DetectLateFilingsAsync(DateTime asOf, IEnumerable<string>? tickers = null, CancellationToken cancellationToken = default)
     {
-        var allowed = new HashSet<string>(SymbolUniverse.Load(_storageConfig).Tickers, StringComparer.OrdinalIgnoreCase);
+        // 1. Lọc theo danh sách mã hợp lệ trên thị trường (symbols_stocks.txt hoặc symbols_whatlists.txt)
+        var allMarketTickers = SymbolUniverse.LoadAllTickers(_storageConfig);
+        var allowed = new HashSet<string>(allMarketTickers.Count > 0 ? allMarketTickers : SymbolUniverse.Load(_storageConfig).Tickers, StringComparer.OrdinalIgnoreCase);
         var scope = (tickers?.Select(t => t.ToUpperInvariant()).Where(allowed.Contains).ToList()) ?? allowed.ToList();
 
         var lags = new List<ReportLag>();
@@ -403,7 +407,9 @@ public class ReportBatchDownloader
     public async Task<int> RebuildExportsAsync(IEnumerable<string> tickers, CancellationToken cancellationToken = default)
     {
         int exported = 0;
-        var allowed = new HashSet<string>(SymbolUniverse.Load(_storageConfig).Tickers, StringComparer.OrdinalIgnoreCase);
+        // 1. Lọc theo danh sách mã hợp lệ trên thị trường (symbols_stocks.txt hoặc symbols_whatlists.txt)
+        var allMarketTickers = SymbolUniverse.LoadAllTickers(_storageConfig);
+        var allowed = new HashSet<string>(allMarketTickers.Count > 0 ? allMarketTickers : SymbolUniverse.Load(_storageConfig).Tickers, StringComparer.OrdinalIgnoreCase);
 
         foreach (var ticker in tickers.Select(t => t.ToUpperInvariant()).Where(allowed.Contains))
         {

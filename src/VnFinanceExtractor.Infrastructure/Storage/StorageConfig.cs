@@ -68,6 +68,9 @@ public class StorageConfig
     public string SymbolMetaPath { get; set; } = string.Empty;
     public string SymbolMetaBinPath { get; set; } = string.Empty;
 
+    /// <summary>Phạm vi danh mục đang kích hoạt ("watchlist", "all", "hose", "hnx", "upcom", "custom").</summary>
+    public string ActiveScope { get; set; } = "watchlist";
+
     public StorageConfig() : this(null)
     {
     }
@@ -408,6 +411,8 @@ public class StorageConfig
 
         if (!string.IsNullOrWhiteSpace(expDir))
             config.ExportsDirectory = Path.GetFullPath(Path.IsPathRooted(expDir) ? expDir : Path.Combine(projectRoot, expDir));
+        if (storageElement.TryGetProperty("ActiveScope", out var sc) && !string.IsNullOrWhiteSpace(sc.GetString()))
+            config.ActiveScope = sc.GetString()!;
 
         config.RefreshLayout();
         return config;
@@ -461,7 +466,8 @@ public class StorageConfig
                 ExtractedQuarterlyDirectory,
                 DatabasePath,
                 ExportsDirectory,
-                LogsDirectory
+                LogsDirectory,
+                ActiveScope
             }
         };
 

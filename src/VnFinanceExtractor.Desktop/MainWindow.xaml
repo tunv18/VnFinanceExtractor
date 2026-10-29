@@ -126,6 +126,15 @@
             <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#4C4F57"/><Setter Property="Foreground" Value="#FFFFFF"/></Trigger></Style.Triggers>
         </Style>
 
+        <Style x:Key="SidebarComboBox" TargetType="ComboBox">
+            <Setter Property="Background" Value="#2D3037"/>
+            <Setter Property="Foreground" Value="#F0F1F5"/>
+            <Setter Property="BorderBrush" Value="#4C4F57"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="6,4"/>
+        </Style>
         <Style x:Key="NavBtn" TargetType="RadioButton">
             <Setter Property="Foreground" Value="#D1D2D5"/><Setter Property="FontSize" Value="11.5"/><Setter Property="FontWeight" Value="Normal"/>
             <Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,1"/><Setter Property="MinHeight" Value="37"/>
@@ -289,8 +298,16 @@
                 </StackPanel>
 
                 <StackPanel Grid.Row="2" Margin="16,28,16,0" VerticalAlignment="Bottom">
-                    <TextBlock Text="KHÔNG GIAN DỮ LIỆU" FontSize="9" FontWeight="SemiBold" Foreground="#A4A6AD" Margin="0,0,0,14"/>
-                    <DockPanel Margin="0,0,0,4"><TextBlock Text="Đang theo dõi" Foreground="#D1D2D5" FontSize="11.5"/><TextBlock x:Name="TxtWatchlistCount" Text="0 mã" Foreground="#4CD964" FontWeight="Bold" FontSize="11.5" HorizontalAlignment="Right"/></DockPanel>
+                    <TextBlock Text="KHÔNG GIAN DỮ LIỆU" FontSize="9" FontWeight="SemiBold" Foreground="#A4A6AD" Margin="0,0,0,10"/>
+                    <TextBlock Text="PHẠM VI DANH MỤC" FontSize="9" Foreground="#8B8E96" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CboUniverseScope" Style="{StaticResource SidebarComboBox}" SelectionChanged="CboUniverseScope_SelectionChanged" Margin="0,0,0,10" ToolTip="Chọn phạm vi hiển thị và tải BCTC: Danh mục theo dõi, Toàn bộ 3 sàn hoặc từng sàn">
+                        <ComboBoxItem Content="⭐ Danh mục theo dõi (199 mã)" Tag="watchlist" IsSelected="True"/>
+                        <ComboBoxItem Content="🌐 Toàn bộ 3 sàn (1.767 mã)" Tag="all"/>
+                        <ComboBoxItem Content="🏛️ Sàn HOSE (451 mã)" Tag="hose"/>
+                        <ComboBoxItem Content="🏛️ Sàn HNX (299 mã)" Tag="hnx"/>
+                        <ComboBoxItem Content="🏛️ Sàn UPCoM (1.015 mã)" Tag="upcom"/>
+                    </ComboBox>
+                    <DockPanel Margin="0,0,0,4"><TextBlock x:Name="TxtScopeLabel" Text="Đang theo dõi" Foreground="#D1D2D5" FontSize="11.5"/><TextBlock x:Name="TxtWatchlistCount" Text="0 mã" Foreground="#4CD964" FontWeight="Bold" FontSize="11.5" HorizontalAlignment="Right"/></DockPanel>
                     <TextBlock x:Name="TxtWatchlistFile" Foreground="#BDCBDD" FontSize="9.5" TextTrimming="CharacterEllipsis" ToolTip="Nhấn nút bên dưới để mở hoặc đổi file danh mục" Margin="0,0,0,6"/>
                     <Grid Margin="0,0,0,10">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -407,6 +424,16 @@
                                             </StackPanel>
                                         </Button>
 
+                                        <Button Style="{StaticResource GhostBtn}" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="0" Margin="0,3,0,0" Click="MenuDownloadAllMarket_Click">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="🌐" Foreground="#2575FC" FontWeight="Bold" Margin="0,0,8,0"/>
+                                                    <TextBlock Text="Tải BCTC Toàn bộ 3 sàn (~1.767 mã)" FontWeight="SemiBold" FontSize="12" Foreground="#2575FC"/>
+                                                </StackPanel>
+                                                <TextBlock Text="Tải 8 quý &amp; 5 năm cho toàn bộ mã cổ phiếu trên HOSE, HNX, UPCoM" FontSize="10.5" Foreground="{StaticResource TextSecondary}" Margin="20,2,0,0"/>
+                                            </StackPanel>
+                                        </Button>
+
                                         <Button Style="{StaticResource GhostBtn}" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="0" Margin="0,3,0,0" Click="MenuDownloadCustom_Click">
                                             <StackPanel>
                                                 <StackPanel Orientation="Horizontal">
@@ -487,7 +514,7 @@
                                                 </StackPanel>
                                             </DockPanel>
                                         </Border>
-                                        <DataGrid x:Name="GridDigitalizedTickers" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="GridDigitalizedTickers_SelectionChanged">
+                                        <DataGrid x:Name="GridDigitalizedTickers" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="GridDigitalizedTickers_SelectionChanged" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" EnableRowVirtualization="True">
                                             <DataGrid.Columns>
                                                 <DataGridTextColumn Header="STT" Binding="{Binding Index}" Width="45">
                                                     <DataGridTextColumn.ElementStyle>

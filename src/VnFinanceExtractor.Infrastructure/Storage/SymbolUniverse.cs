@@ -6,9 +6,13 @@ namespace VnFinanceExtractor.Infrastructure.Storage;
 
 /// <summary>
 /// Nguồn danh sách mã cổ phiếu chuẩn của phần mềm.
-/// Nguyên tắc: CHỈ tải báo cáo cho các mã có trong file <c>symbols_whatlists.txt</c> hoặc định dạng nhị phân <c>.bin</c>.
-/// Tối ưu hóa đọc nhị phân .bin siêu tốc giúp phần mềm khởi động ngay lập tức,
-/// tự động đối chiếu và đồng bộ lại nếu file .txt được người dùng chỉnh sửa.
+/// Hỗ trợ nạp nhị phân .bin siêu tốc và linh hoạt theo các phạm vi:
+/// - "watchlist": Danh mục theo dõi (symbols_whatlists.bin / symbols_whatlists.txt, mặc định 199 mã)
+/// - "all": Toàn bộ thị trường 3 sàn (symbols_stocks.bin / symbols_stocks.txt, ~1.767 mã)
+/// - "hose": Cổ phiếu niêm yết trên HOSE (~451 mã)
+/// - "hnx": Cổ phiếu niêm yết trên HNX (~299 mã)
+/// - "upcom": Cổ phiếu đăng ký giao dịch UPCoM (~1.015 mã)
+/// - "custom": Tệp do người dùng chỉ định
 /// </summary>
 public sealed class SymbolUniverse
 {
@@ -23,22 +27,73 @@ public sealed class SymbolUniverse
 
     public string WatchlistFilePath { get; }
     public IReadOnlyList<string> Tickers { get; }
+    public string ScopeName { get; }
     public bool IsEmpty => Tickers.Count == 0;
 
-    public SymbolUniverse(string watchlistFilePath, IReadOnlyList<string> tickers)
+    public SymbolUniverse(string watchlistFilePath, IReadOnlyList<string> tickers, string scopeName = "Danh mục theo dõi")
     {
         WatchlistFilePath = watchlistFilePath;
         Tickers = tickers;
+        ScopeName = scopeName;
     }
 
     /// <summary>
-    /// Đọc danh sách mã từ symbols_whatlists.bin / symbols_whatlists.txt.
-    /// Ưu tiên file nhị phân .bin để nạp tức thì trong &lt; 1ms khi khởi động.
-    /// Tự động cập nhật .bin khi phát hiện file .txt mới hơn.
+    /// Đọc danh sách mã theo phạm vi yêu cầu:
+    /// - "watchlist": symbols_whatlists.bin / .txt (mặc định 199 mã) hoặc CustomWatchlistPath nếu có
+    /// - "all": toàn bộ thị trường từ symbols_stocks.bin / .txt (~1.767 mã)
+    /// - "hose": các mã niêm yết trên HOSE (~451 mã)
+    /// - "hnx": các mã niêm yết trên HNX (~299 mã)
+    /// - "upcom": các mã đăng ký giao dịch trên UPCoM (~1.015 mã)
+    /// - "custom": CustomWatchlistPath do người dùng chọn
     /// </summary>
-    public static SymbolUniverse Load(StorageConfig? storageConfig = null)
+    public static SymbolUniverse Load(StorageConfig? storageConfig = null, string? scope = null)
     {
         var config = storageConfig ?? StorageConfig.Default;
+        string activeScope = (scope ?? config.ActiveScope ?? "watchlist").Trim().ToLowerInvariant();
+
+        switch (activeScope)
+        {
+            case "all":
+            case "allmarket":
+            case "market":
+                if (File.Exists(config.StockListBinPath) || File.Exists(config.StockListPath))
+                {
+                    var (p, t) = LoadWithBinaryPreference(config.StockListPath, config.StockListBinPath);
+                    return new SymbolUniverse(p, t, "Toàn bộ 3 sàn");
+                }
+                break;
+
+            case "hose":
+            case "hnx":
+            case "upcom":
+            {
+                string targetExch = activeScope.ToUpperInvariant();
+                var (_, allTickers) = LoadWithBinaryPreference(config.StockListPath, config.StockListBinPath);
+                var (_, exchanges, _) = LoadMeta(config);
+                var filtered = allTickers.Where(t => exchanges.TryGetValue(t, out var ex) && string.Equals(ex, targetExch, StringComparison.OrdinalIgnoreCase)).ToList();
+                string displayExch = targetExch == "UPCOM" ? "UPCoM" : targetExch;
+                return new SymbolUniverse(config.StockListPath, filtered, $"Sàn {displayExch}");
+            }
+
+            case "custom":
+                if (!string.IsNullOrWhiteSpace(config.CustomWatchlistPath))
+                {
+                    string customPath = config.CustomWatchlistPath;
+                    string customBin = customPath.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) 
+                        ? customPath 
+                        : Path.ChangeExtension(customPath, ".bin");
+                    string customTxt = customPath.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) 
+                        ? Path.ChangeExtension(customPath, ".txt") 
+                        : customPath;
+
+                    if (File.Exists(customBin) || File.Exists(customTxt))
+                    {
+                        var (p, t) = LoadWithBinaryPreference(customTxt, customBin);
+                        return new SymbolUniverse(p, t, "File tùy chọn");
+                    }
+                }
+                break;
+        }
 
         if (!string.IsNullOrWhiteSpace(config.CustomWatchlistPath))
         {
@@ -52,24 +107,62 @@ public sealed class SymbolUniverse
 
             if (File.Exists(customBin) || File.Exists(customTxt))
             {
-                var (path, tickers) = LoadWithBinaryPreference(customTxt, customBin);
-                return new SymbolUniverse(path, tickers);
+                var (p, t) = LoadWithBinaryPreference(customTxt, customBin);
+                return new SymbolUniverse(p, t, "File tùy chọn");
             }
         }
 
         if (File.Exists(config.WatchlistBinPath) || File.Exists(config.WatchlistPath))
         {
             var (path, tickers) = LoadWithBinaryPreference(config.WatchlistPath, config.WatchlistBinPath);
-            return new SymbolUniverse(path, tickers);
+            return new SymbolUniverse(path, tickers, "Danh mục theo dõi");
         }
 
         if (File.Exists(config.StockListBinPath) || File.Exists(config.StockListPath))
         {
             var (path, tickers) = LoadWithBinaryPreference(config.StockListPath, config.StockListBinPath);
-            return new SymbolUniverse(path, tickers);
+            return new SymbolUniverse(path, tickers, "Toàn bộ 3 sàn");
         }
 
-        return new SymbolUniverse(config.WatchlistPath, []);
+        return new SymbolUniverse(config.WatchlistPath, [], "Trống");
+    }
+
+    /// <summary>
+    /// Lấy toàn bộ mã hợp lệ có trên thị trường (ưu tiên đọc file nhị phân .bin hoặc .txt).
+    /// </summary>
+    public static IReadOnlyList<string> LoadAllTickers(StorageConfig? storageConfig = null)
+    {
+        var config = storageConfig ?? StorageConfig.Default;
+        if (File.Exists(config.StockListBinPath) || File.Exists(config.StockListPath))
+        {
+            var (_, tickers) = LoadWithBinaryPreference(config.StockListPath, config.StockListBinPath);
+            if (tickers.Count > 0) return tickers;
+        }
+        if (File.Exists(config.WatchlistBinPath) || File.Exists(config.WatchlistPath))
+        {
+            var (_, tickers) = LoadWithBinaryPreference(config.WatchlistPath, config.WatchlistBinPath);
+            return tickers;
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// Thống kê số lượng mã theo từng phạm vi.
+    /// </summary>
+    public static (int watchlist, int all, int hose, int hnx, int upcom) GetScopeCounts(StorageConfig? storageConfig = null)
+    {
+        var config = storageConfig ?? StorageConfig.Default;
+        int watchlistCount = (File.Exists(config.WatchlistBinPath) || File.Exists(config.WatchlistPath))
+            ? LoadWithBinaryPreference(config.WatchlistPath, config.WatchlistBinPath).Tickers.Count
+            : 0;
+        var allStocks = (File.Exists(config.StockListBinPath) || File.Exists(config.StockListPath))
+            ? LoadWithBinaryPreference(config.StockListPath, config.StockListBinPath).Tickers
+            : [];
+        var (_, exchanges, _) = LoadMeta(config);
+        int hoseCount = allStocks.Count(t => exchanges.TryGetValue(t, out var ex) && ex == "HOSE");
+        int hnxCount = allStocks.Count(t => exchanges.TryGetValue(t, out var ex) && ex == "HNX");
+        int upcomCount = allStocks.Count(t => exchanges.TryGetValue(t, out var ex) && ex == "UPCOM");
+        return (watchlistCount, allStocks.Count, hoseCount, hnxCount, upcomCount);
     }
 
     private static (string Path, IReadOnlyList<string> Tickers) LoadWithBinaryPreference(string txtPath, string binPath)
@@ -217,7 +310,8 @@ public sealed class SymbolUniverse
     }
 
     /// <summary>
-    /// Đọc symbols_meta.txt (định dạng: MÃ=Tên công ty|ngành|...). Chỉ dùng để hiển thị tên doanh nghiệp.
+    /// Đọc symbols_meta.txt (định dạng: MÃ=Tên công ty|sàn|ngành|...).
+    /// Mã sàn: 0 = HOSE, 1 = HNX, 2 = UPCOM.
     /// </summary>
     private static (Dictionary<string, string> names, Dictionary<string, string> exchanges, Dictionary<string, IndustryType> industries)
         ReadMeta(StorageConfig config)
@@ -243,8 +337,8 @@ public sealed class SymbolUniverse
             {
                 exchanges[ticker] = exchangeCode switch
                 {
-                    2 => "HNX",
-                    3 => "UPCOM",
+                    1 => "HNX",
+                    2 => "UPCOM",
                     _ => "HOSE"
                 };
             }

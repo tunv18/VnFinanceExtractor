@@ -107,6 +107,8 @@ public partial class MainWindow : Window
             var parallelism = ProcessingParallelism.Current;
             Log($"[Tự cấu hình CPU] {parallelism.LogicalProcessors} luồng logic: cập nhật/đối chiếu bảng {parallelism.SourceWorkers} mã đồng thời; giới hạn theo CPU máy.");
 
+            SyncScopeComboSelection();
+            RefreshScopeComboLabels();
             LoadWatchlist();
             RefreshSeasonPanel();
             await RefreshJobsAsync();
@@ -157,9 +159,113 @@ public partial class MainWindow : Window
 
     // ================= DANH MỤC MÃ =================
 
+    private void SyncScopeComboSelection()
+    {
+        if (CboUniverseScope == null) return;
+        string active = (_storage.ActiveScope ?? "watchlist").Trim().ToLowerInvariant();
+        foreach (ComboBoxItem item in CboUniverseScope.Items)
+        {
+            if (string.Equals(item.Tag as string, active, StringComparison.OrdinalIgnoreCase))
+            {
+                CboUniverseScope.SelectedItem = item;
+                break;
+            }
+        }
+    }
+
+    private void RefreshScopeComboLabels()
+    {
+        if (CboUniverseScope == null) return;
+        try
+        {
+            var counts = SymbolUniverse.GetScopeCounts(_storage);
+            foreach (ComboBoxItem item in CboUniverseScope.Items)
+            {
+                string tag = item.Tag as string ?? "";
+                switch (tag.ToLowerInvariant())
+                {
+                    case "watchlist":
+                        item.Content = $"⭐ Danh mục theo dõi ({counts.watchlist:N0} mã)";
+                        break;
+                    case "all":
+                        item.Content = $"🌐 Toàn bộ 3 sàn ({counts.all:N0} mã)";
+                        break;
+                    case "hose":
+                        item.Content = $"🏛️ Sàn HOSE ({counts.hose:N0} mã)";
+                        break;
+                    case "hnx":
+                        item.Content = $"🏛️ Sàn HNX ({counts.hnx:N0} mã)";
+                        break;
+                    case "upcom":
+                        item.Content = $"🏛️ Sàn UPCoM ({counts.upcom:N0} mã)";
+                        break;
+                }
+            }
+        }
+        catch { }
+    }
+
+    private async void CboUniverseScope_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CboUniverseScope.SelectedItem is not ComboBoxItem item || item.Tag is not string scopeTag) return;
+        if (string.Equals(_storage.ActiveScope, scopeTag, StringComparison.OrdinalIgnoreCase)) return;
+
+        _storage.ActiveScope = scopeTag;
+        SaveStorageSettingsSilently();
+        LoadWatchlist();
+        await LoadDigitalizedTickersSummaryAsync();
+        await RefreshWatchlistStatsAsync();
+        SetStatus($"Đã chuyển phạm vi theo dõi: {item.Content}");
+    }
+
+    private void SelectScopeInCombo(string scopeTag)
+    {
+        if (CboUniverseScope == null) return;
+        foreach (ComboBoxItem item in CboUniverseScope.Items)
+        {
+            if (string.Equals(item.Tag as string, scopeTag, StringComparison.OrdinalIgnoreCase))
+            {
+                CboUniverseScope.SelectedItem = item;
+                break;
+            }
+        }
+    }
+
+    private void SaveStorageSettingsSilently()
+    {
+        try
+        {
+            string settingsPath = Path.Combine(_storage.BaseDirectory, "storage_settings.json");
+            _storage.SaveToFile(settingsPath);
+        }
+        catch { }
+    }
+
+    private async void MenuDownloadAllMarket_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleDownloadOptions.IsChecked = false;
+        var allUniverse = SymbolUniverse.Load(_storage, "all");
+        if (allUniverse.Tickers.Count == 0)
+        {
+            MessageBox.Show("Không tìm thấy danh sách toàn bộ mã sàn (symbols_stocks.txt).", "Thiếu file mã", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var result = MessageBox.Show(
+            $"Bạn có chắc chắn muốn cập nhật BCTC (8 quý & 5 năm) cho TOÀN BỘ {allUniverse.Tickers.Count:N0} mã trên cả 3 sàn (HOSE, HNX, UPCoM)?\n\nQuá trình này có thể mất từ 15-30 phút tùy tốc độ mạng. Bạn có thể bấm nút Dừng bất kỳ lúc nào.",
+            "Xác nhận cập nhật toàn bộ thị trường",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (result != MessageBoxResult.Yes) return;
+
+        SelectScopeInCombo("all");
+        await RunDownloadAsync(DownloadPreset.Recent8QAnd5Y, "MANUAL", $"Đang cập nhật BCTC 8 quý và 5 năm cho toàn bộ {allUniverse.Tickers.Count:N0} mã trên 3 sàn...", allUniverse.Tickers);
+    }
+
     private void LoadWatchlist()
     {
-        var universe = SymbolUniverse.Load(_storage);
+        var universe = SymbolUniverse.Load(_storage, _storage.ActiveScope);
         _tickers = universe.Tickers.ToList();
 
         CboTicker.Items.Clear();
@@ -174,18 +280,29 @@ public partial class MainWindow : Window
         TxtWatchlistFile.Text = Path.GetFileName(universe.WatchlistFilePath);
         TxtWatchlistFile.ToolTip = universe.WatchlistFilePath;
         TxtStoragePath.Text = _storage.BaseDirectory;
-        TxtPageSubtitle.Text = $"Dữ liệu BCTC · {_tickers.Count:N0} doanh nghiệp theo dõi";
+        TxtPageSubtitle.Text = $"Dữ liệu BCTC · {_tickers.Count:N0} doanh nghiệp ({universe.ScopeName})";
+        if (TxtScopeLabel != null) TxtScopeLabel.Text = universe.ScopeName;
+        string currentSelected = SelectedTicker;
+        if (!string.IsNullOrEmpty(currentSelected) && _tickers.Contains(currentSelected, StringComparer.OrdinalIgnoreCase))
+        {
+            SelectTickerInCombo(currentSelected);
+        }
+        else if (_tickers.Count > 0)
+        {
+            var first = _tickers.FirstOrDefault(t => t == "FPT") ?? _tickers[0];
+            SelectTickerInCombo(first);
+        }
 
         SetStatus(_tickers.Count == 0
             ? "symbols_whatlists.txt đang trống: chưa có mã nào để tải."
-            : $"Đã nạp danh mục {_tickers.Count:N0} mã từ {Path.GetFileName(universe.WatchlistFilePath)}.");
+            : $"Đã nạp phạm vi '{universe.ScopeName}': {_tickers.Count:N0} mã từ {Path.GetFileName(universe.WatchlistFilePath)}.");
     }
 
     private void BtnOpenWatchlist_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            var universe = SymbolUniverse.Load(_storage);
+            var universe = SymbolUniverse.Load(_storage, _storage.ActiveScope);
             string path = universe.WatchlistFilePath;
             if (File.Exists(path))
             {
@@ -213,6 +330,8 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog() == true)
         {
             _storage.CustomWatchlistPath = dlg.FileName;
+            SyncScopeComboSelection();
+            RefreshScopeComboLabels();
             LoadWatchlist();
             SetStatus($"Đã nạp danh mục {_tickers.Count:N0} mã từ {Path.GetFileName(dlg.FileName)}.");
         }
@@ -943,7 +1062,21 @@ public partial class MainWindow : Window
     {
         if (e.Key != Key.Enter) return;
         string ticker = CboTicker.Text.Trim().ToUpperInvariant();
-        if (!_tickers.Contains(ticker)) { SetStatus($"Mã {ticker} chưa có trong danh mục."); return; }
+        if (string.IsNullOrWhiteSpace(ticker)) return;
+        if (!_tickers.Contains(ticker))
+        {
+            var allTickers = SymbolUniverse.LoadAllTickers(_storage);
+            if (allTickers.Contains(ticker))
+            {
+                if (!CboTicker.Items.Contains(ticker)) CboTicker.Items.Add(ticker);
+                SelectTickerInCombo(ticker);
+                await LoadTickerAsync(ticker);
+                e.Handled = true;
+                return;
+            }
+            SetStatus($"Mã {ticker} không tồn tại trên sàn.");
+            return;
+        }
         SelectTickerInCombo(ticker);
         await LoadTickerAsync(ticker);
         e.Handled = true;
@@ -1655,9 +1788,11 @@ public partial class MainWindow : Window
                 var items = await BinaryStorage.GetOrLoadMarketSummaryAsync(_storage, _database);
                 var metaCompanies = SymbolUniverse.ToCompanies(tickers, _storage).ToDictionary(c => c.Ticker, StringComparer.OrdinalIgnoreCase);
 
-                var known = items.Select(x => x.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                items.AddRange(tickers.Where(t => !known.Contains(t)).Select(t => new MarketSummaryItem { Ticker = t }));
-                var groups = items.GroupBy(i => i.Ticker, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key).ToList();
+                var tickerSet = tickers.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var scopedItems = items.Where(x => tickerSet.Contains(x.Ticker)).ToList();
+                var known = scopedItems.Select(x => x.Ticker).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                scopedItems.AddRange(tickers.Where(t => !known.Contains(t)).Select(t => new MarketSummaryItem { Ticker = t }));
+                var groups = scopedItems.GroupBy(i => i.Ticker, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key).ToList();
 
                 var allSummaries = BuildTickerSummaries(groups, metaCompanies, "all");
                 var qSummaries = BuildTickerSummaries(groups, metaCompanies, "quarter");
